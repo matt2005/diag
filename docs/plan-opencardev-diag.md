@@ -116,7 +116,7 @@ Status (2026-11-19): started on OD-13's default (not a flag yet), so a padding e
 - Real driver (`crates/link/tests/driver_loopback_isotp.rs`): an ISO-TP single frame over the J2534 raw CAN transport, against both peers. Passes with the firmware core, which logs the frame on its fake bus.
 - Update (2026-11-22, host only): extended addressing and the escaped 32-bit length are implemented, with boundary and mutation tests. The link lib tests pass (148, in the 2026-11-22 gate, after the receive cap and functional addressing).
 - Multi-frame over the real driver: covered by a firmware-peer-only test, `iso_tp_multi_frame_through_the_driver`. The mock cannot complete a multi-frame exchange, so the test does not run against it. It needs the firmware contract export `contract_stage_response` (firmware branch `feat/x64-driver-multi-frame`, commit `19de8da`; PR opened upstream, not yet merged). Simulated by the firmware fake bus, not real hardware.
-- Receiver length cap (2026-11-22, host only): `MAX_RECEIVE_LENGTH` is 4095 bytes. A first frame over the limit gets an Overflow flow-control frame (0x32), and nothing is buffered. The default refuses escaped first frames, so messages over 4095 bytes are not received unless a link raises `max_receive_length`. Tested in scripted transport tests only. The default is a decision for the user.
+- Receiver length cap (2026-11-22, host only): `MAX_RECEIVE_LENGTH` is 4095 bytes. A first frame over the limit gets an Overflow flow-control frame (0x32), and nothing is buffered. The default refuses escaped first frames, so messages over 4095 bytes are not received unless a link raises `max_receive_length`. Tested in scripted transport tests only. **Decided 2026-11-22: keep the 4095-byte default, refusing escaped first frames unless a link raises the cap.**
 
 ### Phase 6 — Services
 
@@ -194,8 +194,7 @@ driver or an adapter.
 - Update (2026-11-22, simulated by the firmware fake bus): a CLI loopback test against the firmware peer covers `voltage`,
   `scan` and `read-did`, and there is an `adapters` test for non-Windows. The four commands are not yet tested on a real
   driver or hardware.
-- Open decisions: whether `scan` probes the given IDs or sweeps, what `scan` means, and whether read-only commands keep
-  the confirmation prompt.
+- Decided 2026-11-22: `scan` probes only the IDs it is given, with no sweep, so it means a probe of listed IDs. Read-only commands keep the confirmation prompt. `--yes` skips only the question. The CLI's `Confirm` stays separate from `authorize_write` while every command is read-only; a write command must use `authorize_write`.
 - Exit condition (the four commands work against a real driver) is not met. OD-11 default (user-supplied `--driver`
   path) is what the code does.
 
