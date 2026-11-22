@@ -7,6 +7,7 @@
 
 mod authorize;
 mod error;
+mod identity;
 mod interaction;
 mod preflight;
 mod session;
@@ -16,6 +17,7 @@ pub use authorize::{
     ActionClass, Authorized, EcuAddress, VehicleSelection, WriteAction, WriteAuthorisation,
 };
 pub use error::{CoreError, RefusalReason, TransportReason};
+pub use identity::{EcuModel, EcuVariant, assess_compatibility};
 pub use interaction::{
     AutoConfirm, ConfirmPrompt, Decision, Decline, Interaction, ScriptedInteraction,
 };
