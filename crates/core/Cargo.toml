@@ -1,0 +1,11 @@
+[package]
+name = "opencardev-core"
+description = "Platform-free diagnostic core: transport port, sessions, and authorized writes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No platform or UI dependencies (AD-1). Keep this list empty.
+[dependencies]

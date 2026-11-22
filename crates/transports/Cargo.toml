@@ -1,0 +1,27 @@
+[package]
+name = "opencardev-transports"
+description = "Adapter transports behind the core Transport port (J2534, ELM327, OpenDIAG firmware)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opencardev-core = { path = "../core" }
+libloading = "0.8"
+
+[features]
+# Runs the Phase 2 test against a real driver library and its loopback peer.
+# Needs OPENCARDEV_J2534_DRIVER; see tools/docker/driver-loopback.sh.
+driver-loopback = []
+# Phase 3, read only, against a real adapter on Windows. Never run in CI.
+hardware-readonly = []
+
+[[test]]
+name = "driver_loopback"
+required-features = ["driver-loopback"]
+
+[[test]]
+name = "hardware_readonly"
+required-features = ["hardware-readonly"]

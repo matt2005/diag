@@ -1,0 +1,112 @@
+//! The `opencardev` command-line frontend.
+//!
+//! Parses arguments, loads the J2534 library named by `--driver`, and renders
+//! results. This is the only file that loads a driver. The command logic in
+//! `commands` is generic over the core `Transport` port (AD-2).
+
+mod adapters;
+mod args;
+mod commands;
+mod confirm;
+mod error;
+
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+
+use opencardev_services::exchange::Timing;
+use opencardev_transports::j2534::{J2534Transport, Library, opendiag_capabilities};
+
+use args::{Command, DriverArgs, USAGE};
+use confirm::Confirm;
+use error::Failure;
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let outcome = args::parse(&raw).and_then(run);
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("opencardev: {failure}");
+            if failure.is_usage() {
+                eprintln!("\n{USAGE}");
+            }
+            ExitCode::from(failure.exit_code())
+        }
+    }
+}
+
+fn run(command: Command) -> Result<(), Failure> {
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    match command {
+        Command::Version => {
+            writeln!(out, "opencardev {}", env!("CARGO_PKG_VERSION")).map_err(output)?;
+        }
+        Command::Help => {
+            writeln!(out, "{USAGE}").map_err(output)?;
+        }
+        Command::Adapters => {
+            let found = adapters::list()?;
+            adapters::render(&found, &mut out)?;
+        }
+        Command::Voltage(driver) => {
+            let mut transport = open_transport(&driver)?;
+            commands::voltage(&mut transport, &mut out)?;
+        }
+        Command::Scan(args) => {
+            let transport = open_transport(&args.driver)?;
+            let mut confirm = StdinConfirm;
+            commands::scan(transport, &args, Timing::default(), &mut confirm, &mut out)?;
+        }
+        Command::ReadDid(args) => {
+            let transport = open_transport(&args.driver)?;
+            let mut confirm = StdinConfirm;
+            commands::read_did(transport, &args, Timing::default(), &mut confirm, &mut out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Loads the library and opens the device. This is the only place a driver DLL is loaded.
+fn open_transport(driver: &DriverArgs) -> Result<J2534Transport<Library>, Failure> {
+    let library = Library::load(&driver.driver).map_err(|error| {
+        Failure::Operation(format!("cannot load driver {}: {error}", driver.driver))
+    })?;
+    Ok(J2534Transport::open(
+        library,
+        &driver.device,
+        opendiag_capabilities(),
+    )?)
+}
+
+fn output(error: io::Error) -> Failure {
+    Failure::Operation(format!("cannot write output: {error}"))
+}
+
+/// Asks on the terminal. Anything other than `y` or `yes` is a no.
+struct StdinConfirm;
+
+impl Confirm for StdinConfirm {
+    fn confirm(&mut self) -> bool {
+        let mut stdout = io::stdout();
+        if write!(stdout, "Proceed? [y/N] ")
+            .and_then(|()| stdout.flush())
+            .is_err()
+        {
+            return false;
+        }
+        let mut line = String::new();
+        if io::stdin().lock().read_line(&mut line).is_err() {
+            return false;
+        }
+        matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_comes_from_the_workspace() {
+        assert!(!env!("CARGO_PKG_VERSION").is_empty());
+    }
+}

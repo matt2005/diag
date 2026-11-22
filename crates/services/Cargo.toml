@@ -1,0 +1,12 @@
+[package]
+name = "opencardev-services"
+description = "Diagnostic services: UDS (ISO 14229), KWP2000 (ISO 14230), OBD (J1979)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-link = { path = "../link" }

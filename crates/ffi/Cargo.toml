@@ -1,0 +1,15 @@
+[package]
+name = "opencardev-ffi"
+description = "UniFFI boundary: the only crate that exports types to Kotlin and Swift"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[dependencies]
+opencardev-core = { path = "../core" }
+uniffi = "0.32.0"

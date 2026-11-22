@@ -1,0 +1,25 @@
+[package]
+name = "opencardev-cli"
+description = "opencardev command-line frontend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "opencardev"
+path = "src/main.rs"
+
+# The CLI reaches the core through its ports. It loads the J2534 driver only in
+# main.rs, and command logic stays generic over `Transport` (AD-2).
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-link = { path = "../link" }
+opencardev-services = { path = "../services" }
+opencardev-transports = { path = "../transports" }
+
+# Runs the built `opencardev` binary against the real Linux J2534 driver and a loopback
+# peer (tools/docker/driver-loopback.sh). Host only; no adapter is touched.
+[features]
+cli-loopback = []

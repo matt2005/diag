@@ -1,0 +1,23 @@
+[package]
+name = "opencardev-link"
+description = "Link-layer framing: ISO-TP (15765-2), ISO 9141-2, ISO 14230 framing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opencardev-core = { path = "../core" }
+
+[dev-dependencies]
+opencardev-transports = { path = "../transports" }
+
+[features]
+# Phase 5 against the real Linux driver and its loopback peer. Needs
+# OPENCARDEV_J2534_DRIVER; see tools/docker/driver-loopback.sh.
+driver-loopback = []
+
+[[test]]
+name = "driver_loopback_isotp"
+required-features = ["driver-loopback"]

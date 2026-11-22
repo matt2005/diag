@@ -1,0 +1,597 @@
+//! Command-line parsing. Std only: the grammar is a fixed set of flags.
+//!
+//! Targets are explicit. Nothing here adds an ECU to a list the user gave, and
+//! `--yes` is a switch that is parsed separately from the target lists.
+
+use std::collections::BTreeMap;
+
+use opencardev_core::{Bus, CanIdWidth, CoreError, IsoTpAddressing};
+
+use crate::error::Failure;
+
+pub const USAGE: &str = "\
+opencardev: vehicle diagnostics
+
+Usage:
+  opencardev --version
+  opencardev --help
+  opencardev adapters
+  opencardev voltage  --driver <path> --device <name>
+  opencardev scan     --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
+                      --ids <hex,...> (--rx-offset <hex> | --rx-ids <hex,...>) [--yes]
+  opencardev read-did --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
+                      --ecu <hex> (--rx-offset <hex> | --rx-ids <hex>) --did <hex> [--yes]
+
+scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataByIdentifier
+(0x22) to the one --ecu. Both print the bus, the ECU IDs and the action, then ask for
+confirmation. --yes skips the question only. It never changes the target list.
+--rx-offset is added to each request ID to give that ECU's response ID.
+voltage reads battery voltage on pin 16 and sends nothing to an ECU.
+adapters lists J2534 devices from the Windows registry and loads no driver.
+
+Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Version,
+    Help,
+    Adapters,
+    Voltage(DriverArgs),
+    Scan(ScanArgs),
+    ReadDid(ReadDidArgs),
+}
+
+/// The J2534 library and the device name to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverArgs {
+    /// Path to the J2534 library (`--driver`).
+    pub driver: String,
+    /// Device name given to PassThruOpen (`--device`).
+    pub device: String,
+}
+
+/// The raw CAN bus that the ISO-TP link runs on (AD-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusArgs {
+    pub id_width: CanIdWidth,
+    pub bitrate_bps: u32,
+}
+
+impl BusArgs {
+    pub fn bus(self) -> Bus {
+        Bus::RawCan {
+            id_width: self.id_width,
+            bitrate_bps: self.bitrate_bps,
+        }
+    }
+
+    pub fn describe(self) -> String {
+        let width = match self.id_width {
+            CanIdWidth::Bits11 => 11,
+            CanIdWidth::Bits29 => 29,
+        };
+        format!("raw CAN, {width}-bit IDs, {} bit/s", self.bitrate_bps)
+    }
+}
+
+/// One ECU: the ID the tester sends to, and the ID the ECU answers on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    pub request_id: u32,
+    pub response_id: u32,
+}
+
+impl Target {
+    /// The ISO 15765 addressing for this ECU. The receive ID is the response ID.
+    pub fn addressing(self, id_width: CanIdWidth) -> IsoTpAddressing {
+        IsoTpAddressing {
+            id_width,
+            receive_id: self.response_id,
+            transmit_id: self.request_id,
+            extended: None,
+        }
+    }
+
+    pub fn describe(self) -> String {
+        format!(
+            "request 0x{:X}, reply 0x{:X}",
+            self.request_id, self.response_id
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanArgs {
+    pub driver: DriverArgs,
+    pub bus: BusArgs,
+    /// The explicit ECU list from `--ids`, in the order given.
+    pub targets: Vec<Target>,
+    pub yes: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadDidArgs {
+    pub driver: DriverArgs,
+    pub bus: BusArgs,
+    pub target: Target,
+    pub did: u16,
+    pub yes: bool,
+}
+
+/// Parses the arguments after the program name.
+pub fn parse(args: &[String]) -> Result<Command, Failure> {
+    let Some((command, rest)) = args.split_first() else {
+        return Ok(Command::Help);
+    };
+    match command.as_str() {
+        "--version" => no_options(rest).map(|()| Command::Version),
+        "--help" | "-h" | "help" => no_options(rest).map(|()| Command::Help),
+        "adapters" => no_options(rest).map(|()| Command::Adapters),
+        "voltage" => {
+            let options = Options::parse(rest, &["--driver", "--device"], &[])?;
+            Ok(Command::Voltage(driver_args(&options)?))
+        }
+        "scan" => {
+            let options = Options::parse(
+                rest,
+                &[
+                    "--driver",
+                    "--device",
+                    "--bus",
+                    "--bitrate",
+                    "--ids",
+                    "--rx-offset",
+                    "--rx-ids",
+                ],
+                &["--yes"],
+            )?;
+            let bus = bus_args(&options)?;
+            let requests = id_list(options.required("--ids")?, "--ids")?;
+            let targets = targets(&options, &requests, bus.id_width)?;
+            Ok(Command::Scan(ScanArgs {
+                driver: driver_args(&options)?,
+                bus,
+                targets,
+                yes: options.has("--yes"),
+            }))
+        }
+        "read-did" => {
+            let options = Options::parse(
+                rest,
+                &[
+                    "--driver",
+                    "--device",
+                    "--bus",
+                    "--bitrate",
+                    "--ecu",
+                    "--rx-offset",
+                    "--rx-ids",
+                    "--did",
+                ],
+                &["--yes"],
+            )?;
+            let bus = bus_args(&options)?;
+            let request = hex(options.required("--ecu")?, "--ecu")?;
+            let mut targets = targets(&options, &[request], bus.id_width)?;
+            let target = targets.remove(0);
+            let did = hex(options.required("--did")?, "--did")?;
+            let did = u16::try_from(did)
+                .map_err(|_| usage("--did takes one 16-bit identifier, such as F190"))?;
+            Ok(Command::ReadDid(ReadDidArgs {
+                driver: driver_args(&options)?,
+                bus,
+                target,
+                did,
+                yes: options.has("--yes"),
+            }))
+        }
+        other => Err(usage(format!("unknown command `{other}`"))),
+    }
+}
+
+fn usage(text: impl Into<String>) -> Failure {
+    Failure::Usage(text.into())
+}
+
+fn no_options(rest: &[String]) -> Result<(), Failure> {
+    match rest.first() {
+        None => Ok(()),
+        Some(extra) => Err(usage(format!("unexpected argument `{extra}`"))),
+    }
+}
+
+fn driver_args(options: &Options) -> Result<DriverArgs, Failure> {
+    Ok(DriverArgs {
+        driver: options.required("--driver")?.to_owned(),
+        device: options.required("--device")?.to_owned(),
+    })
+}
+
+fn bus_args(options: &Options) -> Result<BusArgs, Failure> {
+    let id_width = match options.required("--bus")? {
+        "can11" => CanIdWidth::Bits11,
+        "can29" => CanIdWidth::Bits29,
+        other => {
+            return Err(usage(format!("--bus takes can11 or can29, not `{other}`")));
+        }
+    };
+    let bitrate = options.required("--bitrate")?;
+    let bitrate_bps = bitrate
+        .parse::<u32>()
+        .ok()
+        .filter(|rate| *rate > 0)
+        .ok_or_else(|| usage(format!("--bitrate takes bit/s in decimal, not `{bitrate}`")))?;
+    Ok(BusArgs {
+        id_width,
+        bitrate_bps,
+    })
+}
+
+/// Builds one target per request ID. The response IDs come from `--rx-offset`
+/// (added to each request ID) or from `--rx-ids` (one per request, in order).
+fn targets(
+    options: &Options,
+    requests: &[u32],
+    id_width: CanIdWidth,
+) -> Result<Vec<Target>, Failure> {
+    let responses: Vec<u32> = match (options.value("--rx-offset"), options.value("--rx-ids")) {
+        (Some(_), Some(_)) => {
+            return Err(usage("use either --rx-offset or --rx-ids, not both"));
+        }
+        (None, None) => {
+            return Err(usage(
+                "give the response IDs with --rx-offset <hex> or --rx-ids <hex,...>",
+            ));
+        }
+        (Some(offset), None) => {
+            let offset = hex(offset, "--rx-offset")?;
+            requests
+                .iter()
+                .map(|&request| {
+                    request
+                        .checked_add(offset)
+                        .ok_or_else(|| usage("--rx-offset moves a request ID past 32 bits"))
+                })
+                .collect::<Result<_, _>>()?
+        }
+        (None, Some(list)) => {
+            let responses = id_list(list, "--rx-ids")?;
+            if responses.len() != requests.len() {
+                return Err(usage(format!(
+                    "--rx-ids has {} IDs but there are {} request IDs; give one reply ID per request",
+                    responses.len(),
+                    requests.len()
+                )));
+            }
+            responses
+        }
+    };
+
+    requests
+        .iter()
+        .zip(responses)
+        .map(|(&request_id, response_id)| {
+            let target = Target {
+                request_id,
+                response_id,
+            };
+            target
+                .addressing(id_width)
+                .validate()
+                .map_err(|error| match error {
+                    CoreError::InvalidArgument { what } => usage(format!(
+                        "request 0x{request_id:X} with reply 0x{response_id:X}: {what}"
+                    )),
+                    other => usage(format!("{other:?}")),
+                })?;
+            Ok(target)
+        })
+        .collect()
+}
+
+/// Parses a comma-separated list of hex IDs. Duplicates and empty entries are refused,
+/// so the list means exactly what the user typed.
+fn id_list(text: &str, name: &str) -> Result<Vec<u32>, Failure> {
+    let mut ids: Vec<u32> = Vec::new();
+    for part in text.split(',') {
+        let id = hex(part, name)?;
+        if ids.contains(&id) {
+            return Err(usage(format!("{name} lists 0x{id:X} more than once")));
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// Parses one hex number, with an optional `0x` prefix.
+fn hex(text: &str, name: &str) -> Result<u32, Failure> {
+    let trimmed = text.trim();
+    let digits = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    if digits.is_empty() {
+        return Err(usage(format!("{name} needs a hex value")));
+    }
+    u32::from_str_radix(digits, 16).map_err(|_| usage(format!("{name} takes hex, not `{trimmed}`")))
+}
+
+/// The flags of one command. Each flag name is listed once, so duplicates and
+/// unknown flags are both refused.
+#[derive(Debug, Default)]
+struct Options {
+    values: BTreeMap<&'static str, String>,
+    switches: Vec<&'static str>,
+}
+
+impl Options {
+    fn parse(
+        args: &[String],
+        value_flags: &[&'static str],
+        switch_flags: &[&'static str],
+    ) -> Result<Self, Failure> {
+        let mut options = Self::default();
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            if let Some(&switch) = switch_flags.iter().find(|&&flag| flag == arg.as_str()) {
+                if options.switches.contains(&switch) {
+                    return Err(usage(format!("{switch} is given more than once")));
+                }
+                options.switches.push(switch);
+            } else if let Some(&flag) = value_flags.iter().find(|&&flag| flag == arg.as_str()) {
+                let value = rest
+                    .next()
+                    .filter(|value| !value.starts_with("--"))
+                    .ok_or_else(|| usage(format!("{flag} needs a value")))?;
+                if options.values.insert(flag, value.clone()).is_some() {
+                    return Err(usage(format!("{flag} is given more than once")));
+                }
+            } else {
+                return Err(usage(format!("unknown option `{arg}`")));
+            }
+        }
+        Ok(options)
+    }
+
+    fn value(&self, flag: &str) -> Option<&str> {
+        self.values.get(flag).map(String::as_str)
+    }
+
+    fn required(&self, flag: &str) -> Result<&str, Failure> {
+        self.value(flag)
+            .ok_or_else(|| usage(format!("missing required option {flag}")))
+    }
+
+    fn has(&self, switch: &'static str) -> bool {
+        self.switches.contains(&switch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    const DRIVER: &str = "--driver C:/drv/opendiag32.dll --device OpenDIAG";
+    const BUS: &str = "--bus can11 --bitrate 500000";
+
+    fn scan_line(extra: &str) -> Vec<String> {
+        words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0,7E1 --rx-offset 8 {extra}"
+        ))
+    }
+
+    fn scan_args(line: &[String]) -> ScanArgs {
+        match parse(line) {
+            Ok(Command::Scan(args)) => args,
+            other => panic!("expected a scan command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scan_without_ids_is_refused() {
+        let line = words(&format!("scan {DRIVER} {BUS} --rx-offset 8"));
+        let failure = parse(&line).expect_err("missing --ids");
+        assert!(failure.is_usage());
+        assert!(failure.to_string().contains("--ids"), "{failure}");
+    }
+
+    #[test]
+    fn yes_is_parsed_and_leaves_the_target_list_alone() {
+        let without = scan_args(&scan_line(""));
+        let with = scan_args(&scan_line("--yes"));
+        assert!(!without.yes);
+        assert!(with.yes);
+        assert_eq!(with.targets, without.targets);
+        assert_eq!(
+            with.targets,
+            vec![
+                Target {
+                    request_id: 0x7E0,
+                    response_id: 0x7E8
+                },
+                Target {
+                    request_id: 0x7E1,
+                    response_id: 0x7E9
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn yes_may_come_before_the_other_flags() {
+        let line = words(&format!(
+            "scan --yes {DRIVER} {BUS} --ids 7E0 --rx-offset 8"
+        ));
+        let args = scan_args(&line);
+        assert!(args.yes);
+        assert_eq!(
+            args.targets,
+            vec![Target {
+                request_id: 0x7E0,
+                response_id: 0x7E8
+            }]
+        );
+    }
+
+    #[test]
+    fn unknown_command_is_refused() {
+        let failure = parse(&words("flash --driver x")).expect_err("unknown command");
+        assert!(failure.is_usage());
+        assert!(failure.to_string().contains("flash"), "{failure}");
+    }
+
+    #[test]
+    fn unknown_option_is_refused() {
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0 --rx-offset 8 --all"
+        ));
+        let failure = parse(&line).expect_err("unknown option");
+        assert!(failure.is_usage());
+    }
+
+    #[test]
+    fn both_response_forms_are_refused() {
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0 --rx-offset 8 --rx-ids 7E8"
+        ));
+        assert!(parse(&line).expect_err("both").is_usage());
+    }
+
+    #[test]
+    fn missing_response_form_is_refused() {
+        let line = words(&format!("scan {DRIVER} {BUS} --ids 7E0"));
+        assert!(parse(&line).expect_err("neither").is_usage());
+    }
+
+    #[test]
+    fn rx_ids_must_match_the_request_count() {
+        let line = words(&format!("scan {DRIVER} {BUS} --ids 7E0,7E1 --rx-ids 7E8"));
+        let failure = parse(&line).expect_err("count");
+        assert!(failure.to_string().contains("--rx-ids"), "{failure}");
+    }
+
+    #[test]
+    fn explicit_rx_ids_pair_with_requests_in_order() {
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0,7E1 --rx-ids 7E8,7EA"
+        ));
+        let args = scan_args(&line);
+        assert_eq!(
+            args.targets[1],
+            Target {
+                request_id: 0x7E1,
+                response_id: 0x7EA
+            }
+        );
+    }
+
+    #[test]
+    fn duplicate_request_ids_are_refused() {
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0,0x7e0 --rx-offset 8"
+        ));
+        assert!(parse(&line).expect_err("duplicate").is_usage());
+    }
+
+    #[test]
+    fn empty_entry_in_the_id_list_is_refused() {
+        let line = words(&format!("scan {DRIVER} {BUS} --ids 7E0,,7E1 --rx-offset 8"));
+        assert!(parse(&line).expect_err("empty").is_usage());
+    }
+
+    #[test]
+    fn id_wider_than_the_bus_is_refused() {
+        let line = words(&format!(
+            "scan {DRIVER} --bus can11 --bitrate 500000 --ids 800 --rx-offset 8"
+        ));
+        assert!(parse(&line).expect_err("width").is_usage());
+    }
+
+    #[test]
+    fn response_equal_to_request_is_refused() {
+        let line = words(&format!("scan {DRIVER} {BUS} --ids 7E0 --rx-offset 0"));
+        assert!(parse(&line).expect_err("equal").is_usage());
+    }
+
+    #[test]
+    fn bus_must_name_a_can_width() {
+        let line = words(&format!(
+            "scan {DRIVER} --bus k-line --bitrate 500000 --ids 7E0 --rx-offset 8"
+        ));
+        assert!(parse(&line).expect_err("bus").is_usage());
+    }
+
+    #[test]
+    fn a_flag_without_its_value_is_refused() {
+        let line = words(&format!("scan {DRIVER} {BUS} --ids --rx-offset 8"));
+        assert!(parse(&line).expect_err("value").is_usage());
+    }
+
+    #[test]
+    fn read_did_parses_one_ecu_and_the_did() {
+        let line = words(&format!(
+            "read-did {DRIVER} {BUS} --ecu 7E0 --rx-offset 8 --did F190 --yes"
+        ));
+        match parse(&line).expect("read-did") {
+            Command::ReadDid(args) => {
+                assert_eq!(
+                    args.target,
+                    Target {
+                        request_id: 0x7E0,
+                        response_id: 0x7E8
+                    }
+                );
+                assert_eq!(args.did, 0xF190);
+                assert!(args.yes);
+            }
+            other => panic!("expected read-did, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_did_refuses_a_did_wider_than_16_bits() {
+        let line = words(&format!(
+            "read-did {DRIVER} {BUS} --ecu 7E0 --rx-offset 8 --did 1F190"
+        ));
+        assert!(parse(&line).expect_err("did").is_usage());
+    }
+
+    #[test]
+    fn voltage_needs_a_driver_and_device() {
+        assert!(
+            parse(&words("voltage --driver x.dll"))
+                .expect_err("device")
+                .is_usage()
+        );
+        match parse(&words(&format!("voltage {DRIVER}"))).expect("voltage") {
+            Command::Voltage(args) => assert_eq!(args.device, "OpenDIAG"),
+            other => panic!("expected voltage, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn version_and_help_take_no_arguments() {
+        assert_eq!(parse(&words("--version")), Ok(Command::Version));
+        assert_eq!(parse(&words("--help")), Ok(Command::Help));
+        assert_eq!(parse(&[]), Ok(Command::Help));
+        assert!(
+            parse(&words("--version now"))
+                .expect_err("extra")
+                .is_usage()
+        );
+    }
+
+    #[test]
+    fn adapters_takes_no_options() {
+        assert_eq!(parse(&words("adapters")), Ok(Command::Adapters));
+        assert!(
+            parse(&words("adapters --driver x.dll"))
+                .expect_err("option")
+                .is_usage()
+        );
+    }
+}
