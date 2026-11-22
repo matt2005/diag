@@ -27,7 +27,7 @@ sections that the spine previously carried.
 - No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
 - Nothing is committed in `OpenCarDev-Diag`.
 
-Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 370 tests (cli 38, core 36, ffi 2, link 148, services 91, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
+Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 378 tests (cli 38, core 36, ffi 2, link 148, services 99, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
 
 **Firmware and driver, read only (`opendiag-firmware`):**
 
@@ -130,7 +130,7 @@ Status (2026-11-19): done on the host, read-only only. Evidence is simulated (sc
 - `crates/link/src/kline.rs` and `crates/link/src/j1850.rs`: header and checksum framing for ISO 9141-2, ISO 14230-2 and J1850 VPW/PWM, with `KLineLink` and `J1850Link` implementing `MessageLink`. The link takes the connected `Bus`, so the checksum setting cannot disagree with the bus. Checksum ownership follows the firmware (review item 21).
 - Write-class services are absent from every module, not gated. A test in each module proves that every public request starts with a read-only service byte. They return in Phase 7 behind `Authorized<T>`.
 - Not implemented: mode 04, mode 08, J1850 in-frame response.
-- Update (2026-11-22, host only, simulated): mode 05, the multi-message VIN (with a VERIFY marker on the multi-message layout), and VIN validation are added. Functional addressing (multiple responders) is added to the link on 2026-11-22 as `IsoTpLink::request_functional`, with 16 tests and a mutation check (simulated, scripted transports). Services and FFI do not use it yet. Real adapter timing is untested.
+- Update (2026-11-22, host only, simulated): mode 05, the multi-message VIN (with a VERIFY marker on the multi-message layout), and VIN validation are added. Functional addressing (multiple responders) is added to the link on 2026-11-22 as `IsoTpLink::request_functional`, with 16 tests and a mutation check (simulated, scripted transports). Services use it for `functional_current_data` (mode 01 to 0x7DF, eight J1979 responders, one result per ECU), with 8 tests and the read-only test extended. FFI does not use it yet. Real adapter timing is untested.
 
 Constants review (review items 22 to 26, 2026-11-22): 22 confirmed, 23 partly confirmed, 24 confirmed for the firmware's own rule, 25 and 26 not checkable from the repos. Known looseness, not yet tightened: a UDS session reply with trailing bytes is accepted (only short replies are refused). The earlier `read_vin` looseness (any ASCII) is addressed by the VIN validation above.
 
