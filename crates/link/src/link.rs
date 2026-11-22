@@ -7,10 +7,11 @@
 //! Services see complete messages only (AD-6). A transport that segments ISO-TP
 //! itself (`AdapterFramed`) is not wrapped by this link.
 
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use opencardev_core::{
-    BusKind, CoreError, Frame, Framing, IsoTpAddressing, Transport, TransportReason,
+    BusKind, CanIdWidth, CoreError, Frame, Framing, IsoTpAddressing, Transport, TransportReason,
 };
 
 use crate::isotp::{
@@ -100,6 +101,38 @@ struct Reassembly {
     in_block: u32,
     /// The time by which the next consecutive frame must arrive.
     cr_deadline: Instant,
+}
+
+/// An ECU that may answer a functional request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FunctionalResponder {
+    /// The CAN ID this ECU answers on (0x7E8 to 0x7EF for OBD-II on 11-bit CAN).
+    pub response_id: u32,
+    /// The CAN ID to send this ECU's flow control to: its physical request ID
+    /// (0x7E0 to 0x7E7 for OBD-II).
+    pub flow_control_id: u32,
+}
+
+/// What one responder returned for a functional request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionalReply {
+    /// The response ID the message arrived on.
+    pub id: u32,
+    /// The reassembled message, or why this responder was refused.
+    pub payload: Result<Vec<u8>, CoreError>,
+}
+
+/// The result of one frame for one responder.
+enum FunctionalStep {
+    Pending,
+    Done(Vec<u8>),
+    Refused(CoreError),
+}
+
+/// The CAN ID in front of a raw frame, or `None` when the frame is too short.
+fn frame_id(frame: &Frame) -> Option<u32> {
+    let id = frame.bytes.get(..ID_BYTES)?;
+    Some(u32::from_be_bytes([id[0], id[1], id[2], id[3]]))
 }
 
 /// ISO-TP over one raw CAN transport. The transport must already be connected.
@@ -293,6 +326,266 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
         }
     }
 
+    /// Sends one single-frame request on `functional_id`, then collects replies from
+    /// any of `responders` until `timeout` has passed, and returns one entry per
+    /// responder that answered.
+    ///
+    /// This is functional addressing (on 11-bit CAN, 0x7DF for OBD-II): several ECUs
+    /// may answer, each on its own response ID. Each ID is reassembled on its own, so
+    /// a multi-frame reply from one ECU never mixes with another's. Frames from IDs
+    /// not in `responders` are ignored. The link's own `receive_id` and `transmit_id`
+    /// are not used here, but its extended addresses, settings and padding rule are.
+    ///
+    /// The request must fit one single frame (seven bytes, or six with extended
+    /// addressing). A longer one is refused with a `Protocol` error before anything is
+    /// sent, because a multi-frame request would need flow control from every responder.
+    /// Flow control for a multi-frame reply goes to that responder's `flow_control_id`,
+    /// since the ECUs sit behind different physical request IDs.
+    ///
+    /// Each responder reports at most once, in the order its message completed or
+    /// failed. Frames from a responder that has already reported are ignored. An ECU
+    /// that fails does not stop the others, so its entry carries the error:
+    /// - a frame with the ISO 15765 padding error flag refuses that ECU (`Protocol`),
+    ///   and its data is never parsed;
+    /// - a malformed or out-of-sequence PDU, or a length over `max_receive_length`
+    ///   (answered with Overflow flow control), refuses that ECU with `Protocol`;
+    /// - a bus error flag on that ECU's frame during a multi-frame message gives
+    ///   `Transport`, and one on an ECU with no message in progress is dropped;
+    /// - a multi-frame message that stalls for N_Cr gives `Timeout`.
+    ///
+    /// A message in progress when `timeout` passes is still governed by N_Cr, so the
+    /// call can run past `timeout` by up to N_Cr. Zero replies is `Ok` with an empty
+    /// list. Only argument errors and a failure to send return `Err` for the whole call.
+    pub fn request_functional(
+        &mut self,
+        functional_id: u32,
+        payload: &[u8],
+        responders: &[FunctionalResponder],
+        timeout: Duration,
+    ) -> Result<Vec<FunctionalReply>, CoreError> {
+        check_send_length(payload.len())?;
+        let tx = self.tx_address();
+        if payload.len() > single_frame_max(tx) {
+            return Err(CoreError::Protocol {
+                what: "functional request needs more than one frame",
+            });
+        }
+        self.check_functional_ids(functional_id, responders)?;
+
+        self.transmit_to(functional_id, encode_single_frame_addressed(tx, payload)?)?;
+        let idle_deadline = Instant::now() + timeout;
+
+        let mut active: HashMap<u32, Reassembly> = HashMap::new();
+        let mut finished: HashSet<u32> = HashSet::new();
+        let mut replies = Vec::new();
+        loop {
+            let now = Instant::now();
+            let active_deadline = active.values().map(|m| m.cr_deadline).min();
+            let wait_until = active_deadline.unwrap_or(idle_deadline);
+            if now >= wait_until {
+                if active_deadline.is_none() {
+                    return Ok(replies);
+                }
+                let mut expired: Vec<u32> = active
+                    .iter()
+                    .filter(|(_, m)| m.cr_deadline <= now)
+                    .map(|(id, _)| *id)
+                    .collect();
+                expired.sort_unstable();
+                for id in expired {
+                    active.remove(&id);
+                    finished.insert(id);
+                    replies.push(FunctionalReply {
+                        id,
+                        payload: Err(CoreError::Timeout),
+                    });
+                }
+                continue;
+            }
+            let Some(frame) = self.transport.receive(wait_until - now)? else {
+                continue;
+            };
+            let Some(id) = frame_id(&frame) else {
+                continue;
+            };
+            let Some(responder) = responders.iter().find(|r| r.response_id == id).copied() else {
+                continue;
+            };
+            if finished.contains(&id) {
+                continue;
+            }
+            let mut message = active.remove(&id);
+            match self.functional_frame(responder, &frame, &mut message)? {
+                FunctionalStep::Pending => {}
+                FunctionalStep::Done(bytes) => {
+                    finished.insert(id);
+                    replies.push(FunctionalReply {
+                        id,
+                        payload: Ok(bytes),
+                    });
+                }
+                FunctionalStep::Refused(error) => {
+                    finished.insert(id);
+                    replies.push(FunctionalReply {
+                        id,
+                        payload: Err(error),
+                    });
+                }
+            }
+            if let Some(state) = message {
+                active.insert(id, state);
+            }
+        }
+    }
+
+    /// Refuses an empty responder list, identifiers wider than the ID width, and a
+    /// functional ID that is also a response ID.
+    fn check_functional_ids(
+        &self,
+        functional_id: u32,
+        responders: &[FunctionalResponder],
+    ) -> Result<(), CoreError> {
+        if responders.is_empty() {
+            return Err(CoreError::InvalidArgument {
+                what: "functional request without responders",
+            });
+        }
+        let limit = match self.addressing.id_width {
+            CanIdWidth::Bits11 => 0x7FF,
+            CanIdWidth::Bits29 => 0x1FFF_FFFF,
+        };
+        let too_wide = functional_id > limit
+            || responders
+                .iter()
+                .any(|r| r.response_id > limit || r.flow_control_id > limit);
+        if too_wide {
+            return Err(CoreError::InvalidArgument {
+                what: "CAN identifier wider than its ID width",
+            });
+        }
+        if responders.iter().any(|r| r.response_id == functional_id) {
+            return Err(CoreError::InvalidArgument {
+                what: "functional identifier is also a response identifier",
+            });
+        }
+        Ok(())
+    }
+
+    /// Advances one responder's message with one frame that carries its response ID.
+    /// `Err` is a failure to send, which ends the whole call. A fault in the
+    /// responder's own data is `Refused`, which ends only that responder.
+    fn functional_frame(
+        &mut self,
+        responder: FunctionalResponder,
+        frame: &Frame,
+        message: &mut Option<Reassembly>,
+    ) -> Result<FunctionalStep, CoreError> {
+        let data = &frame.bytes[ID_BYTES..];
+        if data.is_empty() || self.rx_address().is_some_and(|address| data[0] != address) {
+            return Ok(FunctionalStep::Pending);
+        }
+        if frame.error_indication || frame.buffer_overflow {
+            return Ok(if message.take().is_some() {
+                FunctionalStep::Refused(CoreError::Transport {
+                    reason: TransportReason::Other,
+                })
+            } else {
+                FunctionalStep::Pending
+            });
+        }
+        if let Err(error) = refuse_padding_error(frame) {
+            *message = None;
+            return Ok(FunctionalStep::Refused(error));
+        }
+        let pdu = match parse_addressed(self.rx_address(), data) {
+            Ok(pdu) => pdu,
+            Err(error) => {
+                *message = None;
+                return Ok(FunctionalStep::Refused(error));
+            }
+        };
+        match pdu {
+            Pdu::Single(payload) => {
+                *message = None;
+                Ok(FunctionalStep::Done(payload.to_vec()))
+            }
+            Pdu::First { length, data } => {
+                if length > self.settings.max_receive_length {
+                    *message = None;
+                    self.transmit_to(
+                        responder.flow_control_id,
+                        encode_flow_control_addressed(
+                            self.tx_address(),
+                            FlowStatus::Overflow,
+                            0,
+                            0,
+                        ),
+                    )?;
+                    return Ok(FunctionalStep::Refused(CoreError::Protocol {
+                        what: "first frame announces a length over the receive limit",
+                    }));
+                }
+                self.transmit_to(
+                    responder.flow_control_id,
+                    encode_flow_control_addressed(
+                        self.tx_address(),
+                        FlowStatus::ContinueToSend,
+                        self.settings.block_size,
+                        self.settings.st_min,
+                    ),
+                )?;
+                *message = Some(Reassembly {
+                    buffer: data.to_vec(),
+                    length,
+                    sequence: 1,
+                    in_block: 0,
+                    cr_deadline: Instant::now() + self.settings.n_cr,
+                });
+                Ok(FunctionalStep::Pending)
+            }
+            Pdu::Consecutive { sequence, data } => {
+                // A consecutive frame with no message in progress is stray.
+                let Some(state) = message.as_mut() else {
+                    return Ok(FunctionalStep::Pending);
+                };
+                if sequence != state.sequence {
+                    *message = None;
+                    return Ok(FunctionalStep::Refused(CoreError::Protocol {
+                        what: "consecutive frame out of sequence",
+                    }));
+                }
+                let room = state.length - state.buffer.len();
+                state
+                    .buffer
+                    .extend_from_slice(&data[..data.len().min(room)]);
+                state.sequence = (sequence + 1) % 16;
+                state.in_block += 1;
+                state.cr_deadline = Instant::now() + self.settings.n_cr;
+                if state.buffer.len() == state.length {
+                    return Ok(message.take().map_or(FunctionalStep::Pending, |done| {
+                        FunctionalStep::Done(done.buffer)
+                    }));
+                }
+                if self.settings.block_size > 0
+                    && state.in_block == u32::from(self.settings.block_size)
+                {
+                    state.in_block = 0;
+                    self.transmit_to(
+                        responder.flow_control_id,
+                        encode_flow_control_addressed(
+                            self.tx_address(),
+                            FlowStatus::ContinueToSend,
+                            self.settings.block_size,
+                            self.settings.st_min,
+                        ),
+                    )?;
+                }
+                Ok(FunctionalStep::Pending)
+            }
+            Pdu::FlowControl { .. } => Ok(FunctionalStep::Pending),
+        }
+    }
+
     /// Waits for the peer's flow control that lets the next block go out.
     fn await_flow_control(&mut self) -> Result<(u8, u8), CoreError> {
         let mut waits = 0;
@@ -374,8 +667,13 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
 
     /// Sends one 8-byte PDU on the transmit identifier.
     fn transmit(&mut self, pdu: [u8; 8]) -> Result<(), CoreError> {
+        self.transmit_to(self.addressing.transmit_id, pdu)
+    }
+
+    /// Sends one 8-byte PDU on the given identifier.
+    fn transmit_to(&mut self, id: u32, pdu: [u8; 8]) -> Result<(), CoreError> {
         let mut data = Vec::with_capacity(ID_BYTES + pdu.len());
-        data.extend_from_slice(&self.addressing.transmit_id.to_be_bytes());
+        data.extend_from_slice(&id.to_be_bytes());
         data.extend_from_slice(&pdu);
         self.transport.send(&data)
     }
@@ -1468,5 +1766,400 @@ mod tests {
             link.receive(Duration::from_millis(10)),
             Err(CoreError::Protocol { what }) if what.contains("padding")
         ));
+    }
+
+    const FUNCTIONAL: u32 = 0x7DF;
+    const ECU_A: u32 = 0x7E8;
+    const ECU_B: u32 = 0x7E9;
+
+    fn responders() -> [FunctionalResponder; 2] {
+        [
+            FunctionalResponder {
+                response_id: ECU_A,
+                flow_control_id: 0x7E0,
+            },
+            FunctionalResponder {
+                response_id: ECU_B,
+                flow_control_id: 0x7E1,
+            },
+        ]
+    }
+
+    fn from_ecu(transport: &mut ScriptedCan, id: u32, pdu: &[u8]) {
+        transport.inbox.push_back(can(id, pdu));
+    }
+
+    fn collect(
+        transport: &mut ScriptedCan,
+        settings: LinkSettings,
+        timeout_ms: u64,
+    ) -> Result<Vec<FunctionalReply>, CoreError> {
+        IsoTpLink::new(transport, addressing())
+            .expect("link")
+            .with_settings(settings)
+            .request_functional(
+                FUNCTIONAL,
+                &[0x01, 0x00],
+                &responders(),
+                Duration::from_millis(timeout_ms),
+            )
+    }
+
+    fn reply(id: u32, payload: &[u8]) -> FunctionalReply {
+        FunctionalReply {
+            id,
+            payload: Ok(payload.to_vec()),
+        }
+    }
+
+    #[test]
+    fn functional_request_goes_out_as_one_single_frame_on_the_functional_id() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &[0x06, 0x41, 0x00, 0xBE, 0x1F, 0xA8, 0x13],
+        );
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert_eq!(
+            transport.sent,
+            vec![vec![
+                0x00, 0x00, 0x07, 0xDF, 0x02, 0x01, 0x00, 0, 0, 0, 0, 0
+            ]]
+        );
+        assert_eq!(
+            replies,
+            vec![reply(ECU_A, &[0x41, 0x00, 0xBE, 0x1F, 0xA8, 0x13])]
+        );
+    }
+
+    #[test]
+    fn functional_collects_replies_from_two_ids() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        from_ecu(&mut transport, ECU_B, &[0x03, 0x41, 0x00, 0x01, 0, 0, 0, 0]);
+        from_ecu(&mut transport, ECU_A, &[0x03, 0x41, 0x00, 0x02, 0, 0, 0, 0]);
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert_eq!(
+            replies,
+            vec![
+                reply(ECU_B, &[0x41, 0x00, 0x01]),
+                reply(ECU_A, &[0x41, 0x00, 0x02])
+            ]
+        );
+    }
+
+    #[test]
+    fn functional_keeps_a_multi_frame_reply_apart_from_another_ecus_single_frame() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let payload: Vec<u8> = (1..=20).collect();
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_first_frame(20, &payload[..6]),
+        );
+        from_ecu(&mut transport, ECU_B, &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0]);
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_consecutive_frame(1, &payload[6..13]),
+        );
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_consecutive_frame(2, &payload[13..]),
+        );
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert_eq!(
+            replies,
+            vec![reply(ECU_B, &[0x41, 0x0C]), reply(ECU_A, &payload)]
+        );
+        // Flow control went to ECU A's own request ID, once, after the request.
+        assert_eq!(transport.sent.len(), 2);
+        assert_eq!(&transport.sent[1][..4], &0x7E0u32.to_be_bytes());
+        assert_eq!(&transport.sent[1][ID_BYTES..], &cts(0));
+    }
+
+    #[test]
+    fn functional_interleaved_multi_frame_replies_from_two_ids_stay_separate() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let a: Vec<u8> = (1..=10).collect();
+        let b: Vec<u8> = (101..=110).collect();
+        from_ecu(&mut transport, ECU_A, &encode_first_frame(10, &a[..6]));
+        from_ecu(&mut transport, ECU_B, &encode_first_frame(10, &b[..6]));
+        from_ecu(&mut transport, ECU_B, &encode_consecutive_frame(1, &b[6..]));
+        from_ecu(&mut transport, ECU_A, &encode_consecutive_frame(1, &a[6..]));
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert_eq!(replies, vec![reply(ECU_B, &b), reply(ECU_A, &a)]);
+        let flow_targets: Vec<&[u8]> = transport.sent[1..].iter().map(|f| &f[..4]).collect();
+        assert_eq!(
+            flow_targets,
+            vec![&0x7E0u32.to_be_bytes()[..], &0x7E1u32.to_be_bytes()[..]]
+        );
+    }
+
+    #[test]
+    fn functional_ignores_ids_outside_the_response_set_and_repeat_replies() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        from_ecu(&mut transport, 0x7EA, &[0x02, 0x41, 0x99, 0, 0, 0, 0, 0]);
+        from_ecu(&mut transport, ECU_A, &[0x02, 0x41, 0x01, 0, 0, 0, 0, 0]);
+        // Even a padding error on an unlisted ID is not this call's business.
+        transport.inbox.push_back(padding_error_frame_on(
+            0x7EB,
+            &[0x02, 0x41, 0x98, 0, 0, 0, 0, 0],
+        ));
+        from_ecu(&mut transport, ECU_A, &[0x02, 0x41, 0x02, 0, 0, 0, 0, 0]);
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert_eq!(replies, vec![reply(ECU_A, &[0x41, 0x01])]);
+    }
+
+    fn padding_error_frame_on(id: u32, pdu: &[u8]) -> Frame {
+        let mut frame = can(id, pdu);
+        frame.padding_error = true;
+        frame
+    }
+
+    #[test]
+    fn functional_padding_error_refuses_that_ecu_and_still_reports_the_others() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let payload: Vec<u8> = (1..=20).collect();
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_first_frame(20, &payload[..6]),
+        );
+        from_ecu(&mut transport, ECU_B, &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0]);
+        transport.inbox.push_back(padding_error_frame_on(
+            ECU_A,
+            &encode_consecutive_frame(1, &payload[6..13]),
+        ));
+        // ECU A's later frames are not reassembled after it was refused.
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_consecutive_frame(2, &payload[13..]),
+        );
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0], reply(ECU_B, &[0x41, 0x0C]));
+        assert_eq!(replies[1].id, ECU_A);
+        assert!(matches!(
+            &replies[1].payload,
+            Err(CoreError::Protocol { what }) if what.contains("padding")
+        ));
+    }
+
+    #[test]
+    fn functional_padding_error_on_a_single_frame_is_refused_not_returned() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        transport.inbox.push_back(padding_error_frame_on(
+            ECU_A,
+            &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0],
+        ));
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert!(matches!(
+            replies.as_slice(),
+            [FunctionalReply { id: ECU_A, payload: Err(CoreError::Protocol { what }) }]
+                if what.contains("padding")
+        ));
+    }
+
+    #[test]
+    fn functional_collection_with_no_replies_ends_at_the_timeout() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let started = Instant::now();
+        let replies = collect(&mut transport, quick(), 30).expect("collect");
+        assert!(replies.is_empty());
+        assert!(started.elapsed() >= Duration::from_millis(30));
+    }
+
+    #[test]
+    fn functional_collection_keeps_listening_for_other_ids_until_the_timeout() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        transport.frame_delay = Duration::from_millis(10);
+        from_ecu(&mut transport, ECU_A, &[0x02, 0x41, 0x01, 0, 0, 0, 0, 0]);
+        from_ecu(&mut transport, ECU_B, &[0x02, 0x41, 0x02, 0, 0, 0, 0, 0]);
+        let replies = collect(&mut transport, quick(), 100).expect("collect");
+        assert_eq!(replies.len(), 2);
+    }
+
+    #[test]
+    fn functional_stalled_multi_frame_reply_times_out_alone() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_first_frame(20, &[1, 2, 3, 4, 5, 6]),
+        );
+        from_ecu(&mut transport, ECU_B, &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0]);
+        let replies = collect(&mut transport, quick(), 5).expect("collect");
+        assert_eq!(
+            replies,
+            vec![
+                reply(ECU_B, &[0x41, 0x0C]),
+                FunctionalReply {
+                    id: ECU_A,
+                    payload: Err(CoreError::Timeout)
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn functional_out_of_sequence_frame_refuses_only_that_ecu() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_first_frame(20, &[1, 2, 3, 4, 5, 6]),
+        );
+        from_ecu(&mut transport, ECU_A, &encode_consecutive_frame(2, &[7; 7]));
+        from_ecu(&mut transport, ECU_B, &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0]);
+        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        assert!(matches!(
+            replies.as_slice(),
+            [
+                FunctionalReply {
+                    id: ECU_A,
+                    payload: Err(CoreError::Protocol { .. })
+                },
+                FunctionalReply {
+                    id: ECU_B,
+                    payload: Ok(_)
+                },
+            ]
+        ));
+    }
+
+    #[test]
+    fn functional_request_longer_than_one_frame_is_refused_before_sending() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let result = IsoTpLink::new(&mut transport, addressing())
+            .expect("link")
+            .request_functional(
+                FUNCTIONAL,
+                &[1, 2, 3, 4, 5, 6, 7, 8],
+                &responders(),
+                Duration::from_millis(10),
+            );
+        assert!(matches!(
+            result,
+            Err(CoreError::Protocol { what }) if what.contains("more than one frame")
+        ));
+        assert!(transport.sent.is_empty());
+
+        // Seven bytes fit a normal single frame, but not one with an address byte.
+        let seven = [1, 2, 3, 4, 5, 6, 7];
+        let ok = IsoTpLink::new(&mut transport, addressing())
+            .expect("link")
+            .request_functional(FUNCTIONAL, &seven, &responders(), Duration::from_millis(1));
+        assert_eq!(ok, Ok(Vec::new()));
+        let mut extended = ScriptedCan::new(Framing::RawFrames);
+        let refused = IsoTpLink::new(&mut extended, extended_addressing())
+            .expect("link")
+            .request_functional(FUNCTIONAL, &seven, &responders(), Duration::from_millis(1));
+        assert!(matches!(refused, Err(CoreError::Protocol { .. })));
+        assert!(extended.sent.is_empty());
+    }
+
+    #[test]
+    fn functional_extended_addressing_prefixes_the_request_and_filters_replies() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        from_ecu(&mut transport, ECU_A, &[0x99, 0x01, 0x11, 0, 0, 0, 0, 0]);
+        from_ecu(&mut transport, ECU_A, &[0xF1, 0x01, 0x22, 0, 0, 0, 0, 0]);
+        let replies = IsoTpLink::new(&mut transport, extended_addressing())
+            .expect("link")
+            .with_settings(quick())
+            .request_functional(
+                FUNCTIONAL,
+                &[0x3E],
+                &responders(),
+                Duration::from_millis(10),
+            )
+            .expect("collect");
+        assert_eq!(
+            transport.sent,
+            vec![vec![
+                0x00, 0x00, 0x07, 0xDF, 0x10, 0x01, 0x3E, 0, 0, 0, 0, 0
+            ]]
+        );
+        assert_eq!(replies, vec![reply(ECU_A, &[0x22])]);
+    }
+
+    #[test]
+    fn functional_flow_control_follows_block_size_and_the_receive_limit() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let payload: Vec<u8> = (1..=27).collect();
+        from_ecu(
+            &mut transport,
+            ECU_A,
+            &encode_first_frame(27, &payload[..6]),
+        );
+        // ECU B announces a length over the limit and is told Overflow on its own ID.
+        from_ecu(
+            &mut transport,
+            ECU_B,
+            &encode_first_frame_addressed(None, MAX_RECEIVE_LENGTH + 1, &[1, 2]),
+        );
+        for (index, chunk) in payload[6..].chunks(7).enumerate() {
+            from_ecu(
+                &mut transport,
+                ECU_A,
+                &encode_consecutive_frame((index + 1) as u8, chunk),
+            );
+        }
+        let settings = LinkSettings {
+            block_size: 2,
+            ..quick()
+        };
+        let replies = collect(&mut transport, settings, 10).expect("collect");
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[1], reply(ECU_A, &payload));
+        assert!(matches!(
+            replies[0].payload,
+            Err(CoreError::Protocol { .. })
+        ));
+        assert_eq!(replies[0].id, ECU_B);
+        // Flow control: A's first frame, B's overflow, then A's block boundary.
+        let flow: Vec<(u32, Vec<u8>)> = transport.sent[1..]
+            .iter()
+            .map(|f| {
+                (
+                    u32::from_be_bytes([f[0], f[1], f[2], f[3]]),
+                    f[ID_BYTES..].to_vec(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            flow,
+            vec![
+                (0x7E0, cts(2).to_vec()),
+                (0x7E1, overflow().to_vec()),
+                (0x7E0, cts(2).to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn functional_refuses_bad_arguments_before_sending() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        let mut link = IsoTpLink::new(&mut transport, addressing()).expect("link");
+        let timeout = Duration::from_millis(1);
+        assert!(matches!(
+            link.request_functional(FUNCTIONAL, &[], &responders(), timeout),
+            Err(CoreError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            link.request_functional(FUNCTIONAL, &[1], &[], timeout),
+            Err(CoreError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            link.request_functional(ECU_A, &[1], &responders(), timeout),
+            Err(CoreError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            link.request_functional(0x800, &[1], &responders(), timeout),
+            Err(CoreError::InvalidArgument { .. })
+        ));
+        assert!(transport.sent.is_empty());
     }
 }

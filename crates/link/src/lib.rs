@@ -9,5 +9,5 @@ pub mod kline;
 mod link;
 mod message;
 
-pub use link::{IsoTpLink, LinkSettings};
+pub use link::{FunctionalReply, FunctionalResponder, IsoTpLink, LinkSettings};
 pub use message::MessageLink;
