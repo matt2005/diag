@@ -95,15 +95,15 @@ Every report labels evidence as simulated (fake pipe, recorded text), emulator, 
 
 ## 7. Open decisions for the user
 
-All are OPEN.
+Decided by the user on 2026-11-22 unless marked open.
 
-- OD-A1, transport first. Recommendation: USB serial with the OpenDIAG adapter, since its USB CDC row is the only measured ELM327 evidence and the BLE path has the OD-6 question. BLE second.
-- OD-A2, cloud or OBD Vault feature. Recommendation: none in Phase 11. The app stays local, with no account and no network permission. Revisit export later.
-- OD-A3, minSdk and targetSdk. minSdk 26 is settled (OD-2). targetSdk 37 was set by the agent in `libs.versions.toml`, beyond the recorded pins, and needs approval. Recommendation: approve it for development, and decide the release value after checking Play's target-API requirement, which I have not checked.
-- OD-A4, test devices (OD-2 asks for a device list; none is recorded). Recommendation: one phone with USB OTG, one with BLE, and the x86_64 emulator.
-- OD-A5, new `crates/android` crate (recommended) or extend `opencardev-ffi`; and where the ELM327 transport starts.
-- OD-A6, USB serial library, and acceptance of a third-party dependency.
-- OD-A7, threading and queue ownership (see section 3). Recommendation: the dedicated worker thread, a fixed-capacity queue owned by the Kotlin transport, and drops reported to Rust as `Transport` errors.
+- OD-A1, transport first. **Decided: USB serial with the OpenDIAG adapter.** BLE second. Milestone 6 is next, and milestone 7 follows it.
+- OD-A2, cloud or OBD Vault feature. **Decided: none.** The app stays local, with no account and no network permission.
+- OD-A3, minSdk and targetSdk. minSdk 26 is settled (OD-2). **Decided: targetSdk 37 is approved for development.** The release value is still open until Play's target-API requirement is checked, which has not been done.
+- OD-A4, test devices. **Decided: LDPlayer, installed locally, as the emulator.** It can run milestone 3 (the screen shows `0.1.0`) and the simulated checks. It is not a substitute for milestones 6 and 7. A Windows emulator does not normally pass a real USB or Bluetooth adapter through to the guest, so the USB and BLE checks still need a real phone with USB OTG and BLE, which has not been chosen. This passthrough is expected, not verified on this machine.
+- OD-A5, crate placement. **Decided: a new `crates/android` crate**, with the ELM327 framing in it. This is what was built.
+- OD-A6, USB serial library, and acceptance of a third-party dependency. **Decided: usb-serial-for-android, a third-party dependency, accepted.** It is not yet added to the Gradle build; that happens with milestone 6.
+- OD-A7, threading and queue ownership. **Decided: as recommended.** One dedicated worker thread, a fixed-capacity queue owned by the Kotlin transport, and drops reported to Rust as `Transport` errors. This is what was built.
 
 ## 8. Risks and what is not verified
 
