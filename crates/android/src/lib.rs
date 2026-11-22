@@ -99,3 +99,27 @@ pub fn elm327_current_data(pipe: Arc<dyn BytePipe>, pid: u8) -> Result<Vec<EcuRe
     link.initialise()?;
     Ok(opencardev_ffi::functional_current_data(&mut link, pid)?)
 }
+
+/// What an ELM327 reports about itself, from read-only queries. Optional fields are
+/// `None` when the adapter did not answer that query.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AdapterInfo {
+    /// `ATI`, for example `ELM327 v1.5`.
+    pub version: String,
+    /// `AT@1`, the device description.
+    pub device_description: Option<String>,
+    /// `ATDP`, the protocol in use, for example `ISO 15765-4 (CAN 11/500)`.
+    pub protocol: Option<String>,
+    /// `ATDPN`, the protocol number, for example `A6`.
+    pub protocol_number: Option<String>,
+    /// `ATRV`, the battery voltage the adapter reads, for example `12.6V`.
+    pub battery_volts: Option<String>,
+}
+
+/// Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
+/// change or an OBD request, so it does not touch the bus. Blocks, so call it from the
+/// worker thread.
+#[uniffi::export]
+pub fn elm327_adapter_info(pipe: Arc<dyn BytePipe>) -> Result<AdapterInfo, ScanError> {
+    Ok(elm327::Elm327Link::new(pipe).identify()?)
+}

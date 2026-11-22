@@ -123,8 +123,10 @@ class UsbAdapterConnector(private val context: Context) {
                 UsbSerialPort.STOPBITS_1,
                 UsbSerialPort.PARITY_NONE,
             )
-            // The firmware treats the port as open only while DTR is asserted (usb_cdc.c line state).
+            // The firmware treats the port as open only while DTR and RTS are both asserted
+            // (opendiag-firmware main/usb_cdc.c tinyusb_cdc_line_state_cb). Without RTS it never replies.
             port.dtr = true
+            port.rts = true
         } catch (e: IOException) {
             runCatching { port.close() }
             throw UsbOpenException(UsbOpenFailure.OpenFailed)

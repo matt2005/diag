@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use opencardev_core::{CoreError, TransportReason};
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder};
 
-use crate::BytePipe;
+use crate::{AdapterInfo, BytePipe};
 
 /// The 11-bit functional request ID an ELM327 uses by default.
 const FUNCTIONAL_ID: u32 = 0x7DF;
@@ -92,6 +92,28 @@ impl Elm327Link {
         Ok(())
     }
 
+    /// Read-only identity queries: `ATI`, `AT@1`, `ATDP`, `ATDPN` and `ATRV`. None of them
+    /// changes the adapter's settings or sends anything on the bus. `ATI` must answer;
+    /// the others are optional, because clones and older firmware often leave them out.
+    pub fn identify(&mut self) -> Result<AdapterInfo, CoreError> {
+        let version = self.query("ATI")?.ok_or(CoreError::Protocol {
+            what: "ELM327 did not identify itself",
+        })?;
+        Ok(AdapterInfo {
+            version,
+            device_description: self.query("AT@1")?,
+            protocol: self.query("ATDP")?,
+            protocol_number: self.query("ATDPN")?,
+            battery_volts: self.query("ATRV")?,
+        })
+    }
+
+    /// The first reply line of one command, or `None` for a missing, `NO DATA` or error reply.
+    fn query(&mut self, command: &str) -> Result<Option<String>, CoreError> {
+        let reply = self.command(command)?.into_iter().find(|line| line != "OK");
+        Ok(reply.filter(|line| line != "NO DATA" && adapter_error(line).is_none()))
+    }
+
     /// Sends one command and returns the reply lines, without the echo of the command
     /// and without `SEARCHING...`.
     fn command(&mut self, command: &str) -> Result<Vec<String>, CoreError> {
@@ -127,6 +149,21 @@ impl Elm327Link {
             }
         }
     }
+}
+
+/// The adapter's own error text, such as `?` or `BUS INIT: ...ERROR` or `UNABLE TO CONNECT`.
+/// The ELM327 has no numeric status, so `code` is 0 and the text is the description.
+fn adapter_error(line: &str) -> Option<CoreError> {
+    let is_error = line == "?"
+        || line.contains("ERROR")
+        || line.starts_with("UNABLE")
+        || line.starts_with("BUS BUSY")
+        || line == "BUFFER FULL"
+        || line == "STOPPED";
+    is_error.then(|| CoreError::Adapter {
+        code: 0,
+        description: line.to_owned(),
+    })
 }
 
 /// One ECU's line with headers and spaces on: `7E8 06 41 00 BE 3E A8 13`. The byte
@@ -179,6 +216,9 @@ impl FunctionalMessageLink for Elm327Link {
         for line in lines? {
             if line == "NO DATA" {
                 continue;
+            }
+            if let Some(error) = adapter_error(&line) {
+                return Err(error);
             }
             let (id, payload) = parse_ecu_line(&line)?;
             // Ignore other IDs and later frames of an ECU already answered.
@@ -362,6 +402,49 @@ mod tests {
     }
 
     #[test]
+    fn an_adapter_error_reply_is_reported_as_the_adapter_refusing() {
+        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}0100\rSEARCHING...\r?\r\r>"), 4);
+        assert_eq!(
+            crate::elm327_current_data(pipe, 0x00),
+            Err(ScanError::Failed {
+                error: FfiError::Adapter {
+                    code: 0,
+                    description: "?".to_owned(),
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn identify_reads_the_queries_and_leaves_out_the_ones_that_failed() {
+        let pipe = ScriptedPipe::with_chunks(
+            "ATI\rELM327 v1.5\r\r>AT@1\r?\r\r>ATDP\rISO 15765-4 (CAN 11/500)\r\r>ATDPN\rA6\r\r>ATRV\rNO DATA\r\r>",
+            4,
+        );
+        assert_eq!(
+            link(pipe).identify(),
+            Ok(AdapterInfo {
+                version: "ELM327 v1.5".to_owned(),
+                device_description: None,
+                protocol: Some("ISO 15765-4 (CAN 11/500)".to_owned()),
+                protocol_number: Some("A6".to_owned()),
+                battery_volts: None,
+            })
+        );
+    }
+
+    #[test]
+    fn an_adapter_that_does_not_identify_itself_is_a_protocol_error() {
+        let pipe = ScriptedPipe::with_chunks("ATI\r?\r\r>", 4);
+        assert_eq!(
+            link(pipe).identify(),
+            Err(CoreError::Protocol {
+                what: "ELM327 did not identify itself",
+            })
+        );
+    }
+
+    #[test]
     fn a_silent_adapter_times_out() {
         let mut link = link(ScriptedPipe::with_chunks("", 1));
         assert_eq!(link.initialise(), Err(CoreError::Timeout));
@@ -421,6 +504,8 @@ mod tests {
             Ok((0x7E8, Err(CoreError::Protocol { .. })))
         ));
         assert!(parse_ecu_line("CAN ERROR").is_err());
+        assert!(adapter_error("CAN ERROR").is_some());
+        assert!(adapter_error("7E8 06 41 00").is_none());
         assert!(matches!(
             parse_ecu_line("7E8 06 41 00"),
             Ok((0x7E8, Err(CoreError::Protocol { .. })))

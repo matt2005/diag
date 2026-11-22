@@ -2,6 +2,7 @@ package org.opendiag.app
 
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.ScanException
+import uniffi.opencardev_android.elm327AdapterInfo
 import uniffi.opencardev_android.elm327CurrentData
 import uniffi.opencardev_ffi.EcuOutcome
 import uniffi.opencardev_ffi.FfiException
@@ -143,3 +144,14 @@ fun runScan(pipe: BytePipe): ScanOutcome {
         return ScanOutcome.Failed(describeFailure(e.error))
     }
 }
+
+/**
+ * Reads the adapter's identity (read-only queries only). Blocks, so call it only from the
+ * scan worker thread (OD-A7).
+ */
+fun identifyAdapter(pipe: BytePipe): AdapterUiState =
+    try {
+        AdapterUiState.Info(elm327AdapterInfo(pipe))
+    } catch (e: ScanException.Failed) {
+        AdapterUiState.Failed(describeFailure(e.error))
+    }

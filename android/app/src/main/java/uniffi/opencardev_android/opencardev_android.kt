@@ -715,6 +715,8 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_opencardev_android_checksum_func_elm327_adapter_info(
+    ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_current_data(
     ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_write(
@@ -757,6 +759,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_method_bytepipe_take_dropped_bytes(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_opencardev_android_fn_func_elm327_adapter_info(`pipe`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_current_data(`pipe`: Long,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_opencardev_android_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -878,6 +882,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_adapter_info() and 0xFFFF) != 58401) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_current_data() and 0xFFFF) != 44443) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1613,6 +1620,78 @@ public object FfiConverterTypeBytePipe: FfiConverter<BytePipe, Long> {
 
 
 
+/**
+ * What an ELM327 reports about itself, from read-only queries. Optional fields are
+ * `None` when the adapter did not answer that query.
+ */
+data class AdapterInfo (
+    /**
+     * `ATI`, for example `ELM327 v1.5`.
+     */
+    var `version`: kotlin.String
+    , 
+    /**
+     * `AT@1`, the device description.
+     */
+    var `deviceDescription`: kotlin.String?
+    , 
+    /**
+     * `ATDP`, the protocol in use, for example `ISO 15765-4 (CAN 11/500)`.
+     */
+    var `protocol`: kotlin.String?
+    , 
+    /**
+     * `ATDPN`, the protocol number, for example `A6`.
+     */
+    var `protocolNumber`: kotlin.String?
+    , 
+    /**
+     * `ATRV`, the battery voltage the adapter reads, for example `12.6V`.
+     */
+    var `batteryVolts`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAdapterInfo: FfiConverterRustBuffer<AdapterInfo> {
+    override fun read(buf: ByteBuffer): AdapterInfo {
+        return AdapterInfo(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AdapterInfo) = (
+            FfiConverterString.allocationSize(value.`version`) +
+            FfiConverterOptionalString.allocationSize(value.`deviceDescription`) +
+            FfiConverterOptionalString.allocationSize(value.`protocol`) +
+            FfiConverterOptionalString.allocationSize(value.`protocolNumber`) +
+            FfiConverterOptionalString.allocationSize(value.`batteryVolts`)
+    )
+
+    override fun write(value: AdapterInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`version`, buf)
+            FfiConverterOptionalString.write(value.`deviceDescription`, buf)
+            FfiConverterOptionalString.write(value.`protocol`, buf)
+            FfiConverterOptionalString.write(value.`protocolNumber`, buf)
+            FfiConverterOptionalString.write(value.`batteryVolts`, buf)
+    }
+}
+
+
+
 
 
 /**
@@ -1788,6 +1867,38 @@ public object FfiConverterTypeScanError : FfiConverterRustBuffer<ScanException> 
 /**
  * @suppress
  */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
     override fun read(buf: ByteBuffer): kotlin.ByteArray? {
         if (buf.get().toInt() == 0) {
@@ -1856,6 +1967,23 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
             }
         )
 }
+        /**
+         * Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
+         * change or an OBD request, so it does not touch the bus. Blocks, so call it from the
+         * worker thread.
+         */
+    @Throws(ScanException::class) fun `elm327AdapterInfo`(`pipe`: BytePipe): AdapterInfo {
+            return FfiConverterTypeAdapterInfo.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_adapter_info(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),_status)
+}
+    )
+    }
+    
+
         /**
          * Reads one mode 01 PID from every ECU that answers over an ELM327 adapter behind
          * `pipe`. PID 0x00 reads the first supported-PID bitmap. Blocks until the reply

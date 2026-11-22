@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import uniffi.opencardev_android.AdapterInfo
 
 sealed interface ScanUiState {
     data object Idle : ScanUiState
@@ -93,6 +94,55 @@ private fun EcuCard(ecu: EcuReport) {
             }
             ecu.values.forEach { Text("PID ${pidHex(it.pid)} ${it.label}: ${it.text}") }
             ecu.failures.forEach { Text("PID ${pidHex(it.pid)} - ${failureLine(it.failure)}") }
+        }
+    }
+}
+
+/** The adapter test, kept apart from the scan: it sends only read-only identity queries. */
+sealed interface AdapterUiState {
+    data object Idle : AdapterUiState
+    data object Running : AdapterUiState
+    data class Info(val info: AdapterInfo) : AdapterUiState
+    data class Failed(val failure: FailureView) : AdapterUiState
+
+    /** The test could not start, for example no adapter is attached. Not an FfiError. */
+    data class NotRun(val reason: String) : AdapterUiState
+}
+
+/** The "Test adapter" button and its result. The button is disabled while [enabled] is false. */
+@Composable
+fun AdapterTestSection(
+    state: AdapterUiState,
+    enabled: Boolean,
+    onTest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Button(onClick = onTest, enabled = enabled && state != AdapterUiState.Running) { Text("Test adapter") }
+        Text(
+            "Reads the adapter's version and settings only. Nothing is sent on the bus.",
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        when (state) {
+            AdapterUiState.Idle -> Unit
+            AdapterUiState.Running -> Text("Testing adapter...", modifier = Modifier.padding(top = 8.dp))
+            is AdapterUiState.NotRun -> Text("Adapter test did not run: ${state.reason}", modifier = Modifier.padding(top = 8.dp))
+            is AdapterUiState.Failed -> FailureCard("Adapter test failed", state.failure)
+            is AdapterUiState.Info -> AdapterInfoCard(state.info)
+        }
+    }
+}
+
+@Composable
+private fun AdapterInfoCard(info: AdapterInfo) {
+    Card(modifier = Modifier.padding(top = 8.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Adapter", style = MaterialTheme.typography.titleMedium)
+            Text("Version: ${info.version}")
+            info.deviceDescription?.let { Text("Device: $it") }
+            info.protocol?.let { Text("Protocol (mode): $it") }
+            info.protocolNumber?.let { Text("Protocol number: $it") }
+            info.batteryVolts?.let { Text("Adapter reads battery: $it") }
         }
     }
 }

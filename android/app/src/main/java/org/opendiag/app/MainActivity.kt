@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
 
     private var coreVersionText by mutableStateOf("loading")
     private var scanState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
+    private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +60,12 @@ class MainActivity : ComponentActivity() {
                             onRunUsb = ::runUsbScan,
                             runLabel = "Run simulated scan",
                         )
+                        AdapterTestSection(
+                            state = adapterState,
+                            enabled = scanState != ScanUiState.Running,
+                            onTest = ::runAdapterTest,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
                     }
                 }
             }
@@ -72,6 +79,7 @@ class MainActivity : ComponentActivity() {
      * Bench use only until the user authorizes a vehicle.
      */
     private fun runUsbScan() {
+        if (adapterState == AdapterUiState.Running) return
         scanState = ScanUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -86,6 +94,25 @@ class MainActivity : ComponentActivity() {
                     onSuccess = { ScanUiState.Done(it) },
                     onFailure = { ScanUiState.NotRun(usbReason(it)) },
                 )
+            }
+        }
+    }
+
+    /**
+     * READ-ONLY. Sends only the adapter identity queries (ATI, AT@1, ATDP, ATDPN, ATRV), all
+     * made by the Rust `elm327_adapter_info` over the pipe. No OBD request, no protocol change,
+     * and nothing is written to the bus. Same bench-only rule as the scan.
+     */
+    private fun runAdapterTest() {
+        if (scanState == ScanUiState.Running) return
+        adapterState = AdapterUiState.Running
+        usb.requestAdapter { found ->
+            val device = found.getOrElse {
+                adapterState = AdapterUiState.NotRun(usbReason(it))
+                return@requestAdapter
+            }
+            worker.submit({ usb.open(device).use { pipe -> identifyAdapter(pipe) } }) { result ->
+                adapterState = result.getOrElse { AdapterUiState.NotRun(usbReason(it)) }
             }
         }
     }
