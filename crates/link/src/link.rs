@@ -1107,6 +1107,41 @@ mod tests {
     }
 
     #[test]
+    fn a_first_frame_with_a_padding_error_is_refused_without_flow_control() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        transport
+            .inbox
+            .push_back(padding_error_frame(&encode_first_frame(
+                20,
+                &[1, 2, 3, 4, 5, 6],
+            )));
+        let mut link = IsoTpLink::new(&mut transport, addressing()).expect("link");
+        assert!(matches!(
+            link.receive(Duration::from_millis(10)),
+            Err(CoreError::Protocol { what }) if what.contains("padding")
+        ));
+        // A refused first frame is never answered, so the peer cannot start sending.
+        assert!(transport.sent_pdus().is_empty());
+    }
+
+    #[test]
+    fn a_refused_padding_error_frame_leaves_no_partial_message_behind() {
+        let mut transport = ScriptedCan::new(Framing::RawFrames);
+        transport.push_from_peer(&encode_first_frame(20, &[1, 2, 3, 4, 5, 6]));
+        transport
+            .inbox
+            .push_back(padding_error_frame(&encode_consecutive_frame(1, &[7; 7])));
+        transport.push_from_peer(&[0x01, 0x3E, 0, 0, 0, 0, 0, 0]);
+        let mut link = IsoTpLink::new(&mut transport, addressing()).expect("link");
+        assert!(link.receive(Duration::from_millis(10)).is_err());
+        // The next message stands alone: nothing of the discarded one is carried over.
+        assert_eq!(
+            link.receive(Duration::from_millis(10)).expect("receive"),
+            Some(vec![0x3E])
+        );
+    }
+
+    #[test]
     fn a_flow_control_frame_with_a_padding_error_is_refused() {
         let mut transport = ScriptedCan::new(Framing::RawFrames);
         transport.inbox.push_back(padding_error_frame(&cts(0)));
