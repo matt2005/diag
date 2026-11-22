@@ -291,6 +291,8 @@ name = "opencardev-ffi"
 version = "0.1.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-link",
+ "opencardev-services",
  "uniffi",
 ]
 

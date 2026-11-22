@@ -95,11 +95,130 @@ impl From<opencardev_core::CoreError> for FfiError {
     }
 }
 
+/// What one ECU answered to a functional request: the data bytes, or why its reply
+/// was refused.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum EcuOutcome {
+    Data { bytes: Vec<u8> },
+    Failed { error: FfiError },
+}
+
+/// FFI form of `opencardev_services::obd::EcuReply`: one responding ECU.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EcuReading {
+    /// The response CAN ID the reply arrived on (0x7E8 to 0x7EF).
+    pub id: u32,
+    pub outcome: EcuOutcome,
+}
+
+/// Reads one mode 01 PID from every ECU that answers. A silent bus gives an empty
+/// list; a refused reply is that ECU's `Failed` entry. Only a failure of the call
+/// itself is `Err`.
+///
+/// UniFFI cannot export a `&mut dyn FunctionalMessageLink`, and this crate has no
+/// link handle yet, so this is a plain function for the future handle to call.
+pub fn functional_current_data(
+    link: &mut dyn opencardev_link::FunctionalMessageLink,
+    pid: u8,
+) -> Result<Vec<EcuReading>, FfiError> {
+    let replies = opencardev_services::obd::functional_current_data(
+        link,
+        opencardev_services::exchange::Timing::default(),
+        pid,
+    )?;
+    Ok(replies
+        .into_iter()
+        .map(|reply| EcuReading {
+            id: reply.id,
+            outcome: match reply.data {
+                Ok(bytes) => EcuOutcome::Data { bytes },
+                Err(error) => EcuOutcome::Failed {
+                    error: error.into(),
+                },
+            },
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use opencardev_core::{CoreError, TransportReason as CoreReason};
+    use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder};
 
     use super::*;
+
+    /// A scripted functional link: it returns the canned replies. No transport or
+    /// hardware is involved.
+    struct ScriptedLink(Vec<FunctionalReply>);
+
+    impl FunctionalMessageLink for ScriptedLink {
+        fn request_functional(
+            &mut self,
+            _functional_id: u32,
+            _payload: &[u8],
+            _responders: &[FunctionalResponder],
+            _timeout: Duration,
+        ) -> Result<Vec<FunctionalReply>, CoreError> {
+            Ok(std::mem::take(&mut self.0))
+        }
+    }
+
+    fn reply(id: u32, payload: &[u8]) -> FunctionalReply {
+        FunctionalReply {
+            id,
+            payload: Ok(payload.to_vec()),
+        }
+    }
+
+    #[test]
+    fn functional_read_returns_one_ecu_with_its_data() {
+        let mut link = ScriptedLink(vec![reply(0x7E8, &[0x41, 0x0C, 0x1A, 0xF8])]);
+        assert_eq!(
+            functional_current_data(&mut link, 0x0C),
+            Ok(vec![EcuReading {
+                id: 0x7E8,
+                outcome: EcuOutcome::Data {
+                    bytes: vec![0x1A, 0xF8],
+                },
+            }])
+        );
+    }
+
+    #[test]
+    fn functional_read_keeps_each_ecu_under_its_own_id_and_error() {
+        let mut link = ScriptedLink(vec![
+            reply(0x7E8, &[0x41, 0x0C, 0x1A, 0xF8]),
+            reply(0x7E9, &[0x7F, 0x01, 0x12]),
+        ]);
+        assert_eq!(
+            functional_current_data(&mut link, 0x0C),
+            Ok(vec![
+                EcuReading {
+                    id: 0x7E8,
+                    outcome: EcuOutcome::Data {
+                        bytes: vec![0x1A, 0xF8],
+                    },
+                },
+                EcuReading {
+                    id: 0x7E9,
+                    outcome: EcuOutcome::Failed {
+                        error: FfiError::NegativeResponse {
+                            service: 0x01,
+                            code: 0x12,
+                        },
+                    },
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn functional_read_of_a_silent_bus_is_an_empty_list() {
+        let mut link = ScriptedLink(vec![]);
+        assert_eq!(functional_current_data(&mut link, 0x0C), Ok(vec![]));
+    }
 
     #[test]
     fn core_errors_keep_their_variant_names_across_the_boundary() {
