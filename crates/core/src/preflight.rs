@@ -563,6 +563,176 @@ mod tests {
         assert_eq!(interaction.calls(), 1);
     }
 
+    fn refusal(reason: RefusalReason) -> Option<CoreError> {
+        Some(CoreError::NotAuthorized { reason })
+    }
+
+    #[test]
+    fn missing_vehicle_is_reported_before_identity_mismatch_and_unknown() {
+        let caps = plain_capabilities();
+        for compatibility in [Compatibility::Mismatch, Compatibility::Unknown] {
+            let mut interaction = ScriptedInteraction::new([Decision::Confirm]);
+            let result = authorize_write(
+                request(WriteAction::EcuReset, None, &caps, compatibility, true),
+                &mut interaction,
+            );
+            assert_eq!(result.err(), refusal(RefusalReason::ExplicitVehicle));
+            assert_eq!(interaction.calls(), 0);
+        }
+    }
+
+    #[test]
+    fn empty_vin_selection_counts_as_a_missing_vehicle() {
+        let caps = plain_capabilities();
+        let mut interaction = ScriptedInteraction::new([Decision::Confirm]);
+        let result = authorize_write(
+            request(
+                WriteAction::EcuReset,
+                Some(VehicleSelection::Vin(String::new())),
+                &caps,
+                Compatibility::Compatible,
+                false,
+            ),
+            &mut interaction,
+        );
+        assert_eq!(result.err(), refusal(RefusalReason::ExplicitVehicle));
+        assert_eq!(interaction.calls(), 0);
+    }
+
+    #[test]
+    fn identity_refusal_is_reported_before_a_missing_capability() {
+        // PinDrive on a transport without pin control, with a bad identity: the
+        // identity reason wins, and the user is never asked.
+        let caps = plain_capabilities();
+        for (compatibility, reason) in [
+            (Compatibility::Mismatch, RefusalReason::IdentityMismatch),
+            (Compatibility::Unknown, RefusalReason::IdentityUnknown),
+        ] {
+            let mut interaction = ScriptedInteraction::new([Decision::Confirm]);
+            let result = authorize_write(
+                request(WriteAction::PinDrive, vin(), &caps, compatibility, false),
+                &mut interaction,
+            );
+            assert_eq!(result.err(), refusal(reason));
+            assert_eq!(interaction.calls(), 0);
+        }
+    }
+
+    #[test]
+    fn mismatch_refuses_every_action_with_every_interaction() {
+        let caps = Capabilities {
+            pin_control: true,
+            programming_voltage: true,
+            ..plain_capabilities()
+        };
+        for action in WriteAction::ALL {
+            for allow_unknown in [false, true] {
+                let mut confirming = ScriptedInteraction::new([Decision::Confirm]);
+                let result = authorize_write(
+                    request(action, vin(), &caps, Compatibility::Mismatch, allow_unknown),
+                    &mut confirming,
+                );
+                assert_eq!(
+                    result.err(),
+                    refusal(RefusalReason::IdentityMismatch),
+                    "{}",
+                    action.name()
+                );
+                assert_eq!(confirming.calls(), 0, "{}", action.name());
+                let result = authorize_write(
+                    request(action, vin(), &caps, Compatibility::Mismatch, allow_unknown),
+                    &mut AutoConfirm,
+                );
+                assert_eq!(result.err(), refusal(RefusalReason::IdentityMismatch));
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_identity_refuses_every_action_without_the_override() {
+        let caps = Capabilities {
+            pin_control: true,
+            programming_voltage: true,
+            ..plain_capabilities()
+        };
+        for action in WriteAction::ALL {
+            let result = authorize_write(
+                request(action, vin(), &caps, Compatibility::Unknown, false),
+                &mut AutoConfirm,
+            );
+            assert_eq!(
+                result.err(),
+                refusal(RefusalReason::IdentityUnknown),
+                "{}",
+                action.name()
+            );
+        }
+    }
+
+    #[test]
+    fn declined_confirmation_refuses_every_action_for_every_passing_identity() {
+        let caps = Capabilities {
+            pin_control: true,
+            programming_voltage: true,
+            ..plain_capabilities()
+        };
+        for action in WriteAction::ALL {
+            for (compatibility, allow_unknown) in [
+                (Compatibility::Compatible, false),
+                (Compatibility::Unknown, true),
+            ] {
+                let result = authorize_write(
+                    request(action, vin(), &caps, compatibility, allow_unknown),
+                    &mut Decline,
+                );
+                assert_eq!(
+                    result.err(),
+                    refusal(RefusalReason::ConfirmationDeclined),
+                    "{}",
+                    action.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn capability_refusal_happens_even_when_every_other_check_passes_and_user_would_confirm() {
+        let caps = plain_capabilities();
+        for action in [WriteAction::PinDrive, WriteAction::ProgrammingVoltage] {
+            let mut interaction = ScriptedInteraction::new([Decision::Confirm]);
+            let result = authorize_write(
+                request(action, vin(), &caps, Compatibility::Compatible, false),
+                &mut interaction,
+            );
+            assert!(matches!(result.err(), Some(CoreError::Unsupported { .. })));
+            assert_eq!(interaction.calls(), 0);
+        }
+    }
+
+    #[test]
+    fn prompt_carries_the_named_vehicle_and_override_note() {
+        let caps = plain_capabilities();
+        let mut interaction = ScriptedInteraction::new([Decision::Confirm]);
+        authorize_write(
+            request(
+                WriteAction::ClearDtcs,
+                Some(VehicleSelection::Named("Golf Mk4 test car".into())),
+                &caps,
+                Compatibility::Unknown,
+                true,
+            ),
+            &mut interaction,
+        )
+        .expect("authorised with override");
+        let prompt = &interaction.prompts()[0];
+        assert_eq!(
+            prompt.vehicle,
+            VehicleSelection::Named("Golf Mk4 test car".into())
+        );
+        assert!(prompt.summary.contains("Golf Mk4 test car"));
+        assert!(prompt.summary.contains("not verified"));
+    }
+
     #[test]
     fn every_gated_action_needs_confirmation_when_identity_is_compatible() {
         let caps = Capabilities {
