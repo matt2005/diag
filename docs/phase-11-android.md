@@ -68,10 +68,16 @@ No Android transport has run against any hardware. A run against an adapter or v
 Each exit condition can be checked without the next milestone.
 
 1. Boundary builds. cargo-ndk builds the Android crate for all four targets in the android image. Check: four `.so` files exist, exit 0. No device.
+   Status: built, build-only evidence. `crates/android` (`opencardev-android`) builds with cargo-ndk 4.1.2 in the android image for all four ABIs; `libopencardev_android.so` exists under `android/app/src/main/jniLibs/<abi>/` (not committed, ignored by `android/.gitignore`). No device or emulator has loaded it.
 2. Bindings generated. `uniffi-bindgen` produces Kotlin from the library. Check: it compiles under `assembleDebug`.
+   Status: built, build-only evidence. uniffi-bindgen 0.32.2 (library mode, run in the android image) generated Kotlin into `android/app/src/main/java/uniffi/`, which is tracked; `android/tools/generate-bindings.sh` regenerates it. `assembleDebug` compiles with it.
 3. One call through the app. The APK packages the libraries and the activity shows `core_version()`. Check: on an x86_64 emulator or a device, the screen shows `0.1.0`. This is the first run of the app anywhere.
+   Status: build-level only. `MainActivity` calls `core_version()` on the scan worker thread and shows it. The debug APK packages `libopencardev_android.so` and `libopencardev_ffi.so` for arm64-v8a, armeabi-v7a, x86 and x86_64. The on-screen `0.1.0` check has not been done: no device or emulator has run the app.
 4. Transport boundary, simulated. The callback trait exists; a Kotlin fake pipe feeds recorded ELM327 text to Rust and a scan returns a PID list. Check: a JVM unit test passes. Simulated evidence only.
+   Status: Rust half only, simulated evidence. The `BytePipe` callback trait, the ELM327 framing and `elm327_current_data` exist in `crates/android`, with Rust tests over a scripted pipe carrying hand-written ELM327 text. The Kotlin fake pipe and its JVM test do not exist yet.
+   Kotlin half: `QueuedBytePipe` (fixed capacity in bytes, counts drops, `takeDroppedBytes` reports them) is fed by an injected `ByteSource`; Rust calls run on one `ScanWorker` thread. 17 JVM tests pass in the android image (`testDebugUnitTest`), including hand-written ELM327 text through the pipe into `elm327_current_data` returning the PID list, loaded from a host build of the library. Simulated evidence only; the pipe is not wired to any adapter.
 5. Scan screen over the fake. PIDs, values and DTCs are listed, and each `FfiError` variant is shown by variant, not message text. Check: a Compose test passes.
+   Status: screen built over the simulated pipe; the Compose test is not done. The screen lists supported PIDs, decoded values and per-ECU results, and shows each `FfiError` variant by variant. A Compose UI test needs a device or emulator (or Robolectric, not a dependency), so none was added; JVM tests cover the mapping instead. Simulated evidence only.
 6. USB serial, read-only. Real permission flow and a CDC pipe. Check, with authorization: identity and supported-PID read from the OpenDIAG adapter on a named vehicle, recorded in the capability matrix.
 7. BLE, read-only. The same scan over GATT, evidence recorded. Order of 6 and 7 follows OD-A1.
 
