@@ -4,6 +4,7 @@ kotlin = "2.4.21"
 composeBom = "2026.11.01"
 activityCompose = "1.13.0"
 jna = "5.12.0"
+usbSerial = "3.11.0"
 junit = "4.13.2"
 compileSdk = "37"
 minSdk = "26"
@@ -16,6 +17,7 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
+usb-serial = { group = "com.github.mik3y", name = "usb-serial-for-android", version.ref = "usbSerial" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

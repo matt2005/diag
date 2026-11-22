@@ -47,6 +47,8 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
+    // USB CDC serial driver for the adapter (OD-A6); published on JitPack only.
+    implementation(libs.usb.serial)
     // UniFFI's Kotlin bindings call native code through JNA; the AAR carries its Android natives.
     implementation("${libs.jna.get().module}:${libs.versions.jna.get()}@aar")
     // The same version as a jar for JVM tests, which need the desktop natives.

@@ -79,6 +79,7 @@ Each exit condition can be checked without the next milestone.
 5. Scan screen over the fake. PIDs, values and DTCs are listed, and each `FfiError` variant is shown by variant, not message text. Check: a Compose test passes.
    Status: screen built over the simulated pipe; the Compose test is not done. The screen lists supported PIDs, decoded values and per-ECU results, and shows each `FfiError` variant by variant. A Compose UI test needs a device or emulator (or Robolectric, not a dependency), so none was added; JVM tests cover the mapping instead. Simulated evidence only.
 6. USB serial, read-only. Real permission flow and a CDC pipe. Check, with authorization: identity and supported-PID read from the OpenDIAG adapter on a named vehicle, recorded in the capability matrix.
+   Status: dependency added, build-only. `usb-serial-for-android` 3.11.0 (released 2026-07-18; 3.12.0 from 2026-11-10 is under two weeks old) is pinned in `android/gradle/libs.versions.toml` and wired into `app/build.gradle.kts`, resolved from JitPack. No USB code yet; no device touched.
 7. BLE, read-only. The same scan over GATT, evidence recorded. Order of 6 and 7 follows OD-A1.
 
 ## 6. Test strategy
