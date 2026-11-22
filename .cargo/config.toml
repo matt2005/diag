@@ -1,0 +1,14 @@
+# Android targets only; host builds are unchanged. cargo-ndk runs cargo from the
+# workspace, so it reads this file. max-page-size alone leaves PT_GNU_RELRO at an
+# unaligned address (verified with readelf); separate-code starts it on a 16 KB boundary.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+
+[target.armv7-linux-androideabi]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+
+[target.i686-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
