@@ -8,6 +8,7 @@ members = [
     "crates/ffi",
     "crates/android",
     "crates/cli",
+    "crates/vehicle-data",
 ]
 
 [workspace.package]
