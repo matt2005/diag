@@ -37,7 +37,11 @@ fun describeFailure(error: FfiException): FailureView = when (error) {
         },
     )
     is FfiException.Unsupported -> FailureView(FailureKind.Unsupported, error.capability)
-    is FfiException.Adapter -> FailureView(FailureKind.Adapter, "code ${error.code}: ${error.description}")
+    // An ELM327 reply has no numeric status, so its code is 0 and only the text is shown.
+    is FfiException.Adapter -> FailureView(
+        FailureKind.Adapter,
+        if (error.code == 0u) error.description else "code ${error.code}: ${error.description}",
+    )
     is FfiException.InvalidArgument -> FailureView(FailureKind.InvalidArgument, error.what)
     is FfiException.Protocol -> FailureView(FailureKind.Protocol, error.what)
     is FfiException.NegativeResponse -> FailureView(

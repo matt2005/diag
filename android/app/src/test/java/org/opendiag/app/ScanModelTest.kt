@@ -36,6 +36,8 @@ class ScanModelTest {
     fun variantFieldsAreShownAsDetail() {
         assertEquals("service 0x01, code 0x12", describeFailure(FfiException.NegativeResponse(1u, 0x12u)).detail)
         assertEquals("radio off", describeFailure(FfiException.Transport(TransportReason.RADIO_OFF)).detail)
+        assertEquals("?", describeFailure(FfiException.Adapter(0u, "?")).detail)
+        assertEquals("code 7: bus busy", describeFailure(FfiException.Adapter(7u, "bus busy")).detail)
         assertEquals(
             "identity mismatch",
             describeFailure(FfiException.NotAuthorized(RefusalReason.IDENTITY_MISMATCH)).detail,
