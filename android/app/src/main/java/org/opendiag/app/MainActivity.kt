@@ -48,8 +48,16 @@ class MainActivity : ComponentActivity() {
                                 Text("Core version: $coreVersionText", style = MaterialTheme.typography.titleMedium)
                             }
                         }
-                        Text("No adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-                        Text("The native driver is not wired yet.")
+                        // Shows the last answer from the adapter, not a live plug check: a plug or
+                        // unplug is only noticed by the next Test adapter or Scan over USB.
+                        val answered = adapterState as? AdapterUiState.Info
+                        if (answered != null) {
+                            Text("Adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+                            Text("Last answered: ${answered.info.version}")
+                        } else {
+                            Text("No adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+                            Text("Run Test adapter or Scan over USB to check.")
+                        }
                         Text(
                             "Simulated scan: hand-written ELM327 text, no adapter involved.",
                             modifier = Modifier.padding(top = 16.dp),
