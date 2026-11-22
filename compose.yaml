@@ -1,0 +1,70 @@
+# Run from a WSL shell in this directory (AD-10). Create the output directory once:
+#   mkdir -p build/docker
+#   docker compose run --rm --build test
+#   docker compose run --rm --build core-deps
+#   docker compose run --rm --build cli-linux
+#   docker compose run --rm --build cli-windows-i686
+services:
+  test:
+    build:
+      context: .
+      dockerfile: docker/rust.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint: ["bash", "tools/docker/test.sh"]
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+
+  core-deps:
+    build:
+      context: .
+      dockerfile: docker/rust.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint: ["bash", "tools/docker/check-core-deps.sh"]
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+
+  cli-linux:
+    build:
+      context: .
+      dockerfile: docker/rust.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint: ["bash", "tools/docker/build-cli.sh", "x86_64-unknown-linux-gnu"]
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+    volumes:
+      - type: bind
+        source: ./build/docker
+        target: /output
+        bind:
+          create_host_path: false
+
+  cli-windows-i686:
+    build:
+      context: .
+      dockerfile: docker/windows-i686.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint: ["bash", "tools/docker/build-cli.sh", "i686-pc-windows-gnu"]
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+    volumes:
+      - type: bind
+        source: ./build/docker
+        target: /output
+        bind:
+          create_host_path: false

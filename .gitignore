@@ -1,0 +1,7 @@
+/target
+/build
+/android/.gradle
+/android/build
+/android/app/build
+*.local
+.DS_Store
