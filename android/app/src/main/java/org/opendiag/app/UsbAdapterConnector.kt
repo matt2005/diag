@@ -39,6 +39,7 @@ class UsbAdapterConnector(private val context: Context) {
     private val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager?
     private val permissionAction = "${context.packageName}.USB_PERMISSION"
     private var pendingResult: ((Result<UsbDevice>) -> Unit)? = null
+    private var pendingDevice: UsbDevice? = null
 
     @Volatile
     private var openDevice: UsbDevice? = null
@@ -48,14 +49,15 @@ class UsbAdapterConnector(private val context: Context) {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
-            val device = intent.deviceExtra() ?: return
-            if (!AdapterUsbId.matches(device.vendorId, device.productId)) return
             when (intent.action) {
                 permissionAction -> {
-                    // Not read from EXTRA_PERMISSION_GRANTED: an immutable PendingIntent may
-                    // not carry it, so ask the system instead.
+                    // The permission result is matched by the device we asked about, not by
+                    // EXTRA_DEVICE: an immutable PendingIntent may not carry that extra, and
+                    // without it the scan waited forever on the first approval.
+                    val device = pendingDevice ?: return
                     val callback = pendingResult ?: return
                     pendingResult = null
+                    pendingDevice = null
                     callback(
                         if (usbManager?.hasPermission(device) == true) {
                             Result.success(device)
@@ -64,8 +66,12 @@ class UsbAdapterConnector(private val context: Context) {
                         },
                     )
                 }
-                UsbManager.ACTION_USB_DEVICE_DETACHED ->
-                    if (device.deviceName == openDevice?.deviceName) closePipe()
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    val device = intent.deviceExtra() ?: return
+                    if (AdapterUsbId.matches(device.vendorId, device.productId) && device.deviceName == openDevice?.deviceName) {
+                        closePipe()
+                    }
+                }
             }
         }
     }
@@ -97,6 +103,7 @@ class UsbAdapterConnector(private val context: Context) {
             return
         }
         pendingResult = onResult
+        pendingDevice = device
         val intent = Intent(permissionAction).setPackage(context.packageName)
         manager.requestPermission(
             device,
