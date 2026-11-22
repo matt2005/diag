@@ -1,6 +1,6 @@
 # OpenCarDev-Diag plan
 
-Status as of 2026-11-22 (Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
+Status as of 2026-11-22 (Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
 (`docs/architecture-opencardev-diag/architecture-opencardev-diag.md`). The reasoning behind each decision is in
 its memlog. Firmware and driver concerns are in `docs/j2534-review-notes.md`. This plan replaces the status
 sections that the spine previously carried.
@@ -25,7 +25,7 @@ sections that the spine previously carried.
   `crates/core` and the `opencardev` binary in `crates/cli`. Its tests pass in the 2026-11-22 gate (Linux, host only).
   The CLI has not been run against a real driver or adapter. A loopback test against the firmware peer (simulated) exists as of 2026-11-22 (Phase 8).
 - No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
-- Nothing is committed in `OpenCarDev-Diag`.
+- Committed locally on `feat/initial-workspace` (no remote yet, so nothing is pushed). The Android work is in nine commits from `e291c7c` to `8638cc5`.
 
 Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 381 tests (cli 38, core 36, ffi 5, link 148, services 99, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
 
@@ -115,6 +115,7 @@ Status (2026-11-19): started on OD-13's default (not a flag yet), so a padding e
 - Reviewed (2026-11-19, mutation review of 14 mutants): five survived the first suite. Each is now caught: block-size flow control, FC gating at block boundaries, N_Cr re-arm, separation time, and the 4095-byte and 8-byte edge cases. Two code fixes followed: separation time applies only inside a block (matching the comment), and encoding asserts sequence < 16. Reassembly policy is documented: a bad peer PDU ends the message with `Protocol`.
 - Real driver (`crates/link/tests/driver_loopback_isotp.rs`): an ISO-TP single frame over the J2534 raw CAN transport, against both peers. Passes with the firmware core, which logs the frame on its fake bus.
 - Update (2026-11-22, host only): extended addressing and the escaped 32-bit length are implemented, with boundary and mutation tests. The link lib tests pass (148, in the 2026-11-22 gate, after the receive cap and functional addressing).
+- Update (2026-11-22, host only, Phase 5 pass): two OD-13 tests added in `crates/link/src/link.rs`. A flagged first frame is refused without a flow-control frame, and after a refused consecutive frame the next single frame arrives cleanly, so no partial message survives. `cargo test -p opencardev-link` gives 150 lib tests passing. Simulated, scripted transport only.
 - Multi-frame over the real driver: covered by a firmware-peer-only test, `iso_tp_multi_frame_through_the_driver`. The mock cannot complete a multi-frame exchange, so the test does not run against it. It needs the firmware contract export `contract_stage_response` (firmware branch `feat/x64-driver-multi-frame`, commit `19de8da`; PR opened upstream, not yet merged). Simulated by the firmware fake bus, not real hardware.
 - Receiver length cap (2026-11-22, host only): `MAX_RECEIVE_LENGTH` is 4095 bytes. A first frame over the limit gets an Overflow flow-control frame (0x32), and nothing is buffered. The default refuses escaped first frames, so messages over 4095 bytes are not received unless a link raises `max_receive_length`. Tested in scripted transport tests only. **Decided 2026-11-22: keep the 4095-byte default, refusing escaped first frames unless a link raises the cap.**
 
@@ -159,7 +160,8 @@ Status (2026-11-22): framework only, not done. Its core tests (33 unit, 3 compil
 - Update (2026-11-22, host only): `RefusalReason` is added (`ExplicitVehicle`, `IdentityMismatch`, `IdentityUnknown`,
   `ConfirmationDeclined`), so a refusal says which check stopped it. There is no `Capability` reason: a missing
   capability stays `Unsupported`. Compile-fail doc-tests and interaction tests are added. Still no write path to test.
-- Open: compatibility is supplied by the caller, and nothing computes it from a real ECU read yet.
+- Update (2026-11-22, host only, Phase 7 pass): eight ordering and exhaustiveness tests added in `crates/core/src/preflight.rs`. Core passes 41 unit tests (was 33) and 3 doc-tests, and clippy is clean. The checks cover: a missing vehicle is reported before a mismatch or unknown identity; a blank VIN counts as missing; an identity refusal comes before a missing capability; a mismatch refuses all eight actions, including with `AutoConfirm` and the unknown override; an unknown identity refuses all eight without the override; a declined confirmation refuses every action; a capability refusal happens even when the user would confirm; the prompt names the vehicle and the override.
+- Open: compatibility is supplied by the caller, and nothing computes it from a real ECU read yet. **Decided 2026-11-22:** `Compatibility::Compatible` follows the PSA-RE data model (`/peugot/PSA-RE`, Apache-2.0). Only its layout is used; no PSA-RE data is imported, because the data is PSA-specific. An ECU model's `ecu.yml` lists the cars it fits (`cars`), the identification DID to read (for example `22 F1 89` or `22 F0 FE`), and its `variants`, each with the `parts` numbers the ECU returns. `Compatible` needs both checks: the car's project code (from the VIN) is listed for that ECU model, and the part number the ECU itself returns matches a listed variant. A VIN alone, or a part number alone, is `Unknown`, which refuses writes unless the override is given. Two cautions from that data: some entries are placeholders (for example `9999999999999999` in `ABS_KP1`), and an identity claim must come from the ECU's own reply, not from the file name (agent.md). The rule is in `crates/core/src/identity.rs` (`assess_compatibility`, 8 tests; core passes 49 unit tests and 3 doc-tests, host only). The real read is still open: the VIN-to-project-code mapping and the identification read are not built yet.
 - Decided 2026-11-22: `--yes` answers the confirmation and nothing else, as the spine says. The CLI commands are read-only and have no `WriteAction`, so `authorize_write` has no caller, and `crates/cli/src/confirm.rs` is unchanged. A future write command must call `authorize_write`.
 
 ### Phase 8 — CLI
@@ -195,6 +197,7 @@ driver or an adapter.
   `scan` and `read-did`, and there is an `adapters` test for non-Windows. The four commands are not yet tested on a real
   driver or hardware.
 - Decided 2026-11-22: `scan` probes only the IDs it is given, with no sweep, so it means a probe of listed IDs. Read-only commands keep the confirmation prompt. `--yes` skips only the question. The CLI's `Confirm` stays separate from `authorize_write` while every command is read-only; a write command must use `authorize_write`.
+- Update (2026-11-22, host only, Phase 8 pass): the usage text now explains `--driver`, `--device` and hex IDs. New tests: argument parsing (bitrate, RX offset, repeated flags, `read-did` ECU and DID, 29-bit IDs), exit codes and error text (`error.rs`, previously untested), and `crates/cli/tests/cli_usage.rs`, which runs the built binary for help, version, usage errors (exit 2, nothing sent) and a missing driver file (an operational failure, no driver loaded). CLI counts: 48 unit tests, plus 1 `adapters_platform` and 6 `cli_usage`. Full gate: exit 0, with fmt, clippy `-D warnings` and every crate's tests passing (core 41, link 150, services 99, cli 48, android 13, ffi 5). This replaces the earlier count of 38. Still no write command, and `confirm.rs` is unchanged.
 - Exit condition (the four commands work against a real driver) is not met. OD-11 default (user-supplied `--driver`
   path) is what the code does.
 
@@ -212,13 +215,17 @@ exact match.
 
 ### Phase 11 — Android app
 
-Kotlin and Compose. BLE, USB host, and classic Bluetooth transports pass whole frames across the FFI (AD-3). Blocked
-on OD-2 (minSdk), OD-7 and OD-8 (toolchain versions), and the device list.
+Kotlin and Compose. BLE, USB host, and classic Bluetooth transports pass whole frames across the FFI (AD-3).
+
+Status (2026-11-22): milestones 1 to 6 done on the host or on hardware, with the evidence labelled in the detailed plan. On the Pixel 8 Pro with an OpenDIAG adapter and no vehicle: USB permission, attach and detach, the adapter identity queries, and the scan reaching the adapter all work. The adapter answers `?` because nothing is on its bus, so no ECU replies have been seen yet. Milestone 7 (BLE) is parked. Not yet verified: ECU replies over the bus, and the 16 KB page-size warning. JNA and AndroidX still fail the 16 KB check; that blocks a release, not development. Nine local commits from `e291c7c` to `8638cc5` on `feat/initial-workspace`, not pushed.
+
 Detailed plan: [phase-11-android.md](phase-11-android.md).
 
 ### Phase 12 — Desktop GUI
 
 Framework undecided (OD-4). Later.
+
+Status (2026-11-22): draft plan in [phase-12-desktop-gui.md](phase-12-desktop-gui.md), written with BMAD party mode. It recommends Tauri 2 with a vanilla frontend in a new `crates/gui` leaf, with egui as the fallback, and a first read-only slice that wraps the four CLI commands and `adapters`. A local web UI is rejected because a localhost port that drives a car can be reached by a browser (CSRF). Decisions for you are OD-4 (framework) and OD-G1 to OD-G6 in that draft. Nothing is implemented.
 
 ### Phase 13 — DoIP
 
