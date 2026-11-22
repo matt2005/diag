@@ -41,6 +41,13 @@ class UsbAdapterConnector(private val context: Context) {
     private var pendingResult: ((Result<UsbDevice>) -> Unit)? = null
     private var pendingDevice: UsbDevice? = null
 
+    /** Called on the main thread when the adapter is plugged in (true) or unplugged (false). */
+    var onPlugChanged: ((Boolean) -> Unit)? = null
+
+    /** Whether an adapter is attached now. Main thread. */
+    fun isAttached(): Boolean =
+        usbManager?.deviceList?.values?.any { AdapterUsbId.matches(it.vendorId, it.productId) } == true
+
     @Volatile
     private var openDevice: UsbDevice? = null
 
@@ -66,18 +73,22 @@ class UsbAdapterConnector(private val context: Context) {
                         },
                     )
                 }
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED, UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     val device = intent.deviceExtra() ?: return
-                    if (AdapterUsbId.matches(device.vendorId, device.productId) && device.deviceName == openDevice?.deviceName) {
-                        closePipe()
-                    }
+                    if (!AdapterUsbId.matches(device.vendorId, device.productId)) return
+                    val attached = intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED
+                    if (!attached && device.deviceName == openDevice?.deviceName) closePipe()
+                    onPlugChanged?.invoke(attached)
                 }
             }
         }
     }
 
     init {
-        val filter = IntentFilter(permissionAction).apply { addAction(UsbManager.ACTION_USB_DEVICE_DETACHED) }
+        val filter = IntentFilter(permissionAction).apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {

@@ -32,9 +32,15 @@ class MainActivity : ComponentActivity() {
     private var coreVersionText by mutableStateOf("loading")
     private var scanState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
     private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
+    private var adapterAttached by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        adapterAttached = usb.isAttached()
+        usb.onPlugChanged = { attached ->
+            adapterAttached = attached
+            if (!attached) adapterState = AdapterUiState.Idle
+        }
         worker.submit({ coreVersion() }) { result ->
             coreVersionText = result.getOrElse { "unavailable (${it.javaClass.simpleName})" }
         }
@@ -48,15 +54,14 @@ class MainActivity : ComponentActivity() {
                                 Text("Core version: $coreVersionText", style = MaterialTheme.typography.titleMedium)
                             }
                         }
-                        // Shows the last answer from the adapter, not a live plug check: a plug or
-                        // unplug is only noticed by the next Test adapter or Scan over USB.
+                        // Live from USB attach and detach. The version is the last answer from the adapter.
                         val answered = adapterState as? AdapterUiState.Info
-                        if (answered != null) {
+                        if (adapterAttached) {
                             Text("Adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-                            Text("Last answered: ${answered.info.version}")
+                            Text(answered?.let { "Last answered: ${it.info.version}" } ?: "Run Test adapter to read its version.")
                         } else {
                             Text("No adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-                            Text("Run Test adapter or Scan over USB to check.")
+                            Text("Plug in the adapter, or run Scan over USB to check.")
                         }
                         Text(
                             "Simulated scan: hand-written ELM327 text, no adapter involved.",
