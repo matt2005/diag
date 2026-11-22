@@ -27,6 +27,7 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
@@ -54,4 +55,10 @@ dependencies {
     // The same version as a jar for JVM tests, which need the desktop natives.
     testImplementation(libs.jna)
     testImplementation(libs.junit)
+    // Compose UI tests run on an emulator or device (androidTest); the BOM manages the compose versions.
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

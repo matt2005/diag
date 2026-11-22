@@ -6,6 +6,8 @@ activityCompose = "1.13.0"
 jna = "5.12.0"
 usbSerial = "3.11.0"
 junit = "4.13.2"
+androidxTestRunner = "1.7.0"
+androidxTestExtJunit = "1.3.0"
 compileSdk = "37"
 minSdk = "26"
 targetSdk = "37"
@@ -19,6 +21,10 @@ androidx-activity-compose = { group = "androidx.activity", name = "activity-comp
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 usb-serial = { group = "com.github.mik3y", name = "usb-serial-for-android", version.ref = "usbSerial" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
