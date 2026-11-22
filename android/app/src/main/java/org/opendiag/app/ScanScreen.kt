@@ -19,6 +19,10 @@ sealed interface ScanUiState {
     data class NotRun(val reason: String) : ScanUiState
 }
 
+const val USB_READ_ONLY_NOTICE =
+    "Read-only: OBD mode 01 only. Connect the adapter on the bench first; " +
+        "do not connect it to a vehicle without authorization."
+
 /** One heading per `FfiError` variant; the exhaustive `when` keeps them in step. */
 fun failureTitle(kind: FailureKind): String = when (kind) {
     FailureKind.Transport -> "Transport failure"
@@ -39,9 +43,19 @@ fun failureLine(failure: FailureView): String =
 
 /** Scan results over whatever pipe [onRun] uses. The caller says where the bytes come from. */
 @Composable
-fun ScanScreen(state: ScanUiState, onRun: () -> Unit, runLabel: String, modifier: Modifier = Modifier) {
+fun ScanScreen(
+    state: ScanUiState,
+    onRun: () -> Unit,
+    runLabel: String,
+    modifier: Modifier = Modifier,
+    onRunUsb: (() -> Unit)? = null,
+) {
     Column(modifier = modifier) {
         Button(onClick = onRun, enabled = state != ScanUiState.Running) { Text(runLabel) }
+        if (onRunUsb != null) {
+            Button(onClick = onRunUsb, enabled = state != ScanUiState.Running) { Text("Scan over USB") }
+            Text(USB_READ_ONLY_NOTICE, modifier = Modifier.padding(top = 8.dp))
+        }
         when (state) {
             ScanUiState.Idle -> Text("No scan has run.", modifier = Modifier.padding(top = 8.dp))
             ScanUiState.Running -> Text("Scanning...", modifier = Modifier.padding(top = 8.dp))

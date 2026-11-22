@@ -22,10 +22,12 @@ import androidx.compose.ui.unit.dp
 import uniffi.opencardev_ffi.coreVersion
 
 // Every call into Rust runs on the scan worker thread, never the main thread (OD-A7).
-// No adapter is wired: the only scan source is the simulated, hand-written ELM327 text.
+// Two scan sources: the simulated, hand-written ELM327 text, and a USB adapter (read-only).
 class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = ScanWorker { mainHandler.post(it) }
+
+    private val usb by lazy { UsbAdapterConnector(this) }
 
     private var coreVersionText by mutableStateOf("loading")
     private var scanState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
@@ -54,12 +56,46 @@ class MainActivity : ComponentActivity() {
                         ScanScreen(
                             state = scanState,
                             onRun = ::runSimulatedScan,
+                            onRunUsb = ::runUsbScan,
                             runLabel = "Run simulated scan",
                         )
                     }
                 }
             }
         }
+    }
+
+    /**
+     * READ-ONLY. The only bytes this scan sends are the ELM327 setup (ATE0, ATH1, ATS1) and
+     * mode 01 requests, all written by the Rust `elm327_current_data` over the pipe. There is
+     * no write, clear (mode 04) or UDS path here, and none may be added to this method.
+     * Bench use only until the user authorizes a vehicle.
+     */
+    private fun runUsbScan() {
+        scanState = ScanUiState.Running
+        usb.requestAdapter { found ->
+            val device = found.getOrElse {
+                scanState = ScanUiState.NotRun(usbReason(it))
+                return@requestAdapter
+            }
+            worker.submit({
+                // Rust calls stay on the scan worker thread (OD-A7).
+                usb.open(device).use { pipe -> runScan(pipe) }
+            }) { result ->
+                scanState = result.fold(
+                    onSuccess = { ScanUiState.Done(it) },
+                    onFailure = { ScanUiState.NotRun(usbReason(it)) },
+                )
+            }
+        }
+    }
+
+    private fun usbReason(error: Throwable): String = when ((error as? UsbOpenException)?.failure) {
+        UsbOpenFailure.NoSupport -> "this phone has no USB host support"
+        UsbOpenFailure.NoAdapter -> "no OpenDIAG adapter attached"
+        UsbOpenFailure.PermissionDenied -> "USB permission denied"
+        UsbOpenFailure.OpenFailed -> "could not open the adapter's data port"
+        null -> error.javaClass.simpleName
     }
 
     private fun runSimulatedScan() {
@@ -74,6 +110,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        usb.stop()
         worker.shutdown()
         super.onDestroy()
     }
