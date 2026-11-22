@@ -22,7 +22,7 @@
 //! SAE J1979 Table A.
 
 use opencardev_core::CoreError;
-use opencardev_link::MessageLink;
+use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder, MessageLink};
 
 use crate::exchange::{NEGATIVE_RESPONSE, RESPONSE_PENDING, Timing, exchange};
 
@@ -157,6 +157,74 @@ pub fn current_data(
     pid: u8,
 ) -> Result<Vec<u8>, CoreError> {
     query(link, timing, MODE_CURRENT_DATA, &[pid], &[pid])
+}
+
+/// The OBD-II functional request ID on 11-bit CAN (ISO 15765-4).
+pub const FUNCTIONAL_REQUEST_ID: u32 = 0x7DF;
+
+/// The eight ECUs that may answer a functional OBD-II request. This is the SAE J1979
+/// layout: ECU n answers on 0x7E8 + n and takes its flow control on 0x7E0 + n.
+pub fn obd_responders() -> Vec<FunctionalResponder> {
+    (0..8u32)
+        .map(|n| FunctionalResponder {
+            response_id: 0x7E8 + n,
+            flow_control_id: 0x7E0 + n,
+        })
+        .collect()
+}
+
+/// What one ECU answered to a functional request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcuReply {
+    /// The response ID the reply arrived on (0x7E8 to 0x7EF).
+    pub id: u32,
+    /// The data bytes after the echo, or why this ECU's reply was refused.
+    pub data: Result<Vec<u8>, CoreError>,
+}
+
+/// Current data for one PID from every ECU that answers, mode 01 sent to
+/// `FUNCTIONAL_REQUEST_ID`. Each reply is checked as `current_data` checks one: mode
+/// byte 0x41, then the PID echoed, then the data. `7F 01 code` is a NegativeResponse
+/// for that ECU and any other shape is a Protocol error for that ECU. A silent ECU has
+/// no entry. Only a failure of the call itself is `Err`.
+///
+/// Response pending (`7F 01 78`) is not handled: a functional call has no per-ECU
+/// retry, so it is reported as that ECU's NegativeResponse.
+pub fn functional_current_data(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+    pid: u8,
+) -> Result<Vec<EcuReply>, CoreError> {
+    let replies = link.request_functional(
+        FUNCTIONAL_REQUEST_ID,
+        &request(MODE_CURRENT_DATA, &[pid]),
+        &obd_responders(),
+        timing.p2,
+    )?;
+    Ok(replies
+        .into_iter()
+        .map(|FunctionalReply { id, payload }| EcuReply {
+            id,
+            data: payload.and_then(|reply| check_current_data(&reply, pid)),
+        })
+        .collect())
+}
+
+/// Checks one mode 01 reply for `pid` and returns the data after the echo.
+fn check_current_data(reply: &[u8], pid: u8) -> Result<Vec<u8>, CoreError> {
+    match reply {
+        [NEGATIVE_RESPONSE, MODE_CURRENT_DATA, code, ..] => Err(CoreError::NegativeResponse {
+            service: MODE_CURRENT_DATA,
+            code: *code,
+        }),
+        [first, ..] if *first != MODE_CURRENT_DATA + 0x40 => Err(CoreError::Protocol {
+            what: "OBD reply has the wrong mode",
+        }),
+        [_, echo, data @ ..] if *echo == pid => Ok(data.to_vec()),
+        _ => Err(CoreError::Protocol {
+            what: "OBD reply does not echo the request",
+        }),
+    }
 }
 
 /// One PID from a freeze frame, mode 02. `frame` is the frame number, normally 0.
@@ -430,12 +498,169 @@ fn word(data: &[u8]) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::exchange::testing::ScriptedLink;
 
     /// Modes that a read-only client may send (SAE J1979). Mode 04 and mode 08 are not
     /// here.
     const READ_ONLY_MODES: [u8; 8] = [0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x09, 0x0A];
+
+    /// Records what a functional request was given and returns preset replies.
+    struct ScriptedFunctionalLink {
+        replies: Vec<FunctionalReply>,
+        calls: Vec<(u32, Vec<u8>, Vec<FunctionalResponder>, Duration)>,
+    }
+
+    impl ScriptedFunctionalLink {
+        fn new(replies: Vec<FunctionalReply>) -> Self {
+            Self {
+                replies,
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl FunctionalMessageLink for ScriptedFunctionalLink {
+        fn request_functional(
+            &mut self,
+            functional_id: u32,
+            payload: &[u8],
+            responders: &[FunctionalResponder],
+            timeout: Duration,
+        ) -> Result<Vec<FunctionalReply>, CoreError> {
+            self.calls.push((
+                functional_id,
+                payload.to_vec(),
+                responders.to_vec(),
+                timeout,
+            ));
+            Ok(self.replies.clone())
+        }
+    }
+
+    fn ecu(id: u32, payload: &[u8]) -> FunctionalReply {
+        FunctionalReply {
+            id,
+            payload: Ok(payload.to_vec()),
+        }
+    }
+
+    #[test]
+    fn functional_current_data_sends_mode_01_and_pid_to_the_functional_id() {
+        let mut link = ScriptedFunctionalLink::new(vec![]);
+        let timing = Timing::default();
+        assert_eq!(functional_current_data(&mut link, timing, 0x0C), Ok(vec![]));
+        assert_eq!(
+            link.calls,
+            vec![(0x7DF, vec![0x01, 0x0C], obd_responders(), timing.p2)]
+        );
+    }
+
+    #[test]
+    fn functional_current_data_reports_each_ecu_under_its_own_id() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            ecu(0x7E8, &[0x41, 0x0C, 0x1A, 0xF8]),
+            ecu(0x7E9, &[0x41, 0x0C, 0x0B, 0xB8]),
+        ]);
+        assert_eq!(
+            functional_current_data(&mut link, Timing::default(), 0x0C),
+            Ok(vec![
+                EcuReply {
+                    id: 0x7E8,
+                    data: Ok(vec![0x1A, 0xF8]),
+                },
+                EcuReply {
+                    id: 0x7E9,
+                    data: Ok(vec![0x0B, 0xB8]),
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn functional_wrong_mode_is_a_protocol_error_for_that_ecu_only() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            ecu(0x7E8, &[0x42, 0x0C, 0x1A]),
+            ecu(0x7E9, &[0x41, 0x0C, 0x0B]),
+        ]);
+        let replies = functional_current_data(&mut link, Timing::default(), 0x0C).expect("call");
+        assert_eq!(
+            replies[0].data,
+            Err(CoreError::Protocol {
+                what: "OBD reply has the wrong mode",
+            })
+        );
+        assert_eq!(replies[1].data, Ok(vec![0x0B]));
+    }
+
+    #[test]
+    fn functional_wrong_pid_echo_is_a_protocol_error_for_that_ecu() {
+        let mut link =
+            ScriptedFunctionalLink::new(vec![ecu(0x7E8, &[0x41, 0x0D, 0x40]), ecu(0x7E9, &[0x41])]);
+        let replies = functional_current_data(&mut link, Timing::default(), 0x0C).expect("call");
+        for reply in &replies {
+            assert_eq!(
+                reply.data,
+                Err(CoreError::Protocol {
+                    what: "OBD reply does not echo the request",
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn functional_negative_response_is_typed_for_that_ecu() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            ecu(0x7E8, &[0x7F, 0x01, 0x12]),
+            ecu(0x7E9, &[0x41, 0x0C, 0x0B]),
+        ]);
+        let replies = functional_current_data(&mut link, Timing::default(), 0x0C).expect("call");
+        assert_eq!(
+            replies[0].data,
+            Err(CoreError::NegativeResponse {
+                service: 0x01,
+                code: 0x12,
+            })
+        );
+        assert_eq!(replies[1].data, Ok(vec![0x0B]));
+    }
+
+    #[test]
+    fn functional_silent_responder_is_absent() {
+        let mut link = ScriptedFunctionalLink::new(vec![ecu(0x7EA, &[0x41, 0x0C, 0x01])]);
+        let replies = functional_current_data(&mut link, Timing::default(), 0x0C).expect("call");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].id, 0x7EA);
+    }
+
+    #[test]
+    fn functional_link_error_for_one_ecu_is_passed_through_unchanged() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            FunctionalReply {
+                id: 0x7E8,
+                payload: Err(CoreError::Timeout),
+            },
+            ecu(0x7E9, &[0x41, 0x0C, 0x0B]),
+        ]);
+        let replies = functional_current_data(&mut link, Timing::default(), 0x0C).expect("call");
+        assert_eq!(replies[0].data, Err(CoreError::Timeout));
+        assert_eq!(replies[1].data, Ok(vec![0x0B]));
+    }
+
+    #[test]
+    fn obd_responders_are_the_eight_j1979_pairs() {
+        let responders = obd_responders();
+        assert_eq!(responders.len(), 8);
+        for (n, responder) in (0u32..).zip(&responders) {
+            assert_eq!(responder.response_id, 0x7E8 + n);
+            assert_eq!(responder.flow_control_id, 0x7E0 + n);
+        }
+        assert_eq!(responders[0].response_id, 0x7E8);
+        assert_eq!(responders[7].response_id, 0x7EF);
+        assert_eq!(responders[7].flow_control_id, 0x7E7);
+    }
 
     fn assert_close(actual: Option<f64>, expected: f64) {
         let actual = actual.expect("decoder returned None");
@@ -969,6 +1194,13 @@ mod tests {
         let mut link = ScriptedLink::with_replies(&[&[0x49, 0x04, 0x01, 0x41]]);
         calibration_id(&mut link, timing).expect("calibration id");
         record(&link);
+
+        let mut functional = ScriptedFunctionalLink::new(vec![ecu(0x7E8, &[0x41, 0x0C, 0x1A])]);
+        functional_current_data(&mut functional, timing, 0x0C).expect("functional");
+        for (id, payload, _, _) in &functional.calls {
+            assert_eq!(*id, FUNCTIONAL_REQUEST_ID);
+            sent_modes.push(payload[0]);
+        }
 
         assert!(!sent_modes.is_empty());
         for mode in &sent_modes {

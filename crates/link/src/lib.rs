@@ -10,4 +10,4 @@ mod link;
 mod message;
 
 pub use link::{FunctionalReply, FunctionalResponder, IsoTpLink, LinkSettings};
-pub use message::MessageLink;
+pub use message::{FunctionalMessageLink, MessageLink};
