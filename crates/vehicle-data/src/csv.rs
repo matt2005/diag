@@ -1,29 +1,40 @@
-//! CSV importer for the vehicle data file.
+//! CSV importer for the vehicle data. Its output is stored with
+//! [`to_dir`](crate::to_dir).
 //!
 //! One row per ECU. Fields are split on commas with no quoting, so a field that
 //! contains a comma is a bad row (wrong column count). Any bad row refuses the
 //! whole import, and the error carries the 1-based line number of the input,
 //! where the header is line 1. Blank lines are skipped. CRLF and LF both work.
 
-use crate::{CanId, Ecu, SCHEMA, Vehicle, VehicleDataError, VehicleFile};
+use crate::{CanId, Ecu, Vehicle, VehicleDataError};
 
 const HEADER: &str =
     "project,name,version,years,node,model,bus,request_id,response_id,part_numbers";
 const COLUMNS: usize = 10;
 
-/// The imported file and how many secret-type rows were dropped.
+/// The imported vehicles, the metadata the caller gave, and how many
+/// secret-type rows were dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CsvImport {
-    pub file: VehicleFile,
+    pub vehicles: Vec<Vehicle>,
+    pub licence: String,
+    pub source: String,
     /// The header is fixed and has no secret column, so no row can carry secret
     /// data and this is always 0 today. It exists so a future importer that can
     /// see such rows has somewhere to report them.
     pub dropped_secret_rows: usize,
 }
 
-/// Imports CSV text in the fixed header layout. `licence` and `source` come
-/// from the caller because the CSV has no place for them.
-pub fn from_csv(text: &str, licence: &str, source: &str) -> Result<CsvImport, VehicleDataError> {
+/// Imports CSV text in the fixed header layout. `licence`, `source` and
+/// `architecture` come from the caller because the CSV has no place for them;
+/// every vehicle gets that architecture.
+pub fn from_csv(
+    text: &str,
+    licence: &str,
+    source: &str,
+    architecture: &str,
+) -> Result<CsvImport, VehicleDataError> {
+    crate::dbmuxev::check_metadata(licence, source)?;
     let mut lines = text
         .lines()
         .enumerate()
@@ -67,21 +78,20 @@ pub fn from_csv(text: &str, licence: &str, source: &str) -> Result<CsvImport, Ve
                 project: row.project,
                 name: row.name,
                 version: row.version,
+                architecture: Some(architecture.to_string()),
                 years: row.years,
                 ecus: vec![row.ecu],
             }),
         }
     }
 
-    let file = VehicleFile {
-        schema: SCHEMA.to_string(),
+    for vehicle in &vehicles {
+        crate::check_architecture(vehicle)?;
+    }
+    Ok(CsvImport {
+        vehicles,
         licence: licence.to_string(),
         source: source.to_string(),
-        vehicles,
-    };
-    crate::validate(&file)?;
-    Ok(CsvImport {
-        file,
         dropped_secret_rows,
     })
 }
@@ -145,6 +155,11 @@ fn parse_row(fields: &[&str]) -> Result<Row, String> {
             request_id: parse_id(fields[7], "request_id")?,
             response_id: parse_id(fields[8], "response_id")?,
             part_numbers,
+            services: None,
+            sessions: None,
+            resets: None,
+            tester_present: None,
+            security_access: None,
         },
     })
 }
@@ -153,6 +168,7 @@ fn parse_row(fields: &[&str]) -> Result<Row, String> {
 mod tests {
     use super::*;
 
+    const ARCH: &str = "AEE2010.full";
     const ROW: &str =
         "EXAMPLE1,Example vehicle,phase1,2013;2014,ECU_A,ECU_A_MODEL,HS.IS,0x7E0,0x7E8,000001";
 
@@ -166,35 +182,38 @@ mod tests {
     }
 
     fn import(rows: &[&str]) -> Result<CsvImport, VehicleDataError> {
-        from_csv(&csv(rows), "user-supplied", "example")
+        from_csv(&csv(rows), "user-supplied", "example", ARCH)
     }
 
-    fn expected() -> VehicleFile {
-        VehicleFile {
-            schema: SCHEMA.to_string(),
-            licence: "user-supplied".to_string(),
-            source: "example".to_string(),
-            vehicles: vec![Vehicle {
-                project: "EXAMPLE1".to_string(),
-                name: "Example vehicle".to_string(),
-                version: Some("phase1".to_string()),
-                years: vec![2013, 2014],
-                ecus: vec![Ecu {
-                    node: "ECU_A".to_string(),
-                    model: "ECU_A_MODEL".to_string(),
-                    bus: "HS.IS".to_string(),
-                    request_id: CanId::new(0x7E0).unwrap(),
-                    response_id: CanId::new(0x7E8).unwrap(),
-                    part_numbers: Some(vec!["000001".to_string()]),
-                }],
+    fn expected() -> Vec<Vehicle> {
+        vec![Vehicle {
+            project: "EXAMPLE1".to_string(),
+            name: "Example vehicle".to_string(),
+            version: Some("phase1".to_string()),
+            architecture: Some(ARCH.to_string()),
+            years: vec![2013, 2014],
+            ecus: vec![Ecu {
+                node: "ECU_A".to_string(),
+                model: "ECU_A_MODEL".to_string(),
+                bus: "HS.IS".to_string(),
+                request_id: CanId::new(0x7E0).unwrap(),
+                response_id: CanId::new(0x7E8).unwrap(),
+                part_numbers: Some(vec!["000001".to_string()]),
+                services: None,
+                sessions: None,
+                resets: None,
+                tester_present: None,
+                security_access: None,
             }],
-        }
+        }]
     }
 
     #[test]
     fn spec_example_imports() {
         let result = import(&[ROW]).unwrap();
-        assert_eq!(result.file, expected());
+        assert_eq!(result.vehicles, expected());
+        assert_eq!(result.licence, "user-supplied");
+        assert_eq!(result.source, "example");
         assert_eq!(result.dropped_secret_rows, 0);
     }
 
@@ -202,7 +221,9 @@ mod tests {
     fn crlf_and_blank_lines_are_accepted() {
         let text = format!("{HEADER}\r\n\r\n{ROW}\r\n\r\n");
         assert_eq!(
-            from_csv(&text, "user-supplied", "example").unwrap().file,
+            from_csv(&text, "user-supplied", "example", ARCH)
+                .unwrap()
+                .vehicles,
             expected()
         );
     }
@@ -253,10 +274,10 @@ mod tests {
     fn wrong_header_is_refused() {
         let swapped = HEADER.replace("project,name", "name,project");
         for head in [swapped.as_str(), "project,name", "EXAMPLE1"] {
-            let error = from_csv(&format!("{head}\n{ROW}"), "l", "s").unwrap_err();
+            let error = from_csv(&format!("{head}\n{ROW}"), "l", "s", ARCH).unwrap_err();
             assert!(matches!(error, VehicleDataError::Csv { line: 1, .. }));
         }
-        assert!(from_csv("", "l", "s").is_err());
+        assert!(from_csv("", "l", "s", ARCH).is_err());
     }
 
     #[test]
@@ -264,7 +285,7 @@ mod tests {
         let second = "EXAMPLE1,Example vehicle,phase1,2013;2014,ECU_B,M,HS.IS,0x7E1,0x18DA0102,";
         let other = "EXAMPLE2,Other,,2020,ECU_C,M,MS,0x7E2,0x7EA,1;000001";
         let result = import(&[ROW, other, second]).unwrap();
-        let vehicles = &result.file.vehicles;
+        let vehicles = &result.vehicles;
         assert_eq!(vehicles.len(), 2);
         assert_eq!(vehicles[0].project, "EXAMPLE1");
         assert_eq!(vehicles[0].ecus.len(), 2);
@@ -276,7 +297,13 @@ mod tests {
 
     #[test]
     fn empty_licence_or_source_is_refused() {
-        assert!(from_csv(&csv(&[ROW]), "", "example").is_err());
-        assert!(from_csv(&csv(&[ROW]), "user-supplied", "").is_err());
+        assert!(from_csv(&csv(&[ROW]), "", "example", ARCH).is_err());
+        assert!(from_csv(&csv(&[ROW]), "user-supplied", "", ARCH).is_err());
+    }
+
+    #[test]
+    fn bad_architecture_is_refused() {
+        let error = from_csv(&csv(&[ROW]), "l", "s", "AEE 2010").unwrap_err();
+        assert!(matches!(error, VehicleDataError::Architecture { .. }));
     }
 }

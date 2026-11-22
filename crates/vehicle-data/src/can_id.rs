@@ -1,9 +1,9 @@
 //! Validated CAN identifier for the vehicle data file.
 //!
-//! Files write identifiers as hex text with a `0x` prefix. Values up to `0x7FF`
-//! are 11-bit and are written with three digits; larger values up to
-//! `0x1FFFFFFF` are 29-bit and are written with eight. Anything else is refused,
-//! so a `CanId` never holds an out-of-range value.
+//! Values up to `0x7FF` are 11-bit and display with three hex digits; larger
+//! values up to `0x1FFFFFFF` are 29-bit and display with eight. Text must carry
+//! the `0x` prefix; YAML integers are accepted too, and are what gets written.
+//! Anything else is refused, so a `CanId` never holds an out-of-range value.
 
 use std::fmt;
 use std::str::FromStr;
@@ -82,7 +82,9 @@ impl fmt::Display for CanId {
 
 impl Serialize for CanId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
+        // A plain integer: DBMUXEv types its identifiers as integers, so a
+        // quoted `0x7E0` string would not match its schema.
+        serializer.serialize_u32(self.0)
     }
 }
 
@@ -94,7 +96,14 @@ impl<'de> Deserialize<'de> for CanId {
             type Value = CanId;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a CAN identifier such as 0x7E0")
+                f.write_str("a CAN identifier such as 0x7E0 or 2016")
+            }
+
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<CanId, E> {
+                u32::try_from(value)
+                    .ok()
+                    .and_then(CanId::new)
+                    .ok_or_else(|| E::custom(format!("{}: {value}", CanIdError::OutOfRange)))
             }
 
             fn visit_str<E: de::Error>(self, text: &str) -> Result<CanId, E> {
@@ -103,7 +112,7 @@ impl<'de> Deserialize<'de> for CanId {
             }
         }
 
-        deserializer.deserialize_str(IdVisitor)
+        deserializer.deserialize_any(IdVisitor)
     }
 }
 

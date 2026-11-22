@@ -1,45 +1,42 @@
-//! Offline vehicle data file format (`opendiag-vehicle/1`) and its CSV importer.
+//! Offline vehicle data: an in-memory model, a CSV importer, and storage in
+//! the DBMUXEv folder layout (see `docs/vehicle-data.md`).
 //!
-//! The file lists which ECUs a vehicle has and how to address them. It is not
+//! The data lists which ECUs a vehicle has and how to address them. It is not
 //! evidence of coverage, ECU identity or verified status. Reading or writing a
-//! file never opens a transport or touches an adapter, and the crate depends on
+//! tree never opens a transport or touches an adapter, and the crate depends on
 //! std, serde and serde_yaml_ng only.
 
 mod can_id;
 pub mod csv;
+pub mod dbmuxev;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 pub use can_id::{CanId, CanIdError};
 pub use csv::{CsvImport, from_csv};
+pub use dbmuxev::{DbmuxevImport, from_dir, to_dir};
 
-/// The only schema string this crate reads or writes.
-pub const SCHEMA: &str = "opendiag-vehicle/1";
+/// The schema string of OpenDIAG's own `opendiag.yml`, the only one this crate
+/// reads or writes.
+pub const SCHEMA: &str = "opendiag-vehicle/2";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VehicleFile {
-    pub schema: String,
-    pub licence: String,
-    pub source: String,
-    pub vehicles: Vec<Vehicle>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vehicle {
     pub project: String,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// The architecture and variant the vehicle uses, for example
+    /// `"AEE2010.full"`. Storing a vehicle needs it; the CSV importer sets it
+    /// from its caller.
+    pub architecture: Option<String>,
     pub years: Vec<u16>,
     pub ecus: Vec<Ecu>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ecu {
     pub node: String,
     pub model: String,
@@ -47,61 +44,82 @@ pub struct Ecu {
     pub request_id: CanId,
     pub response_id: CanId,
     /// Exact strings: `"000001"` and `"1"` are different parts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_numbers: Option<Vec<String>>,
+    /// Supported diagnostic service identifiers, as plain numeric codes.
+    pub services: Option<Vec<u8>>,
+    /// DiagnosticSessionControl sub-function -> text by language code.
+    pub sessions: Option<BTreeMap<u8, BTreeMap<String, String>>>,
+    /// ECUReset sub-function -> text by language code.
+    pub resets: Option<BTreeMap<u8, BTreeMap<String, String>>>,
+    pub tester_present: Option<TesterPresent>,
+    /// Security access levels and algorithm names. The key constant of a level
+    /// has no field here: it is never held, written or returned.
+    pub security_access: Option<Vec<SecurityAccess>>,
+}
+
+/// One security access level: its requestSeed sub-function and the name of
+/// the seed/key algorithm. There is deliberately no key field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityAccess {
+    pub level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
+}
+
+/// TesterPresent settings: the request bytes as hex text, and the period.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TesterPresent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VehicleDataError {
-    /// The YAML did not parse or did not match the model.
-    Yaml(String),
-    /// `schema` is not [`SCHEMA`].
-    Schema(String),
-    /// A required top-level text value is empty.
-    EmptyField(&'static str),
+    /// A vehicle's `architecture` is empty or has a character outside
+    /// ASCII letters, digits, `.` and `-`.
+    Architecture { project: String, value: String },
     /// A CSV problem. `line` is the 1-based line of the input, header included.
     Csv { line: usize, message: String },
+    /// A problem with a file of the stored tree, or with data that cannot be
+    /// stored. `reason` never contains a secret value.
+    Dbmuxev { path: String, reason: String },
+    /// A file system operation failed. `message` is the io error text.
+    Io { path: String, message: String },
 }
 
 impl fmt::Display for VehicleDataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Yaml(message) => write!(f, "invalid vehicle file: {message}"),
-            Self::Schema(found) => {
-                write!(f, "unsupported schema {found:?}, expected {SCHEMA:?}")
-            }
-            Self::EmptyField(name) => write!(f, "{name} must not be empty"),
+            Self::Architecture { project, value } => write!(
+                f,
+                "vehicle {project}: architecture {value:?} must be non-empty and use only ASCII letters, digits, '.' and '-'"
+            ),
             Self::Csv { line, message } => write!(f, "CSV line {line}: {message}"),
+            Self::Dbmuxev { path, reason } => write!(f, "{path}: {reason}"),
+            Self::Io { path, message } => write!(f, "{path}: {message}"),
         }
     }
 }
 
 impl std::error::Error for VehicleDataError {}
 
-/// Parses and validates a vehicle file. A file that fails any check is refused
-/// whole; nothing is partly loaded.
-pub fn from_yaml(text: &str) -> Result<VehicleFile, VehicleDataError> {
-    let file: VehicleFile =
-        serde_yaml_ng::from_str(text).map_err(|error| VehicleDataError::Yaml(error.to_string()))?;
-    validate(&file)?;
-    Ok(file)
-}
-
-/// Writes a vehicle file, refusing one that [`from_yaml`] would refuse.
-pub fn to_yaml(file: &VehicleFile) -> Result<String, VehicleDataError> {
-    validate(file)?;
-    serde_yaml_ng::to_string(file).map_err(|error| VehicleDataError::Yaml(error.to_string()))
-}
-
-pub(crate) fn validate(file: &VehicleFile) -> Result<(), VehicleDataError> {
-    if file.schema != SCHEMA {
-        return Err(VehicleDataError::Schema(file.schema.clone()));
-    }
-    if file.licence.trim().is_empty() {
-        return Err(VehicleDataError::EmptyField("licence"));
-    }
-    if file.source.trim().is_empty() {
-        return Err(VehicleDataError::EmptyField("source"));
+/// Checks a vehicle's `architecture` when it has one. A path component is
+/// built from it, so a leading `.` is refused as well.
+pub(crate) fn check_architecture(vehicle: &Vehicle) -> Result<(), VehicleDataError> {
+    if let Some(architecture) = &vehicle.architecture {
+        let valid = !architecture.trim().is_empty()
+            && !architecture.starts_with('.')
+            && architecture
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+        if !valid {
+            return Err(VehicleDataError::Architecture {
+                project: vehicle.project.clone(),
+                value: architecture.clone(),
+            });
+        }
     }
     Ok(())
 }
@@ -110,126 +128,37 @@ pub(crate) fn validate(file: &VehicleFile) -> Result<(), VehicleDataError> {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = "\
-schema: opendiag-vehicle/1
-licence: user-supplied
-source: example
-vehicles:
-  - project: EXAMPLE1
-    name: Example vehicle
-    version: phase1
-    years: [2013, 2014]
-    ecus:
-      - node: ECU_A
-        model: ECU_A_MODEL
-        bus: HS.IS
-        request_id: 0x7E0
-        response_id: 0x7E8
-        part_numbers: [\"000001\"]
-";
-
-    fn replace(from: &str, to: &str) -> String {
-        EXAMPLE.replace(from, to)
+    fn vehicle(architecture: Option<&str>) -> Vehicle {
+        Vehicle {
+            project: "EXAMPLE1".into(),
+            name: "Example vehicle".into(),
+            version: None,
+            architecture: architecture.map(str::to_string),
+            years: vec![2013],
+            ecus: Vec::new(),
+        }
     }
 
     #[test]
-    fn example_round_trips() {
-        let first = from_yaml(EXAMPLE).unwrap();
-        assert_eq!(first.vehicles[0].ecus[0].request_id.value(), 0x7E0);
-        let second = from_yaml(&to_yaml(&first).unwrap()).unwrap();
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn unknown_keys_are_refused_at_every_level() {
-        for (anchor, extra) in [
-            ("source: example\n", "source: example\nextra: 1\n"),
-            ("    years:", "    extra: 1\n    years:"),
-            ("        bus:", "        extra: 1\n        bus:"),
+    fn bad_architecture_is_refused_and_names_the_project() {
+        for bad in [
+            "AEE 2010",
+            "AEE2010/full",
+            "",
+            "  ",
+            "AEE_2010",
+            "..",
+            ".hidden",
         ] {
-            let text = replace(anchor, extra);
-            assert!(
-                matches!(from_yaml(&text), Err(VehicleDataError::Yaml(_))),
-                "{extra}"
-            );
+            match check_architecture(&vehicle(Some(bad))) {
+                Err(VehicleDataError::Architecture { project, .. }) => {
+                    assert_eq!(project, "EXAMPLE1", "{bad}");
+                }
+                other => panic!("{bad}: {other:?}"),
+            }
         }
-    }
-
-    #[test]
-    fn bad_schema_is_refused() {
-        let text = replace("opendiag-vehicle/1", "opendiag-vehicle/2");
-        assert_eq!(
-            from_yaml(&text),
-            Err(VehicleDataError::Schema("opendiag-vehicle/2".into()))
-        );
-    }
-
-    #[test]
-    fn missing_or_empty_licence_and_source_are_refused() {
-        let no_licence = replace("licence: user-supplied\n", "");
-        assert!(matches!(
-            from_yaml(&no_licence),
-            Err(VehicleDataError::Yaml(_))
-        ));
-        let empty_licence = replace("licence: user-supplied", "licence: \"\"");
-        assert_eq!(
-            from_yaml(&empty_licence),
-            Err(VehicleDataError::EmptyField("licence"))
-        );
-        let no_source = replace("source: example\n", "");
-        assert!(matches!(
-            from_yaml(&no_source),
-            Err(VehicleDataError::Yaml(_))
-        ));
-        let empty_source = replace("source: example", "source: \"\"");
-        assert_eq!(
-            from_yaml(&empty_source),
-            Err(VehicleDataError::EmptyField("source"))
-        );
-    }
-
-    #[test]
-    fn bad_can_ids_are_refused_in_a_file() {
-        for bad in ["0x20000000", "\"7E0\"", "0xZZZ", "-0x1", "\"\""] {
-            let text = replace("request_id: 0x7E0", &format!("request_id: {bad}"));
-            assert!(
-                matches!(from_yaml(&text), Err(VehicleDataError::Yaml(_))),
-                "{bad}"
-            );
-        }
-        let extended = replace("request_id: 0x7E0", "request_id: 0x18DA0102");
-        assert_eq!(
-            from_yaml(&extended).unwrap().vehicles[0].ecus[0]
-                .request_id
-                .value(),
-            0x18DA_0102
-        );
-    }
-
-    #[test]
-    fn part_numbers_stay_exact_strings() {
-        let text = replace("[\"000001\"]", "[\"000001\", \"1\"]");
-        let file = from_yaml(&text).unwrap();
-        let again = from_yaml(&to_yaml(&file).unwrap()).unwrap();
-        let parts = again.vehicles[0].ecus[0].part_numbers.as_ref().unwrap();
-        assert_eq!(parts, &["000001", "1"]);
-    }
-
-    #[test]
-    fn version_and_part_numbers_are_optional_and_skipped_when_none() {
-        let text = replace("    version: phase1\n", "")
-            .replace("        part_numbers: [\"000001\"]\n", "");
-        let file = from_yaml(&text).unwrap();
-        assert_eq!(file.vehicles[0].version, None);
-        let out = to_yaml(&file).unwrap();
-        assert!(!out.contains("version") && !out.contains("part_numbers"));
-    }
-
-    #[test]
-    fn to_yaml_refuses_an_invalid_file() {
-        let mut file = from_yaml(EXAMPLE).unwrap();
-        file.schema = "x".into();
-        assert!(to_yaml(&file).is_err());
+        assert!(check_architecture(&vehicle(Some("AEE2010.full"))).is_ok());
+        assert!(check_architecture(&vehicle(None)).is_ok());
     }
 
     #[test]
@@ -239,10 +168,20 @@ vehicles:
             message: "bad".into(),
         };
         assert_eq!(error.to_string(), "CSV line 3: bad");
-        assert!(
-            VehicleDataError::EmptyField("source")
-                .to_string()
-                .contains("source")
-        );
+        let error = VehicleDataError::Architecture {
+            project: "EXAMPLE1".into(),
+            value: "a b".into(),
+        };
+        assert!(error.to_string().contains("EXAMPLE1"));
+        let error = VehicleDataError::Dbmuxev {
+            path: "cars/X.yml".into(),
+            reason: "bad".into(),
+        };
+        assert_eq!(error.to_string(), "cars/X.yml: bad");
+        let error = VehicleDataError::Io {
+            path: "p".into(),
+            message: "denied".into(),
+        };
+        assert_eq!(error.to_string(), "p: denied");
     }
 }
