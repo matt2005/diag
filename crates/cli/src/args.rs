@@ -27,6 +27,8 @@ scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataB
 confirmation. --yes skips the question only. It never changes the target list.
 --rx-offset is added to each request ID to give that ECU's response ID.
 voltage reads battery voltage on pin 16 and sends nothing to an ECU.
+--driver is the J2534 library to load (the i686 DLL on Windows, libopendiag.so on Linux).
+--device is the device name passed to PassThruOpen. IDs are hex, with or without 0x.
 adapters lists J2534 devices from the Windows registry and loads no driver.
 
 Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
@@ -583,6 +585,99 @@ mod tests {
                 .expect_err("extra")
                 .is_usage()
         );
+    }
+
+    #[test]
+    fn usage_names_every_command_and_the_confirmation_rule() {
+        for command in [
+            "adapters",
+            "voltage",
+            "scan",
+            "read-did",
+            "--yes",
+            "Exit codes",
+        ] {
+            assert!(USAGE.contains(command), "USAGE lacks {command}");
+        }
+        assert!(USAGE.contains("skips the question only"));
+    }
+
+    #[test]
+    fn bitrate_must_be_a_positive_decimal() {
+        for bitrate in ["0", "-5", "500k", "0x7A120"] {
+            let line = words(&format!(
+                "scan {DRIVER} --bus can11 --bitrate {bitrate} --ids 7E0 --rx-offset 8"
+            ));
+            assert!(parse(&line).expect_err(bitrate).is_usage(), "{bitrate}");
+        }
+    }
+
+    #[test]
+    fn rx_offset_past_32_bits_is_refused() {
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0 --rx-offset FFFFFFFF"
+        ));
+        let failure = parse(&line).expect_err("overflow");
+        assert!(failure.to_string().contains("32 bits"), "{failure}");
+    }
+
+    #[test]
+    fn a_repeated_flag_is_refused() {
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0 --ids 7E1 --rx-offset 8"
+        ));
+        let failure = parse(&line).expect_err("repeat");
+        assert!(failure.to_string().contains("more than once"), "{failure}");
+        let line = words(&format!(
+            "scan {DRIVER} {BUS} --ids 7E0 --rx-offset 8 --yes --yes"
+        ));
+        assert!(parse(&line).expect_err("repeat yes").is_usage());
+    }
+
+    #[test]
+    fn read_did_requires_ecu_and_did() {
+        let no_did = words(&format!("read-did {DRIVER} {BUS} --ecu 7E0 --rx-offset 8"));
+        assert!(
+            parse(&no_did)
+                .expect_err("did")
+                .to_string()
+                .contains("--did")
+        );
+        let no_ecu = words(&format!("read-did {DRIVER} {BUS} --rx-offset 8 --did F190"));
+        assert!(
+            parse(&no_ecu)
+                .expect_err("ecu")
+                .to_string()
+                .contains("--ecu")
+        );
+    }
+
+    #[test]
+    fn read_did_takes_a_single_explicit_reply_id() {
+        let line = words(&format!(
+            "read-did {DRIVER} {BUS} --ecu 7E0 --rx-ids 7EA --did 0xF190"
+        ));
+        match parse(&line).expect("read-did") {
+            Command::ReadDid(args) => {
+                assert_eq!(args.target.response_id, 0x7EA);
+                assert!(!args.yes);
+            }
+            other => panic!("expected read-did, got {other:?}"),
+        }
+        let two = words(&format!(
+            "read-did {DRIVER} {BUS} --ecu 7E0 --rx-ids 7E8,7E9 --did F190"
+        ));
+        assert!(parse(&two).expect_err("two replies").is_usage());
+    }
+
+    #[test]
+    fn a_29_bit_bus_accepts_29_bit_ids() {
+        let line = words(&format!(
+            "scan {DRIVER} --bus can29 --bitrate 500000 --ids 18DA10F1 --rx-ids 18DAF110"
+        ));
+        let args = scan_args(&line);
+        assert_eq!(args.targets[0].request_id, 0x18DA_10F1);
+        assert_eq!(args.bus.describe(), "raw CAN, 29-bit IDs, 500000 bit/s");
     }
 
     #[test]

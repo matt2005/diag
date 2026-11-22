@@ -74,3 +74,92 @@ pub fn describe(error: &CoreError) -> String {
         CoreError::SessionClosed => "session is closed".to_owned(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opencardev_core::TransportReason;
+
+    #[test]
+    fn exit_codes_follow_the_usage_text() {
+        assert_eq!(Failure::Usage(String::new()).exit_code(), 2);
+        for failure in [
+            Failure::Unsupported(String::new()),
+            Failure::Declined,
+            Failure::Operation(String::new()),
+        ] {
+            assert_eq!(failure.exit_code(), 1);
+            assert!(!failure.is_usage());
+        }
+    }
+
+    #[test]
+    fn declined_says_nothing_was_sent() {
+        assert_eq!(
+            Failure::Declined.to_string(),
+            "not confirmed; nothing was sent"
+        );
+    }
+
+    #[test]
+    fn core_errors_become_operational_failures_with_text() {
+        let cases = [
+            (
+                CoreError::Transport {
+                    reason: TransportReason::Disconnected,
+                },
+                "transport failed (Disconnected)",
+            ),
+            (
+                CoreError::Unsupported { capability: "x" },
+                "not supported: x",
+            ),
+            (
+                CoreError::Adapter {
+                    code: 0x0A,
+                    description: "busy".to_owned(),
+                },
+                "adapter refused the request (status 0x0A): busy",
+            ),
+            (
+                CoreError::InvalidArgument { what: "w" },
+                "invalid argument: w",
+            ),
+            (CoreError::Protocol { what: "p" }, "protocol error: p"),
+            (
+                CoreError::NegativeResponse {
+                    service: 0x22,
+                    code: 0x31,
+                },
+                "ECU refused service 0x22 with response code 0x31",
+            ),
+            (CoreError::Timeout, "timed out waiting for a reply"),
+            (CoreError::SessionClosed, "session is closed"),
+        ];
+        for (error, text) in cases {
+            let failure = Failure::from(error);
+            assert_eq!(failure, Failure::Operation(text.to_owned()));
+            assert_eq!(failure.exit_code(), 1);
+        }
+    }
+
+    #[test]
+    fn each_refusal_reason_has_its_own_text() {
+        let texts: Vec<String> = [
+            RefusalReason::ExplicitVehicle,
+            RefusalReason::IdentityMismatch,
+            RefusalReason::IdentityUnknown,
+            RefusalReason::ConfirmationDeclined,
+        ]
+        .into_iter()
+        .map(|reason| describe(&CoreError::NotAuthorized { reason }))
+        .collect();
+        for text in &texts {
+            assert!(text.starts_with("not authorized: "), "{text}");
+        }
+        let mut unique = texts.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 4, "{texts:?}");
+    }
+}
