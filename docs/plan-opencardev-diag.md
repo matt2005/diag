@@ -27,7 +27,7 @@ sections that the spine previously carried.
 - No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
 - Nothing is committed in `OpenCarDev-Diag`.
 
-Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 378 tests (cli 38, core 36, ffi 2, link 148, services 99, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
+Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 381 tests (cli 38, core 36, ffi 5, link 148, services 99, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
 
 **Firmware and driver, read only (`opendiag-firmware`):**
 
@@ -215,6 +215,7 @@ exact match.
 
 Kotlin and Compose. BLE, USB host, and classic Bluetooth transports pass whole frames across the FFI (AD-3). Blocked
 on OD-2 (minSdk), OD-7 and OD-8 (toolchain versions), and the device list.
+Detailed plan: [phase-11-android.md](phase-11-android.md).
 
 ### Phase 12 — Desktop GUI
 

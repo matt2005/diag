@@ -1,0 +1,110 @@
+# Phase 11: Android app plan
+
+Plan only, written 2026-11-22. Nothing here is built unless section 2 says so. Pins are in the architecture spine (Stack section) and in OD-2, OD-7 and OD-8 of `docs/plan-opencardev-diag.md`.
+
+## 1. Goal and scope
+
+The app reads a vehicle over an ELM327-class adapter from a phone and shows the result. Its first useful function is a read-only OBD scan: connect, read supported PIDs, read current data (mode 01), read stored, pending and permanent DTCs (modes 03, 07, 0A), and read the VIN (mode 09).
+
+Out of scope:
+
+- J2534. It is a desktop driver model and does not apply on Android.
+- Any vehicle write, DTC clearing (mode 04), UDS write services, pin or voltage control, and programming (OD-14 and the workspace safety rules).
+- Preflight and `Authorized<T>` screens, since no write-class service exists.
+- Any vehicle coverage claim. The app reports what an ECU answered and infers no identity from labels.
+
+## 2. What already exists
+
+- `android/`: one Compose activity, `org.opendiag.app`, showing static text ("No adapter connected", "The native driver is not wired yet."). Pins: Kotlin 2.4.21, Gradle 9.9.2, AGP 9.5.1, Compose BOM 2026.11.01, compileSdk 37.1, build-tools 37.0.0, minSdk 26, targetSdk 37. A debug APK builds in Docker. It has not been run on a device or emulator. The manifest declares no permissions.
+- `docker/android.Dockerfile`: JDK 17, SDK platform 37.1, build-tools 37.0.0, NDK 30.0.16248370, the four Rust Android targets, cargo-ndk 4.1.2. No cargo-ndk build has been run in it.
+- `crates/ffi/src/lib.rs`: exports `core_version()`, the mirrored error types (`FfiError`, `TransportReason`, `RefusalReason`), and `functional_current_data`, which reads one PID from every responding ECU and returns one record per ECU. `functional_current_data` is a plain Rust function, not a UniFFI export: UniFFI cannot export the `&mut dyn` link it takes, so no handle or transport interface exists yet. Five tests, scripted only.
+- `crates/services/src/obd.rs`: supported PIDs, `current_data`, `functional_current_data` (mode 01 to the functional address, one `EcuReply` per answering ECU 0x7E8 to 0x7EF), DTC reads, `vin`, and PID decoders. Rust only, tested on the host with simulated links. Not reachable from Kotlin.
+- `crates/transports/src/` holds only `j2534`. There is no ELM327 transport. Phase 9 is not started and waits on OD-6; only the OpenDIAG USB CDC row of the capability matrix is measured.
+
+Not wired: Kotlin loads no Rust library, no bindings are generated, no `.so` is built, and no byte path exists from Android to the core.
+
+## 3. The Rust-to-Kotlin boundary
+
+Tools: UniFFI 0.32.0 (locked 0.32.2), cargo-ndk 4.1.2, NDK r30, targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`, `i686-linux-android`. Kotlin bindings come from the built library through `uniffi-bindgen` library mode.
+
+Per AD-3, Kotlin connects, disconnects, writes, and pushes received bytes into a bounded queue. Rust pulls with a timeout and owns timing, retries and framing. The boundary needs a UniFFI foreign trait (callback interface) for the Kotlin byte pipe, plus exported scan functions returning plain records.
+
+Crate placement. The Windows i686 build covers `opencardev-cli` and `opencardev-transports` (`tools/docker/build-cli.sh`); `opencardev-ffi` is not in it today, but it is a `cdylib` and `staticlib` that `--workspace` commands also build. I have not checked whether the i686 build survives if ffi grows a callback trait and scan surface.
+
+Proposal: keep `opencardev-ffi` for shared types and errors, and add `crates/android` (`cdylib`, depends on core, link, services and ffi) for the byte-pipe trait, ELM327 handling and scan functions. cargo-ndk builds only that crate, so the i686 and CLI builds never see it. This adds a workspace member, so it is OD-A5 below. AD-1 still holds: no Android crate enters core, link or services (`check-core-deps.sh`).
+
+An ELM327 transport must exist before any scan works. Whether it starts in `opencardev-transports` (Phase 9) or in the Android crate is part of OD-A5.
+
+Threading (recommendation, open as OD-A7). Kotlin calls Rust from one dedicated worker thread, never the main thread. Rust's pull blocks for at most its timeout, so the worker can stop cleanly. The byte queue belongs to the Kotlin transport, has a fixed capacity, and counts what it drops. A dropped run of bytes is reported to Rust as a `Transport` error, not discarded silently, so a scan cannot read a partial reply as complete. No UniFFI call is made from the UI thread.
+
+## 4. Transports on Android
+
+Only ELM327-class adapters are in scope. The OpenDIAG adapter offers an ELM327 front-end over USB CDC and BLE.
+
+BLE GATT:
+
+- Runtime permissions `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT` (API 31 and up). On API 26 to 30: `BLUETOOTH`, `BLUETOOTH_ADMIN`, and `ACCESS_FINE_LOCATION` for scanning.
+- Work: scan, connect GATT, discover the service, enable notifications, negotiate MTU, write, and reassemble ELM327 lines split across notifications.
+- GATT layout, from the firmware (`opendiag-firmware`, `main/ble_uart.c`). Not verified against a live adapter:
+  - Service: Nordic UART `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`.
+  - Write `6E400002`: write and write-without-response, encryption required.
+  - Notify `6E400003`: read and notify, encryption required.
+  - Control `6E400004`: write and notify, encryption required.
+- The characteristics require encryption, so the phone must bond before any read or write. The adapter advertises with an accept list, so an unbonded phone may not be seen.
+- The only live BLE evidence is OD-6: a Windows client never got a link the adapter registered, while the phone app works. The Android bonding path is not verified.
+
+USB serial (host API):
+
+- `android.hardware.usb.host` feature, a per-device `UsbManager` permission request, and a device filter for vendor and product IDs.
+- The OpenDIAG adapter appears as USB CDC (ACM). Android has no bundled serial driver, so a library (for example usb-serial-for-android) or raw bulk endpoints is needed. That is a dependency decision (OD-A6).
+- Needs a phone with USB OTG and a cable. No phone, cable or adapter pairing is verified.
+
+Classic Bluetooth SPP (clone ELM327 v1.5) is deferred past these milestones.
+
+No Android transport has run against any hardware. A run against an adapter or vehicle needs explicit authorization, and only read-only requests are in scope.
+
+## 5. Milestones
+
+Each exit condition can be checked without the next milestone.
+
+1. Boundary builds. cargo-ndk builds the Android crate for all four targets in the android image. Check: four `.so` files exist, exit 0. No device.
+2. Bindings generated. `uniffi-bindgen` produces Kotlin from the library. Check: it compiles under `assembleDebug`.
+3. One call through the app. The APK packages the libraries and the activity shows `core_version()`. Check: on an x86_64 emulator or a device, the screen shows `0.1.0`. This is the first run of the app anywhere.
+4. Transport boundary, simulated. The callback trait exists; a Kotlin fake pipe feeds recorded ELM327 text to Rust and a scan returns a PID list. Check: a JVM unit test passes. Simulated evidence only.
+5. Scan screen over the fake. PIDs, values and DTCs are listed, and each `FfiError` variant is shown by variant, not message text. Check: a Compose test passes.
+6. USB serial, read-only. Real permission flow and a CDC pipe. Check, with authorization: identity and supported-PID read from the OpenDIAG adapter on a named vehicle, recorded in the capability matrix.
+7. BLE, read-only. The same scan over GATT, evidence recorded. Order of 6 and 7 follows OD-A1.
+
+## 6. Test strategy
+
+In the Docker image (linux/amd64, no device):
+
+- The existing `tools/docker/test.sh` gate (fmt, clippy, 381 tests after the FFI change on 2026-11-22).
+- The cargo-ndk build and a check that the APK contains the four ABIs.
+- Gradle `assembleDebug` and JVM unit tests with fake pipes.
+
+Needs an emulator or device (not covered by the image as written): milestone 3 on screen, permission dialogs, Compose instrumented tests, and all USB and BLE behaviour. Whether an x86_64 emulator can run with KVM in this WSL setup is unchecked.
+
+Every report labels evidence as simulated (fake pipe, recorded text), emulator, real device without a vehicle, or real adapter on a vehicle. Host tests do not show Bluetooth or USB timing. After any change to `crates/ffi` or the workspace manifest, rerun the Windows i686 build and the loopback gates.
+
+## 7. Open decisions for the user
+
+All are OPEN.
+
+- OD-A1, transport first. Recommendation: USB serial with the OpenDIAG adapter, since its USB CDC row is the only measured ELM327 evidence and the BLE path has the OD-6 question. BLE second.
+- OD-A2, cloud or OBD Vault feature. Recommendation: none in Phase 11. The app stays local, with no account and no network permission. Revisit export later.
+- OD-A3, minSdk and targetSdk. minSdk 26 is settled (OD-2). targetSdk 37 was set by the agent in `libs.versions.toml`, beyond the recorded pins, and needs approval. Recommendation: approve it for development, and decide the release value after checking Play's target-API requirement, which I have not checked.
+- OD-A4, test devices (OD-2 asks for a device list; none is recorded). Recommendation: one phone with USB OTG, one with BLE, and the x86_64 emulator.
+- OD-A5, new `crates/android` crate (recommended) or extend `opencardev-ffi`; and where the ELM327 transport starts.
+- OD-A6, USB serial library, and acceptance of a third-party dependency.
+- OD-A7, threading and queue ownership (see section 3). Recommendation: the dedicated worker thread, a fixed-capacity queue owned by the Kotlin transport, and drops reported to Rust as `Transport` errors.
+
+## 8. Risks and what is not verified
+
+- AGP 9.5.1 documents API 37 as its maximum while the project uses compileSdk 37.1. It built; it has not run on a device, and later changes could break the pairing.
+- Google Play policy for diagnostic apps and Bluetooth or USB permissions: not checked. Do not assume the app can be listed.
+- The NDK build is set up for linux/amd64 only. No cargo-ndk build has run, and an ARM host is untested.
+- BLE behaviour varies by phone and adapter (MTU, write type, notification chunking). None of it is verified.
+- The functional OBD read is tested on a simulated bus only. It does not handle response pending (`7F 01 78`).
+- The library must match its generated bindings. `core_version()` exists for that check and is not used yet.
+- No write path exists in the app and none is planned in this phase.
