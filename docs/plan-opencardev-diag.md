@@ -1,0 +1,270 @@
+# OpenCarDev-Diag plan
+
+Status as of 2026-11-22 (Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
+(`docs/architecture-opencardev-diag/architecture-opencardev-diag.md`). The reasoning behind each decision is in
+its memlog. Firmware and driver concerns are in `docs/j2534-review-notes.md`. This plan replaces the status
+sections that the spine previously carried.
+
+## Where things stand
+
+**Done, verified in Docker (host only):**
+
+- Workspace, Dockerfiles, `compose.yaml`, and the `tools/docker` scripts. `docker compose` is not installed in the
+  WSL distro, so the same images are built with `docker build` and run with `docker run`.
+- Core: `Transport` port with bus types, capability check before connect, session ownership, and `CoreError`.
+  The FFI mirrors the error enum.
+- J2534 transport (`crates/transports/src/j2534`): 28 transport tests against an in-memory `Api`. The
+  transports crate also builds and passes clippy for `i686-pc-windows-gnu`.
+- `check-core-deps.sh`: the core has no platform crates (AD-1).
+
+**Not done, and not run:**
+
+- No DLL has been loaded. `library.rs` is compiled but no call has reached a driver.
+- No command has reached an adapter. Hardware tests need explicit authorization (workspace rule).
+- Phase 7 and Phase 8 code exists (written 2026-11-19, found and reconciled 2026-11-21): the preflight framework in
+  `crates/core` and the `opencardev` binary in `crates/cli`. Its tests pass in the 2026-11-22 gate (Linux, host only).
+  The CLI has not been run against a real driver or adapter. A loopback test against the firmware peer (simulated) exists as of 2026-11-22 (Phase 8).
+- No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
+- Nothing is committed in `OpenCarDev-Diag`.
+
+Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 355 tests (cli 38, core 36, ffi 2, link 133, services 91, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
+
+**Firmware and driver, read only (`opendiag-firmware`):**
+
+- `09ea89b` fixes the buffer-too-small path in `PassThruReadMsgs`. Review item 4 is partly fixed.
+- `2be0495` builds Linux J2534 libraries in Docker: `libopendiag.so` (05.00) and `libopendiag0404.so` (04.04), for
+  x86_64, armhf, and arm64. The x86_64 build runs the driver's host tests. armhf and arm64 are link checks only.
+- `j2534_driver/docs/` is still untracked, so the spec draft is not in committed state.
+- `PassThruOpen` accepts the name `J2534-1:` with no device name (`driver/api.cpp:320-321`). The transport uses it.
+
+## Phases
+
+Each phase has an exit condition. A phase does not start until its blocking decision is recorded.
+
+### Phase 0 — Foundation (done)
+
+Workspace, Docker builds, core ports, FFI error mapping.
+
+### Phase 1 — J2534 transport on fakes (done)
+
+Bus mapping for raw CAN, ISO-TP, J1850 VPW and PWM, ISO 9141, and ISO 14230. Five-baud and fast init. Partial
+indications dropped, clock extension. Tested against the in-memory `Api`.
+
+### Phase 2 — Driver loopback, no hardware (done, host only)
+
+Status: `crates/transports/tests/driver_loopback.rs` passes against the x86_64 `libopendiag.so` built from firmware
+2be0495 in `Dockerfile.unix`, with two peers (`OPENCARDEV_LOOPBACK_PEER`, run by `tools/docker/driver-loopback.sh`
+in `docker/driver-loopback.Dockerfile`):
+- `mock`: the driver's `mock_peer.py`, which loops a queued frame back. Checks the bytes come back.
+- `firmware`: the firmware J2534 core built from `test/host` (`libj2534_contract_firmware.so`), with the bus faked.
+  Checks the send is accepted, the frame appears in the firmware fake bus's transmit log (`FIRMWARE_CAN_TX
+  000007e00100`, read by the peer after the connection closes), and no echo comes back, because the transport never
+  enables echo (review item 6). A copy with the send removed fails the script, so the transmit check is not vacuous.
+
+Shown 2026-11-21 (OD-15): with echo on, the firmware core returns the transmitted frame with `echo == true`. The mock
+peer skips this case. The CI wiring is deferred until the project works (see the decision on where CI gets the
+driver).
+
+Goal: check `library.rs` against real code. Load the x86_64 `libopendiag.so` built by the firmware repo's
+`Dockerfile.unix` (linux-x86_64 stage) and run it against the driver's loopback peer. The driver's test target
+already runs that peer (`firmware_peer.py` and `j2534_contract_firmware`, per the firmware `AGENTS.md`).
+
+- Checks the calling convention, the packed structs, `ReadMsgs` through the real driver, and the open and close
+  sequence.
+- Exit: open, read version, connect, send and receive on raw CAN, disconnect, and close pass against the peer.
+- This is a host test. It does not touch an adapter, and it does not need hardware authorization. It needs the `.so`
+  mounted into the test container, and an ignored-by-default test that is run on request.
+
+### Phase 3 — Read-only adapter checks (hardware, needs approval)
+
+Status (2026-11-19): approved by the user, adapter on USB as `VID_1209&PID_D1A6` (COM5 and COM6). Step 1 and step 2
+done on Windows against the installed 05.00 DLL (`C:\OpenDIAG\opendiag32.dll`), with a scratch config that names COM5.
+Runner: `tools/hardware/readonly-windows.ps1`, test: `crates/transports/tests/hardware_readonly.rs` (feature
+`hardware-readonly`, 32-bit, never in CI). Results:
+- Step 1, passed: firmware `v1.0.4`, DLL `v1.0.3-33-gb56f133` (the fork's pre-release build, not the v1.0.4 release),
+  API 05.00. Pin 16 read 313 mV with no vehicle evidently connected. Not a vehicle battery reading (review item 11).
+- Step 2, passed: connected raw CAN at 500 kbit/s and received for 10 s, nothing sent. 0 frames. Consistent with no
+  vehicle on the port, but not evidence that the CAN path works (review items 15 to 17 are not settled).
+- Step 3 (passive ISO-TP capture) not run: needs a vehicle and a known ECU address. Phase 3 is closed as far as it can
+  go without a vehicle (2026-11-19). Phases 4 onward need a vehicle or an open decision (OD-13, the echo choice).
+- The installed DLL differs from the release DLL (SHA256 AD52… against release 24A4…). The config at
+  `C:\OpenDIAG\opendiag.ini` names COM10, which the adapter does not have; not edited.
+
+Each action is listed and approved before it runs. In order:
+
+1. Open, read version, read battery voltage on pin 16, close. Settles review item 11.
+2. Connect to one bus and receive only. Nothing is sent. Settles items 15 to 17 and the clock.
+3. A passive ISO-TP capture if the vehicle permits. Settles item 14 (address mapping) only with a known ECU.
+
+Exit: the evidence is recorded per bus and per adapter. Simulated and real-hardware results are reported separately.
+
+### Phase 4 — Diagnostic requests (hardware, needs approval)
+
+Send read-only UDS or KWP requests (for example, tester present and reading a DID) to a known ECU. Settles items 12
+and 19. Writes to ECUs stay out of this phase (see Phase 7).
+
+### Phase 5 — Link layer
+
+ISO-TP framing for `RawFrames` transports (AD-6, AD-8). Blocked on decision OD-13 (padding error as a frame flag).
+
+Status (2026-11-19): started on OD-13's default (not a flag yet), so a padding error is not visible to the link. Done:
+- `crates/link/src/isotp.rs`: PDU codec for single, first, consecutive and flow-control frames. STmin mapping per ISO 15765-2.
+- `crates/link/src/link.rs`: `IsoTpLink` over a raw CAN transport. Segments on send, honours flow control (CTS, WAIT, OVERFLOW, block size, STmin). Reassembles on receive, sends flow control, checks sequence numbers, enforces N_Bs and N_Cr. Adds and strips the 4-byte CAN ID (AD-13). Refuses a transport that frames ISO-TP itself (AD-8).
+- `CoreError::Protocol` added, mirrored in the FFI.
+- Host: the link's unit tests pass, including multi-frame send and receive, block size, WAIT, sequence wrap, timeouts and bus errors.
+- Reviewed (2026-11-19, mutation review of 14 mutants): five survived the first suite. Each is now caught: block-size flow control, FC gating at block boundaries, N_Cr re-arm, separation time, and the 4095-byte and 8-byte edge cases. Two code fixes followed: separation time applies only inside a block (matching the comment), and encoding asserts sequence < 16. Reassembly policy is documented: a bad peer PDU ends the message with `Protocol`.
+- Real driver (`crates/link/tests/driver_loopback_isotp.rs`): an ISO-TP single frame over the J2534 raw CAN transport, against both peers. Passes with the firmware core, which logs the frame on its fake bus.
+- Update (2026-11-22, host only): extended addressing and the escaped 32-bit length are implemented, with boundary and mutation tests. The link lib tests pass (133, in the 2026-11-22 gate, after the receive cap).
+- Multi-frame over the real driver: covered by a firmware-peer-only test, `iso_tp_multi_frame_through_the_driver`. The mock cannot complete a multi-frame exchange, so the test does not run against it. It needs the firmware contract export `contract_stage_response` (firmware branch `feat/x64-driver-multi-frame`, commit `19de8da`; PR opened upstream, not yet merged). Simulated by the firmware fake bus, not real hardware.
+- Receiver length cap (2026-11-22, host only): `MAX_RECEIVE_LENGTH` is 4095 bytes. A first frame over the limit gets an Overflow flow-control frame (0x32), and nothing is buffered. The default refuses escaped first frames, so messages over 4095 bytes are not received unless a link raises `max_receive_length`. Tested in scripted transport tests only. The default is a decision for the user.
+
+### Phase 6 — Services
+
+UDS (14229), KWP2000 (14230), and OBD J1979. Replies are checked strictly, and each failure is a typed error.
+
+Status (2026-11-19): done on the host, read-only only. Evidence is simulated (scripted links) plus the two loopback peers. No hardware was used.
+- `crates/services/src/exchange.rs`: shared request and response. Positive reply is service+0x40, `0x7F` maps to `NegativeResponse`, `0x78` extends the wait (P2*) up to a bound, unrelated traffic is skipped. 7 tests.
+- `crates/services/src/uds.rs`: tester present, session control (default and extended only), read DID, read DTC by status mask, read VIN. 20 tests.
+- `crates/services/src/kwp2000.rs`: StartCommunication (fast init request and reply), tester present, session, read ECU identification, read by local ID, read DTC (by status, all, status). 19 tests.
+- `crates/services/src/obd.rs`: supported PIDs (chained), current data, freeze frame, modes 03/07/0A DTCs, mode 06, mode 09 (VIN, calibration ID, supported). Decoders for rpm, speed, coolant, load, intake air, throttle, MAF, voltage. 34 tests.
+- `crates/link/src/kline.rs` and `crates/link/src/j1850.rs`: header and checksum framing for ISO 9141-2, ISO 14230-2 and J1850 VPW/PWM, with `KLineLink` and `J1850Link` implementing `MessageLink`. The link takes the connected `Bus`, so the checksum setting cannot disagree with the bus. Checksum ownership follows the firmware (review item 21).
+- Write-class services are absent from every module, not gated. A test in each module proves that every public request starts with a read-only service byte. They return in Phase 7 behind `Authorized<T>`.
+- Not implemented: mode 04, mode 08, J1850 in-frame response.
+- Update (2026-11-22, host only, simulated): mode 05, the multi-message VIN (with a VERIFY marker on the multi-message layout), and VIN validation are added. Functional addressing (multiple responders) is deferred to the link owner.
+
+Constants review (review items 22 to 26, 2026-11-22): 22 confirmed, 23 partly confirmed, 24 confirmed for the firmware's own rule, 25 and 26 not checkable from the repos. Known looseness, not yet tightened: a UDS session reply with trailing bytes is accepted (only short replies are refused). The earlier `read_vin` looseness (any ASCII) is addressed by the VIN validation above.
+
+### Phase 7 — Preflight and write paths
+
+Build `Authorized<T>`, the preflight module, and the `Interaction` port (AD-5). `--yes` answers the confirmation only.
+Only then add pin control and programming voltage to the J2534 transport, and declare them in the profile. Until
+then the profile keeps both false. No write path ships without a test that it cannot be called without preflight.
+
+Status (2026-11-22): framework only, not done. Its core tests (33 unit, 3 compile-fail doc-tests) pass in the 2026-11-22 Linux gate. Exit condition not met.
+- Exists (core, host only): `WriteAction` (8 gated actions) and `Authorized<T>` in `crates/core/src/authorize.rs:16,148`;
+  `authorize_write` in `crates/core/src/preflight.rs:64`; `Interaction`, `Decline`, `AutoConfirm`, `ScriptedInteraction` in
+  `crates/core/src/interaction.rs:32-95`. Re-exported at `crates/core/src/lib.rs:16,22`.
+- Checks in order: explicit non-blank vehicle (`preflight.rs:77`), identity (`:82`, `Mismatch` always refuses, `Unknown`
+  only with `allow_unknown_identity`), pin and voltage capability (`:92`), then `Interaction::confirm` (`:115`). Token
+  construction needs a `PreflightSeal` whose field is private to `preflight.rs` (`:57`), and `grant` is `pub(crate)`
+  (`authorize.rs:156`). `Authorized` has no `Clone`, `Copy` or `Default`.
+- Tests written: 16 in `preflight.rs` (refusal order, `--yes` equivalent `AutoConfirm` not overriding identity, override
+  not skipping confirmation, capability refusal before any prompt) and 7 in `authorize.rs` (not `Clone`, no `Default`,
+  by a probe technique). `interaction.rs` has 5 (added 2026-11-22). Result: pass in the 2026-11-22 gate.
+- Not met: there is no write path to test. No write-class service, no pin or voltage call on the J2534 transport, and no
+  caller of `authorize_write` outside its own tests (grep of `crates/`). The profile still declares both false
+  (`crates/transports/src/j2534/profile.rs:62-63`), and `uds.rs:13` and `kwp2000.rs:12` still say write services return
+  here. So "a write cannot be called without preflight" is a property of the type design, not shown by any test of a
+  real write function. The compile-fail doc-tests (`authorize.rs:152-166`) cover external construction and the unexported seal. Forging the seal from inside `crates/core` is not tested, and the field's privacy is the only guard.
+- Update (2026-11-22, host only): `RefusalReason` is added (`ExplicitVehicle`, `IdentityMismatch`, `IdentityUnknown`,
+  `ConfirmationDeclined`), so a refusal says which check stopped it. There is no `Capability` reason: a missing
+  capability stays `Unsupported`. Compile-fail doc-tests and interaction tests are added. Still no write path to test.
+- Open: compatibility is supplied by the caller, and nothing computes it from a real ECU read yet.
+- Decided 2026-11-22: `--yes` answers the confirmation and nothing else, as the spine says. The CLI commands are read-only and have no `WriteAction`, so `authorize_write` has no caller, and `crates/cli/src/confirm.rs` is unchanged. A future write command must call `authorize_write`.
+
+### Phase 8 — CLI
+
+The `opencardev` binary:
+
+- list adapters
+- read battery voltage
+- scan ISO-TP ECU identifiers
+- read DIDs
+
+On Windows the CLI loads the i686 driver DLL (AD-11). On Linux it loads `libopendiag.so`. The J2534 transport does not
+change between the two. Only the library path differs.
+
+Status (2026-11-22): code written, partly wired, not done. Its tests pass in the 2026-11-22 gate. No command has been run against a
+driver or an adapter.
+- Wired to a transport: `voltage`, `scan` and `read-did` reach `J2534Transport<Library>` through `open_transport`
+  (`crates/cli/src/main.rs:52-65,71-80`; `Library::load` of `--driver`, `opendiag_capabilities()`). `voltage` calls
+  `battery_voltage_mv` (`commands.rs:24-28`, `transport.rs:107`). `scan` sends TesterPresent and `read-did` sends 0x22
+  over `IsoTpLink` on raw CAN (`commands.rs:66,109`). Only read services are sent.
+- Wired to the user: `args.rs:122-190` parses `adapters`, `voltage`, `scan`, `read-did`; `--yes` is parsed apart from the
+  target lists. `adapters` reads the Windows registry and loads no driver (`adapters.rs:68`); on other platforms
+  `list` is a separate stub (`adapters.rs:54-59`, content not reviewed).
+- Tests (pass in the 2026-11-22 gate, 38 in all: 37 unit plus the `adapters_platform` test): `args.rs` 20, `commands.rs` 11 (scripted raw-CAN bus: declined scan sends and connects
+  nothing, `--yes` skips only the question, capability refusal before the question), `confirm.rs` 2, `adapters.rs` 3,
+  `main.rs` 1. All use fakes. Nothing exercises `Library` or `main` end to end.
+- Differs from the phase text: `scan` does not discover ECUs. It sends TesterPresent to an explicit `--ids` list
+  (`args.rs:19-21`, `commands.rs:62`), so "scan ISO-TP ECU identifiers" is only met as a probe of listed IDs.
+- Not wired to Phase 7: the CLI has its own `Confirm` and `Plan` (`confirm.rs:11,39`), not `Interaction` or
+  `authorize_write`. This is acceptable only while every command is read-only. Any write command must go through
+  `authorize_write`. Also, read-only commands prompt, which OD-14 does not require.
+- Update (2026-11-22, simulated by the firmware fake bus): a CLI loopback test against the firmware peer covers `voltage`,
+  `scan` and `read-did`, and there is an `adapters` test for non-Windows. The four commands are not yet tested on a real
+  driver or hardware.
+- Open decisions: whether `scan` probes the given IDs or sweeps, what `scan` means, and whether read-only commands keep
+  the confirmation prompt.
+- Exit condition (the four commands work against a real driver) is not met. OD-11 default (user-supplied `--driver`
+  path) is what the code does.
+
+### Phase 9 — ELM327 transport
+
+Serial, BLE, and classic Bluetooth on desktop. Blocked on OD-6 (a capability matrix measured on hardware, per
+adapter).
+
+### Phase 10 — OpenDIAG firmware transport
+
+USB CDC and BLE. The firmware speaks two front-ends on its link: ELM327 and J2534 (with a protobuf RPC inside
+`J253` framing, `protocol/j2534.proto`). Blocked on OD-12 (route through the J2534 driver, or speak the firmware's
+RPC directly). Speaking the RPC directly means tracking `J2534_PROTOCOL_REVISION`, which the driver checks for an
+exact match.
+
+### Phase 11 — Android app
+
+Kotlin and Compose. BLE, USB host, and classic Bluetooth transports pass whole frames across the FFI (AD-3). Blocked
+on OD-2 (minSdk), OD-7 and OD-8 (toolchain versions), and the device list.
+
+### Phase 12 — Desktop GUI
+
+Framework undecided (OD-4). Later.
+
+### Phase 13 — DoIP
+
+ISO 13400 transport, after the link and services phases. The capability model already accommodates it (AD-7).
+
+## Decisions needed
+
+Each one blocks the phase named beside it. The stated default applies until the decision is recorded.
+
+| ID | Decision | Default | Blocks |
+| --- | --- | --- | --- |
+| OD-1 | Licence | **Settled 2026-11-21:** GPL-3.0-only, the same as `opendiag-cli`. `LICENSE` at the repo root, `license` in the workspace manifest. | first public release (done) |
+| OD-2 | Android minSdk | **Settled 2026-11-21:** 26, the default. | Phase 11 |
+| OD-4 | Desktop GUI framework, and whether it loads J2534 | **Settled 2026-11-21:** the GUI drives only the OpenDIAG adapter, through the OpenDIAG driver built for x64. It does not load third-party drivers. The framework is still open (Phase 12). The i686 WebView2 question no longer applies to the GUI. The firmware x64 patch is not upstream, so until the firmware owner takes it, the GUI uses a local x64 build from a pinned firmware commit, as for OD-11. **Attempt 2026-11-21:** an x86_64 OpenDIAG J2534 driver builds from a scratch copy of `j2534_driver/`, with four changes: the `_WIN64` `#error` guard in `j2534_types.h` is removed, `-march=i686` is dropped, the toolchain check looks for `__x86_64__`, and undecorated `.def` files are added. The firmware repo is unchanged. Compile and link only, not run. The DLLs import only system libraries. An x64 OpenDIAG driver can register in the native registry view, so an x64 GUI can load it. Existing third-party 32-bit drivers are registered under `WOW6432Node`, which an x64 process does not read (AD-11). Evidence: the Tactrix Openport driver source (james-portman/j2534) builds for x64 and registers natively (`extras/j2534_x64.reg`, 04.04). Source only, not run. | Phase 12 |
+| OD-5 | J2534 scope | **Settled 2026-11-21:** v05.00 only. The transport does not load the 04.04 library. | none |
+| OD-6 | ELM327 capability matrix | **Settled 2026-11-21:** measure three adapters: the OpenDIAG adapter over both its ELM327 front-ends, USB CDC (serial) and BLE, a clone ELM327 v1.5 over classic Bluetooth, and a serial ELM327 v1.3. The OpenDIAG adapter is measured once per transport, so the matrix has four rows for the three devices. Measuring needs hardware authorization for each run. **Progress:** the OpenDIAG USB CDC row is measured (identity and voltage, 2026-11-21) in `docs/elm327-capability-matrix.md`. **Update 2026-11-22:** the OpenDIAG BLE row is parked: the Windows client never gets a link the adapter registers, while the phone app works over BLE. The USB row is the measured OpenDIAG result. The clone and the serial v1.3 are still unmeasured and need separate approval. | Phase 9 |
+| OD-7 | Android SDK and NDK versions | **Settled 2026-11-21:** latest stable, one version each: compileSdk 37.1, Build-Tools 37.0.0, NDK r30 LTS (30.0.16248370). Pins are in the spine. Not confirmed: the `platforms;android-37.1` and `build-tools;37.0.0` package IDs (check with `sdkmanager --list` at first build), and AGP 9.5 documents API 37 as its maximum while Compose needs 37.1. | Phase 11 |
+| OD-8 | Kotlin, Gradle, AGP, and Compose versions | **Settled 2026-11-21:** Kotlin 2.4.21, Gradle 9.9.2, AGP 9.5.1, Compose BOM 2026.11.01 (Compose 1.13.0). Compatible per AGP and Compose release notes. Compose 1.12.1 from the earlier spine was stale. | Phase 11 |
+| OD-9 | Firmware CAN 50k and 1M, K-Line range | **Settled 2026-11-21:** not a firmware bug. The rates are a deliberate whitelist (50k, 125k, 250k, 500k, 1M, `main/j2534.c:1011-1013`, `main/can_bus.c:493-503`). K-Line 1200 to 15625 is deliberate (`main/kline_codec.h:267,277`). Neither is recorded as an extension in the firmware docs, which is a documentation gap for the firmware owner (review item F5). The profile keeps them declared, with a note that they are firmware extensions beyond SAE 05.00. Not verified without hardware: bit timing at 50k and 1M, and K-Line at 12500 and 15625. | none (review items 1, 2) |
+| OD-10 | Five-baud init range, narrower than declared (review item 20) | **Settled 2026-11-19:** five-baud init is refused outside 1128 to 11024 bit/s before any API call. The connect range stays 1200 to 15625 (fast init and plain connect). Tests pin the top boundary. | Phase 3 (done) |
+| OD-11 | Where Linux users get `libopendiag.so` (the driver is a runtime dependency, not built here, AD-12) | **Interim 2026-11-21:** the firmware's next release will ship the Linux library. Until then, use a `libopendiag.so` built locally from the pinned firmware commit, passed with `--driver`. Switch to the release asset when it ships. | Phase 8 |
+| OD-12 | OpenDIAG firmware route: through the J2534 driver, or the firmware RPC directly | **Settled 2026-11-21:** through the J2534 driver (the default). | Phase 10 |
+| OD-13 | ISO 15765 padding error as a frame flag (review item 16) | **Settled 2026-11-21:** `Frame.padding_error` carries the RxStatus bit (0x10). The ISO-TP link refuses a frame with the flag set, with `CoreError::Protocol`, and discards any partial message. K-Line and J1850 ignore it. Host gate passes with 299 tests (simulated only). | Phase 5 (done) |
+| OD-15 | Loopback echo: the adapter echoes our own transmissions, so `Frame.echo` can be true | **Settled 2026-11-21:** add echo support, for raw CAN first (`BUS_P_LOOPBACK` through SET_CONFIG, declared as a capability). **Done 2026-11-21, host and loopback only:** `J2534Transport::set_echo(bool)` (default off) sends one SET_CONFIG (ECHO_PHYSICAL_CHANNEL_TX = 1, `j2534.h:127`, `:141`) after connect. Echo is declared for raw CAN only; other buses are refused before any API call. Host gate passes with 309 tests. The firmware peer shows the echo case (`echo == true`). Not run on hardware. | Phase 4 |
+| OD-14 | Which hardware actions are authorized, and in what order | **Settled 2026-11-19:** read-only UDS and OBD on a named vehicle and ECU: session control, tester present, read DID, read DTCs (UDS 0x10, 0x3E, 0x22, 0x19; OBD 01, 03, 07, 09, 0A). No mode 04, 06 or KWP reads, no write services, no pin or voltage control, no programming. Order: adapter voltage read, then receive-only listening, then read-only requests. Phase 7 needs a separate approval. | Phases 3 and 4 |
+
+OD-3 is resolved: the transports crate builds for `i686-pc-windows-gnu` in Docker. It has not been run against a
+real 32-bit driver.
+
+## Firmware-owner items
+
+These are for the firmware and driver owner, not for this repository to fix. The full text is in
+`docs/j2534-review-notes.md`.
+
+- Review 3: driver accepts one or two pins for any protocol (`driver/api.cpp:397`).
+- Review 4: two early returns in `PassThruReadMsgs` still drop messages (`driver/api.cpp:667`, `:670`).
+- Review 5: legacy FIVE_BAUD destination capacity (`legacy/legacy.cpp:1610`).
+- Review 9: commit or remove `j2534_driver/docs/`, and correct the spec draft (item 6 is wrong).
+- Review 20: five-baud sync range (`main/kline_codec.c:18-54`).
+
+## Risks
+
+- Most of the twenty review items are still open. Each one cites a line that was checked against the committed code
+  on 2026-11-17. None has been checked on hardware.
+- The Linux armhf and arm64 libraries are link checks only. They have not been run.
+- The spec draft has at least one wrong citation (review item 6). Citing it again would repeat the error.
+- Loopback echo is available for raw CAN (`set_echo`, default off, OD-15). It is tested only against the firmware
+  fake bus, not on hardware, and not for non-CAN buses.
+- Compose has not been verified in this WSL distro.
