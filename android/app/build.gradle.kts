@@ -4,6 +4,16 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// JVM unit tests need a library for the build machine, which the cargo-ndk .so is not.
+// This builds the same crate for the host (inside the android image) into the build folder.
+val hostCoreDir = layout.buildDirectory.dir("host-core")
+val buildHostCore = tasks.register<Exec>("buildHostCore") {
+    workingDir = rootProject.projectDir.parentFile
+    environment("CARGO_TARGET_DIR", hostCoreDir.get().asFile.absolutePath)
+    environment("CARGO_HOME", gradle.gradleUserHomeDir.resolve("cargo-home").absolutePath)
+    commandLine("cargo", "build", "--locked", "-p", "opencardev-android")
+}
+
 android {
     namespace = "org.opendiag.app"
     compileSdk {
@@ -22,6 +32,14 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests.all { test ->
+            test.dependsOn(buildHostCore)
+            // JNA loads the host build of the Rust library, not the Android .so in jniLibs.
+            test.systemProperty("jna.library.path", hostCoreDir.get().asFile.resolve("debug").absolutePath)
+        }
+    }
 }
 
 dependencies {
@@ -29,4 +47,9 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
+    // UniFFI's Kotlin bindings call native code through JNA; the AAR carries its Android natives.
+    implementation("${libs.jna.get().module}:${libs.versions.jna.get()}@aar")
+    // The same version as a jar for JVM tests, which need the desktop natives.
+    testImplementation(libs.jna)
+    testImplementation(libs.junit)
 }
