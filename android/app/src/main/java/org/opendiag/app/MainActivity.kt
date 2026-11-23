@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
     private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
     private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
+    private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
     private var adapterAttached by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,22 +78,30 @@ class MainActivity : ComponentActivity() {
                         )
                         AdapterTestSection(
                             state = adapterState,
-                            enabled = scanState != ScanUiState.Running && j2534State != J2534UiState.Running,
+                            enabled = scanState != ScanUiState.Running && j2534State != J2534UiState.Running &&
+                                findEcusState != FindEcusUiState.Running,
                             onTest = ::runAdapterTest,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         ReadDidSection(
                             state = readDidState,
                             enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                j2534State != J2534UiState.Running,
+                                j2534State != J2534UiState.Running && findEcusState != FindEcusUiState.Running,
                             onRead = ::runReadDid,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         J2534Section(
                             state = j2534State,
                             enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                readDidState != ReadDidUiState.Running,
+                                readDidState != ReadDidUiState.Running && findEcusState != FindEcusUiState.Running,
                             onRead = ::runJ2534Read,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                        FindEcusSection(
+                            state = findEcusState,
+                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
+                                readDidState != ReadDidUiState.Running && j2534State != J2534UiState.Running,
+                            onFind = ::runFindEcus,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                     }
@@ -108,7 +117,9 @@ class MainActivity : ComponentActivity() {
      * Bench use only until the user authorizes a vehicle.
      */
     private fun runUsbScan() {
-        if (adapterState == AdapterUiState.Running || j2534State == J2534UiState.Running) return
+        if (adapterState == AdapterUiState.Running || j2534State == J2534UiState.Running ||
+            findEcusState == FindEcusUiState.Running
+        ) return
         scanState = ScanUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -133,7 +144,9 @@ class MainActivity : ComponentActivity() {
      * and nothing is written to the bus. Same bench-only rule as the scan.
      */
     private fun runAdapterTest() {
-        if (scanState == ScanUiState.Running || j2534State == J2534UiState.Running) return
+        if (scanState == ScanUiState.Running || j2534State == J2534UiState.Running ||
+            findEcusState == FindEcusUiState.Running
+        ) return
         adapterState = AdapterUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -154,7 +167,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun runReadDid(requestId: Int, responseId: Int, did: Int) {
         if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            j2534State == J2534UiState.Running
+            j2534State == J2534UiState.Running || findEcusState == FindEcusUiState.Running
         ) return
         readDidState = ReadDidUiState.Running
         usb.requestAdapter { found ->
@@ -177,7 +190,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun runJ2534Read(requestId: Int, responseId: Int, timeoutMs: Int) {
         if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            readDidState == ReadDidUiState.Running
+            readDidState == ReadDidUiState.Running || findEcusState == FindEcusUiState.Running
         ) return
         j2534State = J2534UiState.Running
         usb.requestAdapter { found ->
@@ -191,6 +204,28 @@ class MainActivity : ComponentActivity() {
                 usb.open(device).use { pipe -> readJ2534(pipe, requestId, responseId, timeoutMs) }
             }) { result ->
                 j2534State = result.getOrElse { J2534UiState.NotRun(usbReason(it)) }
+            }
+        }
+    }
+
+    /**
+     * READ-ONLY. Sends only TesterPresent (0x3E 00) to each listed request ID, written by the Rust
+     * `elm327_find_ecus` over the pipe, and only after the user confirms in the dialog. No write,
+     * clear, session change, security access or routine path, and none may be added to this method.
+     * Same bench-only rule as the scan.
+     */
+    private fun runFindEcus(pairs: List<EcuPair>) {
+        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
+            readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running
+        ) return
+        findEcusState = FindEcusUiState.Running
+        usb.requestAdapter { found ->
+            val device = found.getOrElse {
+                findEcusState = FindEcusUiState.NotRun(usbReason(it))
+                return@requestAdapter
+            }
+            worker.submit({ usb.open(device).use { pipe -> findEcus(pipe, pairs) } }) { result ->
+                findEcusState = result.getOrElse { FindEcusUiState.NotRun(usbReason(it)) }
             }
         }
     }
