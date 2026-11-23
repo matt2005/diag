@@ -238,8 +238,12 @@ impl Elm327Link {
     /// Sends one adapter setting and requires `OK`.
     fn set(&mut self, command: &str) -> Result<(), CoreError> {
         let lines = self.command(command)?;
-        if let Some(error) = lines.iter().find_map(|line| adapter_error(line)) {
-            return Err(error);
+        // Names the setting that was refused, so a bare `?` on screen says which one.
+        if let Some(line) = lines.iter().find(|line| adapter_error(line).is_some()) {
+            return Err(CoreError::Adapter {
+                code: 0,
+                description: format!("{line} after {command}"),
+            });
         }
         if !lines.iter().any(|line| line == "OK") {
             return Err(CoreError::Protocol {
@@ -1110,7 +1114,13 @@ mod tests {
     #[test]
     fn an_adapter_that_refuses_the_addressing_commands_stops_the_read() {
         let pipe = ScriptedPipe::with_chunks(&format!("ATSH7E0\r?\r\r>{RESTORED}"), 6);
-        assert!(matches!(read(&pipe), Err(CoreError::Adapter { .. })));
+        assert_eq!(
+            read(&pipe),
+            Err(CoreError::Adapter {
+                code: 0,
+                description: "? after ATSH7E0".to_owned(),
+            })
+        );
         assert_eq!(
             *pipe.written.lock().unwrap(),
             vec!["ATSH7E0\r", RESTORE[0], RESTORE[1]]
