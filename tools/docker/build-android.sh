@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Builds and tests the Android app in Docker: the Rust gate for the Android and J2534
+# crates, the UniFFI Kotlin bindings, and the Gradle unit tests and debug APK. Run it
+# from WSL (wsl -d Debian -- bash tools/docker/build-android.sh). Nothing is installed
+# on a device and nothing is committed.
+#
+# Options, each stage on by default:
+#   --skip-rust      skip the fmt, clippy and cargo test stage
+#   --skip-bindings  skip the .so build and the Kotlin bindings regeneration
+#   --skip-gradle    skip the Gradle unit tests and the debug APK
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+RUN_RUST=1
+RUN_BINDINGS=1
+RUN_GRADLE=1
+
+for arg in "$@"; do
+    case "$arg" in
+        --skip-rust) RUN_RUST=0 ;;
+        --skip-bindings) RUN_BINDINGS=0 ;;
+        --skip-gradle) RUN_GRADLE=0 ;;
+        *)
+            echo "unknown option: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$RUN_RUST" = 1 ]; then
+    echo "== Rust: fmt, clippy and tests for the Android and J2534 crates"
+    docker run --rm --init --platform linux/amd64 \
+        -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 \
+        -v "$REPO":/project -v opencardev-target-gate:/project/target -w /project \
+        --entrypoint bash opencardev-test -c "
+            cargo fmt -p opencardev-android -p opencardev-j2534-wire -- --check &&
+            cargo clippy -p opencardev-android -p opencardev-j2534-wire --all-targets --locked -- -D warnings &&
+            cargo test -p opencardev-android -p opencardev-j2534-wire --locked
+        "
+fi
+
+if [ "$RUN_BINDINGS" = 1 ]; then
+    echo "== Bindings: build the x86_64 library and regenerate the Kotlin bindings"
+    docker run --rm --init --platform linux/amd64 \
+        -v "$REPO":/project -v opencardev-android-target:/project/target -w /project \
+        opencardev-android sh -c "
+            command -v uniffi-bindgen >/dev/null || cargo install uniffi --version 0.32.2 --features cli --locked
+            cargo ndk -t x86_64 -o android/app/src/main/jniLibs build --locked -p opencardev-android --release &&
+            sh android/tools/generate-bindings.sh
+        "
+    echo "Bindings diff (additions and deletions):"
+    git -C "$REPO" diff --numstat -- android/app/src/main/java/uniffi/opencardev_android/opencardev_android.kt || true
+fi
+
+if [ "$RUN_GRADLE" = 1 ]; then
+    echo "== Gradle: unit tests and debug APK (not installed)"
+    docker run --rm --init --platform linux/amd64 \
+        -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
+        -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle -w /project/android \
+        opencardev-android ./gradlew --no-daemon testDebugUnitTest assembleDebug
+fi
+
+echo "== Android build finished"
