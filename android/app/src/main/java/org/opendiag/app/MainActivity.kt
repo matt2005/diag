@@ -32,6 +32,8 @@ class MainActivity : ComponentActivity() {
     private var coreVersionText by mutableStateOf("loading")
     private var scanState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
     private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
+    private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
+    private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
     private var adapterAttached by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,8 +77,22 @@ class MainActivity : ComponentActivity() {
                         )
                         AdapterTestSection(
                             state = adapterState,
-                            enabled = scanState != ScanUiState.Running,
+                            enabled = scanState != ScanUiState.Running && j2534State != J2534UiState.Running,
                             onTest = ::runAdapterTest,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                        ReadDidSection(
+                            state = readDidState,
+                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
+                                j2534State != J2534UiState.Running,
+                            onRead = ::runReadDid,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                        J2534Section(
+                            state = j2534State,
+                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
+                                readDidState != ReadDidUiState.Running,
+                            onRead = ::runJ2534Read,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                     }
@@ -92,7 +108,7 @@ class MainActivity : ComponentActivity() {
      * Bench use only until the user authorizes a vehicle.
      */
     private fun runUsbScan() {
-        if (adapterState == AdapterUiState.Running) return
+        if (adapterState == AdapterUiState.Running || j2534State == J2534UiState.Running) return
         scanState = ScanUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -117,7 +133,7 @@ class MainActivity : ComponentActivity() {
      * and nothing is written to the bus. Same bench-only rule as the scan.
      */
     private fun runAdapterTest() {
-        if (scanState == ScanUiState.Running) return
+        if (scanState == ScanUiState.Running || j2534State == J2534UiState.Running) return
         adapterState = AdapterUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -126,6 +142,55 @@ class MainActivity : ComponentActivity() {
             }
             worker.submit({ usb.open(device).use { pipe -> identifyAdapter(pipe) } }) { result ->
                 adapterState = result.getOrElse { AdapterUiState.NotRun(usbReason(it)) }
+            }
+        }
+    }
+
+    /**
+     * READ-ONLY. Sends only service 0x22 (ReadDataByIdentifier) for one DID, written by the Rust
+     * `elm327_read_did` over the pipe, and only after the user confirms in the dialog. No write,
+     * clear, session change, security access or routine path, and none may be added to this
+     * method. Same bench-only rule as the scan.
+     */
+    private fun runReadDid(requestId: Int, responseId: Int, did: Int) {
+        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
+            j2534State == J2534UiState.Running
+        ) return
+        readDidState = ReadDidUiState.Running
+        usb.requestAdapter { found ->
+            val device = found.getOrElse {
+                readDidState = ReadDidUiState.NotRun(usbReason(it))
+                return@requestAdapter
+            }
+            worker.submit({ usb.open(device).use { pipe -> readDid(pipe, requestId, responseId, did) } }) { result ->
+                readDidState = result.getOrElse { ReadDidUiState.NotRun(usbReason(it)) }
+            }
+        }
+    }
+
+    /**
+     * LISTEN-ONLY, READ-ONLY. Switches the adapter to J2534 mode and reads CAN messages through
+     * the Rust `j2534_read_messages`, only after the user confirms in the dialog. Nothing is
+     * transmitted on the bus. No write, clear, programming or periodic-message path, and none may
+     * be added to this method. Leaving the `use` block closes the pipe, and closing the USB
+     * connection is how the adapter returns to ELM327 mode. Same bench-only rule as the scan.
+     */
+    private fun runJ2534Read(requestId: Int, responseId: Int, timeoutMs: Int) {
+        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
+            readDidState == ReadDidUiState.Running
+        ) return
+        j2534State = J2534UiState.Running
+        usb.requestAdapter { found ->
+            val device = found.getOrElse {
+                j2534State = J2534UiState.NotRun(usbReason(it))
+                return@requestAdapter
+            }
+            worker.submit({
+                // Rust calls stay on the scan worker thread (OD-A7). The use block closes the pipe,
+                // which returns the adapter to ELM327 mode.
+                usb.open(device).use { pipe -> readJ2534(pipe, requestId, responseId, timeoutMs) }
+            }) { result ->
+                j2534State = result.getOrElse { J2534UiState.NotRun(usbReason(it)) }
             }
         }
     }
