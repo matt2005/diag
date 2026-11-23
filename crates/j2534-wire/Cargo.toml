@@ -1,0 +1,10 @@
+[package]
+name = "opencardev-j2534-wire"
+description = "Host side of the OpenDIAG firmware J2534 binary link (framing, fragments, protobuf)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

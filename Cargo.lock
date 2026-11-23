@@ -278,6 +278,7 @@ version = "0.1.0"
 dependencies = [
  "opencardev-core",
  "opencardev-ffi",
+ "opencardev-j2534-wire",
  "opencardev-link",
  "opencardev-services",
  "uniffi",
@@ -306,6 +307,10 @@ dependencies = [
  "opencardev-services",
  "uniffi",
 ]
+
+[[package]]
+name = "opencardev-j2534-wire"
+version = "0.1.0"
 
 [[package]]
 name = "opencardev-link"

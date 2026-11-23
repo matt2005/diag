@@ -9,6 +9,7 @@ members = [
     "crates/android",
     "crates/cli",
     "crates/vehicle-data",
+    "crates/j2534-wire",
 ]
 
 [workspace.package]

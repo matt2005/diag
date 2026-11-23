@@ -7,6 +7,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod elm327;
+pub mod j2534;
 
 use std::sync::Arc;
 
@@ -98,6 +99,68 @@ pub fn elm327_current_data(pipe: Arc<dyn BytePipe>, pid: u8) -> Result<Vec<EcuRe
     let mut link = elm327::Elm327Link::new(pipe);
     link.initialise()?;
     Ok(opencardev_ffi::functional_current_data(&mut link, pid)?)
+}
+
+/// Reads one data identifier (ReadDataByIdentifier, service 0x22) from the ECU that
+/// listens on `request_id` and answers on `response_id`, and returns the data after the
+/// DID echo. Read-only. Only 11-bit CAN IDs (0x000 to 0x7FF) are accepted for now; a
+/// larger ID fails with `InvalidArgument` before anything is sent. A negative response
+/// comes back as `NegativeResponse` with service 0x22 and the code. Blocks until the
+/// reply or a timeout, so call it from the worker thread.
+#[uniffi::export]
+pub fn elm327_read_did(
+    pipe: Arc<dyn BytePipe>,
+    request_id: u32,
+    response_id: u32,
+    did: u16,
+) -> Result<Vec<u8>, ScanError> {
+    // Checked before the setup commands, so a refused ID writes nothing at all.
+    elm327::check_standard_ids(request_id, response_id)?;
+    let mut link = elm327::Elm327Link::new(pipe);
+    link.initialise()?;
+    Ok(link.read_data_by_identifier(request_id, response_id, did)?)
+}
+
+/// One CAN message from a J2534 read.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct J2534Message {
+    /// The CAN ID, from the first four bytes of the message data.
+    pub id: u32,
+    /// The adapter's receive timestamp, in microseconds (`Message.timestamp_us`).
+    pub timestamp_us: u32,
+    /// The data after the CAN ID.
+    pub data: Vec<u8>,
+}
+
+/// Listens on the OBD-II CAN bus (500 kbit/s) through the adapter's J2534 mode and
+/// returns the first message that passes a filter for `request_id` or `response_id`,
+/// waiting up to `timeout_ms`. An empty list means nothing arrived. Read-only: the
+/// channel is opened listen-only and only Open, Connect, pass filters, Read, Disconnect
+/// and Close are sent.
+///
+/// Both IDs must be 11-bit (`InvalidArgument` before anything is written, as for a
+/// `timeout_ms` above 30000), and only one call may run at a time (a second fails with
+/// an `Adapter` error, code 14). Blocks for up to `timeout_ms` plus the adapter's reply
+/// times, so call it from the worker thread.
+///
+/// The adapter stays in J2534 mode after this returns. The caller must close the byte
+/// pipe; the link then reverts to ELM327 (`opendiag-firmware/docs/manual.md`, "Switching
+/// modes").
+#[uniffi::export]
+pub fn j2534_read_messages(
+    pipe: Arc<dyn BytePipe>,
+    request_id: u32,
+    response_id: u32,
+    timeout_ms: u32,
+) -> Result<Vec<J2534Message>, ScanError> {
+    Ok(j2534::read_messages(
+        pipe,
+        &j2534::SESSION_OPEN,
+        request_id,
+        response_id,
+        timeout_ms,
+        &j2534::Timing::default(),
+    )?)
 }
 
 /// What an ELM327 reports about itself, from read-only queries. Optional fields are

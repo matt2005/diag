@@ -719,6 +719,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_current_data(
     ): Int
+    external fun uniffi_opencardev_android_checksum_func_elm327_read_did(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_j2534_read_messages(
+    ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_write(
     ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_read(
@@ -762,6 +766,10 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_func_elm327_adapter_info(`pipe`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_current_data(`pipe`: Long,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_elm327_read_did(`pipe`: Long,`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_j2534_read_messages(`pipe`: Long,`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_opencardev_android_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -886,6 +894,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_current_data() and 0xFFFF) != 44443) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_did() and 0xFFFF) != 32040) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_messages() and 0xFFFF) != 58418) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_method_bytepipe_write() and 0xFFFF) != 33506) {
@@ -1109,6 +1123,33 @@ public object FfiConverterUByte: FfiConverter<UByte, Byte> {
 
     override fun write(value: UByte, buf: ByteBuffer) {
         buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
     }
 }
 
@@ -1692,6 +1733,61 @@ public object FfiConverterTypeAdapterInfo: FfiConverterRustBuffer<AdapterInfo> {
 
 
 
+/**
+ * One CAN message from a J2534 read.
+ */
+data class J2534Message (
+    /**
+     * The CAN ID, from the first four bytes of the message data.
+     */
+    var `id`: kotlin.UInt
+    , 
+    /**
+     * The adapter's receive timestamp, in microseconds (`Message.timestamp_us`).
+     */
+    var `timestampUs`: kotlin.UInt
+    , 
+    /**
+     * The data after the CAN ID.
+     */
+    var `data`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeJ2534Message: FfiConverterRustBuffer<J2534Message> {
+    override fun read(buf: ByteBuffer): J2534Message {
+        return J2534Message(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: J2534Message) = (
+            FfiConverterUInt.allocationSize(value.`id`) +
+            FfiConverterUInt.allocationSize(value.`timestampUs`) +
+            FfiConverterByteArray.allocationSize(value.`data`)
+    )
+
+    override fun write(value: J2534Message, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`id`, buf)
+            FfiConverterUInt.write(value.`timestampUs`, buf)
+            FfiConverterByteArray.write(value.`data`, buf)
+    }
+}
+
+
+
 
 
 /**
@@ -1931,6 +2027,34 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeJ2534Message: FfiConverterRustBuffer<List<J2534Message>> {
+    override fun read(buf: ByteBuffer): List<J2534Message> {
+        val len = buf.getInt()
+        return List<J2534Message>(len) {
+            FfiConverterTypeJ2534Message.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<J2534Message>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeJ2534Message.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<J2534Message>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeJ2534Message.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeEcuReading: FfiConverterRustBuffer<List<EcuReading>> {
     override fun read(buf: ByteBuffer): List<EcuReading> {
         val len = buf.getInt()
@@ -1997,6 +2121,60 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         
         FfiConverterTypeBytePipe.lower(`pipe`),
         FfiConverterUByte.lower(`pid`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Reads one data identifier (ReadDataByIdentifier, service 0x22) from the ECU that
+         * listens on `request_id` and answers on `response_id`, and returns the data after the
+         * DID echo. Read-only. Only 11-bit CAN IDs (0x000 to 0x7FF) are accepted for now; a
+         * larger ID fails with `InvalidArgument` before anything is sent. A negative response
+         * comes back as `NegativeResponse` with service 0x22 and the code. Blocks until the
+         * reply or a timeout, so call it from the worker thread.
+         */
+    @Throws(ScanException::class) fun `elm327ReadDid`(`pipe`: BytePipe, `requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `did`: kotlin.UShort): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_read_did(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterUShort.lower(`did`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Listens on the OBD-II CAN bus (500 kbit/s) through the adapter's J2534 mode and
+         * returns the first message that passes a filter for `request_id` or `response_id`,
+         * waiting up to `timeout_ms`. An empty list means nothing arrived. Read-only: the
+         * channel is opened listen-only and only Open, Connect, pass filters, Read, Disconnect
+         * and Close are sent.
+         *
+         * Both IDs must be 11-bit (`InvalidArgument` before anything is written, as for a
+         * `timeout_ms` above 30000), and only one call may run at a time (a second fails with
+         * an `Adapter` error, code 14). Blocks for up to `timeout_ms` plus the adapter's reply
+         * times, so call it from the worker thread.
+         *
+         * The adapter stays in J2534 mode after this returns. The caller must close the byte
+         * pipe; the link then reverts to ELM327 (`opendiag-firmware/docs/manual.md`, "Switching
+         * modes").
+         */
+    @Throws(ScanException::class) fun `j2534ReadMessages`(`pipe`: BytePipe, `requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `timeoutMs`: kotlin.UInt): List<J2534Message> {
+            return FfiConverterSequenceTypeJ2534Message.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_j2534_read_messages(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterUInt.lower(`timeoutMs`),_status)
 }
     )
     }
