@@ -40,12 +40,12 @@ if [ "$RUN_RUST" = 1 ]; then
 fi
 
 if [ "$RUN_BINDINGS" = 1 ]; then
-    echo "== Bindings: build the x86_64 library and regenerate the Kotlin bindings"
+    echo "== Bindings: build the native library for every shipped ABI and regenerate the Kotlin bindings"
     docker run --rm --init --platform linux/amd64 \
         -v "$REPO":/project -v opencardev-android-target:/project/target -w /project \
         opencardev-android sh -c "
             command -v uniffi-bindgen >/dev/null || cargo install uniffi --version 0.32.2 --features cli --locked
-            cargo ndk -t x86_64 -o android/app/src/main/jniLibs build --locked -p opencardev-android --release &&
+            cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o android/app/src/main/jniLibs build --locked -p opencardev-android --release &&
             sh android/tools/generate-bindings.sh
         "
     echo "Bindings diff (additions and deletions):"
