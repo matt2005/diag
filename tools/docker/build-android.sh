@@ -56,7 +56,8 @@ if [ "$RUN_GRADLE" = 1 ]; then
     echo "== Gradle: unit tests and debug APK (not installed)"
     docker run --rm --init --platform linux/amd64 \
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
-        -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle -w /project/android \
+        -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle \
+        -v opencardev-android-keys:/root/.android -w /project/android \
         opencardev-android ./gradlew --no-daemon testDebugUnitTest assembleDebug
 fi
 
