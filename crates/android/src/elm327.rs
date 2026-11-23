@@ -17,6 +17,7 @@ const FUNCTIONAL_ID: u32 = 0x7DF;
 /// ReadDataByIdentifier. The only service this module sends to a single ECU; the request
 /// is built from this constant alone, so no caller can pick another service byte.
 const SERVICE_READ_DATA_BY_IDENTIFIER: u8 = 0x22;
+const SERVICE_TESTER_PRESENT: u8 = 0x3E;
 
 /// The first byte of a negative response, and the code that asks the tester to wait.
 const NEGATIVE_RESPONSE: u8 = 0x7F;
@@ -301,6 +302,51 @@ impl Elm327Link {
             }
         }
     }
+
+    /// Sends TesterPresent (0x3E 0x00) to the ECU at `request_id` and reports whether
+    /// anything answered on `response_id`. A positive or a negative reply both count,
+    /// because an ECU that refuses the request is still there. Read-only: TesterPresent
+    /// is the only service sent. The adapter is restored as in `read_data_by_identifier`.
+    pub fn tester_present(&mut self, request_id: u32, response_id: u32) -> Result<bool, CoreError> {
+        check_standard_ids(request_id, response_id)?;
+        let result = self.tester_present_exchange(request_id, response_id);
+        let restored = self
+            .set("ATAR")
+            .and_then(|()| self.set(&format!("ATSH{FUNCTIONAL_ID:03X}")));
+        let answered = result?;
+        restored?;
+        Ok(answered)
+    }
+
+    fn tester_present_exchange(
+        &mut self,
+        request_id: u32,
+        response_id: u32,
+    ) -> Result<bool, CoreError> {
+        self.set(&format!("ATSH{request_id:03X}"))?;
+        self.set(&format!("ATCRA{response_id:03X}"))?;
+        let lines = self.command(&tester_present_request())?;
+        for line in &lines {
+            if line == "NO DATA" {
+                continue;
+            }
+            if let Some(error) = adapter_error(line) {
+                return Err(error);
+            }
+            if let Ok((id, _)) = parse_frame_line(line)
+                && id == response_id
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The TesterPresent request as the ELM327 expects it: the service byte and the
+/// sub-function 0x00. The only builder for this request, and it takes no service argument.
+fn tester_present_request() -> String {
+    format!("{SERVICE_TESTER_PRESENT:02X}00")
 }
 
 /// Refuses CAN IDs that do not fit in 11 bits, before anything is sent.
@@ -843,6 +889,52 @@ mod tests {
     /// (lines, no prompt), then the restore.
     fn did_pipe(reply: &str) -> Arc<ScriptedPipe> {
         ScriptedPipe::with_chunks(&format!("{ADDRESSING}22F190\r{reply}\r>{RESTORED}"), 6)
+    }
+
+    fn tester_present_pipe(reply: &str) -> Arc<ScriptedPipe> {
+        ScriptedPipe::with_chunks(&format!("{ADDRESSING}3E00\r{reply}\r>{RESTORED}"), 6)
+    }
+
+    #[test]
+    fn a_positive_tester_present_reply_means_the_ecu_answered() {
+        let pipe = tester_present_pipe(&frames(ECU_REPLY, &[0x7E, 0x00]));
+        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(true));
+    }
+
+    #[test]
+    fn a_negative_reply_still_counts_as_the_ecu_being_there() {
+        let pipe = tester_present_pipe(&frames(ECU_REPLY, &[0x7F, 0x3E, 0x12]));
+        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(true));
+    }
+
+    #[test]
+    fn a_silent_ecu_is_reported_as_not_answering_not_as_an_error() {
+        let pipe = tester_present_pipe("NO DATA");
+        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(false));
+    }
+
+    #[test]
+    fn a_reply_from_another_id_does_not_count() {
+        let pipe = tester_present_pipe(&frames(0x7E9, &[0x7E, 0x00]));
+        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(false));
+    }
+
+    #[test]
+    fn only_addressing_tester_present_and_restore_are_written() {
+        let pipe = tester_present_pipe("NO DATA");
+        let _ = link(pipe.clone()).tester_present(ECU, ECU_REPLY);
+        assert_eq!(
+            *pipe.written.lock().unwrap(),
+            vec!["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", RESTORE[0], RESTORE[1]]
+        );
+    }
+
+    #[test]
+    fn a_refused_id_writes_nothing_for_tester_present() {
+        let pipe = tester_present_pipe("NO DATA");
+        let result = link(pipe.clone()).tester_present(0x800, ECU_REPLY);
+        assert!(matches!(result, Err(CoreError::InvalidArgument { .. })));
+        assert!(pipe.written.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -121,6 +121,58 @@ pub fn elm327_read_did(
     Ok(link.read_data_by_identifier(request_id, response_id, did)?)
 }
 
+/// One ECU to look for: the ID it listens on and the ID it answers on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct EcuCandidate {
+    pub request_id: u32,
+    pub response_id: u32,
+}
+
+/// Whether a candidate ECU answered its TesterPresent request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct EcuAnswer {
+    pub request_id: u32,
+    pub response_id: u32,
+    pub answered: bool,
+}
+
+/// The most candidates one find-ECUs call may check.
+const MAX_CANDIDATES: usize = 32;
+
+/// Sends TesterPresent (0x3E 0x00) to each candidate in turn and reports which ones
+/// answered. Read-only: TesterPresent is the only service sent. Each candidate needs
+/// 11-bit IDs, and the list must hold between 1 and 32 candidates. Every candidate is
+/// checked before anything is sent, so a refused list writes nothing at all. A silent
+/// ECU is reported as not answering, not as an error. Blocks until all candidates are
+/// done, so call it from the worker thread.
+#[uniffi::export]
+pub fn elm327_find_ecus(
+    pipe: Arc<dyn BytePipe>,
+    candidates: Vec<EcuCandidate>,
+) -> Result<Vec<EcuAnswer>, ScanError> {
+    if candidates.is_empty() || candidates.len() > MAX_CANDIDATES {
+        return Err(CoreError::InvalidArgument {
+            what: "find-ECUs takes between 1 and 32 candidates",
+        }
+        .into());
+    }
+    for candidate in &candidates {
+        elm327::check_standard_ids(candidate.request_id, candidate.response_id)?;
+    }
+    let mut link = elm327::Elm327Link::new(pipe);
+    link.initialise()?;
+    let mut answers = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let answered = link.tester_present(candidate.request_id, candidate.response_id)?;
+        answers.push(EcuAnswer {
+            request_id: candidate.request_id,
+            response_id: candidate.response_id,
+            answered,
+        });
+    }
+    Ok(answers)
+}
+
 /// One CAN message from a J2534 read.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct J2534Message {
