@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -90,8 +89,8 @@ fun ReadDidSection(
         )
         when (state) {
             ReadDidUiState.Idle -> Unit
-            ReadDidUiState.Running -> Text("Reading...", modifier = Modifier.padding(top = 8.dp))
-            is ReadDidUiState.NotRun -> Text("Read did not complete: ${state.message}", modifier = Modifier.padding(top = 8.dp))
+            ReadDidUiState.Running -> ResultMessage("Read", "Reading...")
+            is ReadDidUiState.NotRun -> ResultMessage("Read did not complete", state.message)
             is ReadDidUiState.Done -> ReadDidResultCard(state)
         }
     }
@@ -127,12 +126,9 @@ private fun IdField(label: String, value: String, isError: Boolean, errorText: S
 
 @Composable
 private fun ReadDidResultCard(done: ReadDidUiState.Done) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("DID %04X from ECU %03X".format(done.did, done.requestId), style = MaterialTheme.typography.titleMedium)
-            Text("${done.data.size} bytes")
-            Text("Hex: ${hexBytes(done.data)}")
-            Text("ASCII: ${printableAscii(done.data) ?: "not printable"}")
-        }
+    ResultBox("DID %04X from ECU %03X".format(done.did, done.requestId)) {
+        Text("${done.data.size} bytes")
+        Text("Hex: ${hexBytes(done.data)}")
+        Text("ASCII: ${printableAscii(done.data) ?: "not printable"}")
     }
 }

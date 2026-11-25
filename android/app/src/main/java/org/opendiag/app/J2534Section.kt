@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -79,8 +78,8 @@ fun J2534Section(
         )
         when (state) {
             J2534UiState.Idle -> Unit
-            J2534UiState.Running -> Text("Reading...", modifier = Modifier.padding(top = 8.dp))
-            is J2534UiState.NotRun -> Text("Read did not complete: ${state.message}", modifier = Modifier.padding(top = 8.dp))
+            J2534UiState.Running -> ResultMessage("J2534 read", "Reading...")
+            is J2534UiState.NotRun -> ResultMessage("J2534 read did not complete", state.message)
             is J2534UiState.Done -> J2534ResultCard(state)
         }
     }
@@ -116,12 +115,9 @@ private fun J2534Field(label: String, value: String, isError: Boolean, errorText
 
 @Composable
 private fun J2534ResultCard(done: J2534UiState.Done) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("${done.messages.size} messages", style = MaterialTheme.typography.titleMedium)
-            for (message in done.messages) {
-                Text("%03X: %s".format(message.id.toInt(), hexBytes(message.data)))
-            }
+    ResultBox("${done.messages.size} messages") {
+        for (message in done.messages) {
+            Text("%03X: %s".format(message.id.toInt(), hexBytes(message.data)))
         }
     }
 }

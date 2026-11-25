@@ -3,8 +3,6 @@ package org.opendiag.app
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -58,16 +56,16 @@ fun ScanScreen(
             Text(USB_READ_ONLY_NOTICE, modifier = Modifier.padding(top = 8.dp))
         }
         when (state) {
-            ScanUiState.Idle -> Text("No scan has run.", modifier = Modifier.padding(top = 8.dp))
-            ScanUiState.Running -> Text("Scanning...", modifier = Modifier.padding(top = 8.dp))
-            is ScanUiState.NotRun -> Text("Scan did not run: ${state.reason}", modifier = Modifier.padding(top = 8.dp))
+            ScanUiState.Idle -> ResultMessage("Scan", "No scan has run.")
+            ScanUiState.Running -> ResultMessage("Scan", "Scanning...")
+            is ScanUiState.NotRun -> ResultMessage("Scan did not run", state.reason)
             is ScanUiState.Done -> when (val outcome = state.outcome) {
-                is ScanOutcome.Failed -> FailureCard("Scan failed", outcome.failure)
+                is ScanOutcome.Failed -> FailureBox("Scan failed", outcome.failure)
                 is ScanOutcome.Report -> {
                     if (outcome.ecus.isEmpty()) {
-                        Text("No ECU answered.", modifier = Modifier.padding(top = 8.dp))
+                        ResultMessage("Scan", "No ECU answered.")
                     }
-                    outcome.ecus.forEach { EcuCard(it) }
+                    outcome.ecus.forEach { EcuBox(it) }
                 }
             }
         }
@@ -75,26 +73,18 @@ fun ScanScreen(
 }
 
 @Composable
-private fun FailureCard(heading: String, failure: FailureView) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(heading, style = MaterialTheme.typography.titleMedium)
-            Text(failureLine(failure))
-        }
-    }
+private fun FailureBox(heading: String, failure: FailureView) {
+    ResultMessage(heading, failureLine(failure))
 }
 
 @Composable
-private fun EcuCard(ecu: EcuReport) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("ECU 0x%03X".format(ecu.id), style = MaterialTheme.typography.titleMedium)
-            if (ecu.supportedPids.isNotEmpty()) {
-                Text("Supported PIDs: " + ecu.supportedPids.joinToString(" ") { pidHex(it) })
-            }
-            ecu.values.forEach { Text("PID ${pidHex(it.pid)} ${it.label}: ${it.text}") }
-            ecu.failures.forEach { Text("PID ${pidHex(it.pid)} - ${failureLine(it.failure)}") }
+private fun EcuBox(ecu: EcuReport) {
+    ResultBox("ECU 0x%03X".format(ecu.id)) {
+        if (ecu.supportedPids.isNotEmpty()) {
+            Text("Supported PIDs: " + ecu.supportedPids.joinToString(" ") { pidHex(it) })
         }
+        ecu.values.forEach { Text("PID ${pidHex(it.pid)} ${it.label}: ${it.text}") }
+        ecu.failures.forEach { Text("PID ${pidHex(it.pid)} - ${failureLine(it.failure)}") }
     }
 }
 
@@ -125,24 +115,21 @@ fun AdapterTestSection(
         )
         when (state) {
             AdapterUiState.Idle -> Unit
-            AdapterUiState.Running -> Text("Testing adapter...", modifier = Modifier.padding(top = 8.dp))
-            is AdapterUiState.NotRun -> Text("Adapter test did not run: ${state.reason}", modifier = Modifier.padding(top = 8.dp))
-            is AdapterUiState.Failed -> FailureCard("Adapter test failed", state.failure)
-            is AdapterUiState.Info -> AdapterInfoCard(state.info)
+            AdapterUiState.Running -> ResultMessage("Adapter", "Testing adapter...")
+            is AdapterUiState.NotRun -> ResultMessage("Adapter test did not run", state.reason)
+            is AdapterUiState.Failed -> FailureBox("Adapter test failed", state.failure)
+            is AdapterUiState.Info -> AdapterInfoBox(state.info)
         }
     }
 }
 
 @Composable
-private fun AdapterInfoCard(info: AdapterInfo) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Adapter", style = MaterialTheme.typography.titleMedium)
-            Text("Version: ${info.version}")
-            info.deviceDescription?.let { Text("Device: $it") }
-            info.protocol?.let { Text("Protocol (mode): $it") }
-            info.protocolNumber?.let { Text("Protocol number: $it") }
-            info.batteryVolts?.let { Text("Adapter reads battery: $it") }
-        }
+private fun AdapterInfoBox(info: AdapterInfo) {
+    ResultBox("Adapter") {
+        Text("Version: ${info.version}")
+        info.deviceDescription?.let { Text("Device: $it") }
+        info.protocol?.let { Text("Protocol (mode): $it") }
+        info.protocolNumber?.let { Text("Protocol number: $it") }
+        info.batteryVolts?.let { Text("Adapter reads battery: $it") }
     }
 }

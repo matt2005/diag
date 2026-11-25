@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
     private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
     private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
+    private var terminalState by mutableStateOf(TerminalUiState())
     private var adapterAttached by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,29 +80,40 @@ class MainActivity : ComponentActivity() {
                         AdapterTestSection(
                             state = adapterState,
                             enabled = scanState != ScanUiState.Running && j2534State != J2534UiState.Running &&
-                                findEcusState != FindEcusUiState.Running,
+                                findEcusState != FindEcusUiState.Running && !terminalState.running,
                             onTest = ::runAdapterTest,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         ReadDidSection(
                             state = readDidState,
                             enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                j2534State != J2534UiState.Running && findEcusState != FindEcusUiState.Running,
+                                j2534State != J2534UiState.Running && findEcusState != FindEcusUiState.Running &&
+                                !terminalState.running,
                             onRead = ::runReadDid,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         J2534Section(
                             state = j2534State,
                             enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                readDidState != ReadDidUiState.Running && findEcusState != FindEcusUiState.Running,
+                                readDidState != ReadDidUiState.Running && findEcusState != FindEcusUiState.Running &&
+                                !terminalState.running,
                             onRead = ::runJ2534Read,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         FindEcusSection(
                             state = findEcusState,
                             enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                readDidState != ReadDidUiState.Running && j2534State != J2534UiState.Running,
+                                readDidState != ReadDidUiState.Running && j2534State != J2534UiState.Running &&
+                                !terminalState.running,
                             onFind = ::runFindEcus,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                        TerminalSection(
+                            state = terminalState,
+                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
+                                readDidState != ReadDidUiState.Running && j2534State != J2534UiState.Running &&
+                                findEcusState != FindEcusUiState.Running,
+                            onSend = ::runTerminalCommand,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                     }
@@ -226,6 +238,38 @@ class MainActivity : ComponentActivity() {
             }
             worker.submit({ usb.open(device).use { pipe -> findEcus(pipe, pairs) } }) { result ->
                 findEcusState = result.getOrElse { FindEcusUiState.NotRun(usbReason(it)) }
+            }
+        }
+    }
+
+    /**
+     * Sends one command the user typed and confirmed. The text goes to the adapter as written:
+     * no ELM327 command is built or changed here, and PROGV and VIF are refused before this runs
+     * (see `terminalRefusal`). Each send opens the adapter, so it runs under the same single
+     * worker as the other sections. Same bench-only rule as the scan.
+     */
+    private fun runTerminalCommand(command: String) {
+        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
+            readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
+            findEcusState == FindEcusUiState.Running || terminalState.running
+        ) return
+        terminalState = terminalState.copy(running = true, notRun = null)
+        usb.requestAdapter { found ->
+            val device = found.getOrElse {
+                terminalState = terminalState.copy(running = false, notRun = usbReason(it))
+                return@requestAdapter
+            }
+            worker.submit({ usb.open(device).use { pipe -> sendTerminalCommand(pipe, command) } }) { result ->
+                terminalState = result.fold(
+                    onSuccess = { reply ->
+                        terminalState.copy(
+                            running = false,
+                            history = (terminalState.history + TerminalEntry(command, reply))
+                                .takeLast(TERMINAL_HISTORY_LIMIT),
+                        )
+                    },
+                    onFailure = { terminalState.copy(running = false, notRun = usbReason(it)) },
+                )
             }
         }
     }

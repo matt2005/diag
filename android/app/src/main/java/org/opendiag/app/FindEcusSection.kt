@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -88,8 +87,8 @@ fun FindEcusSection(
         )
         when (state) {
             FindEcusUiState.Idle -> Unit
-            FindEcusUiState.Running -> Text("Finding...", modifier = Modifier.padding(top = 8.dp))
-            is FindEcusUiState.NotRun -> Text("Find did not complete: ${state.message}", modifier = Modifier.padding(top = 8.dp))
+            FindEcusUiState.Running -> ResultMessage("Find ECUs", "Finding...")
+            is FindEcusUiState.NotRun -> ResultMessage("Find ECUs did not complete", state.message)
             is FindEcusUiState.Done -> FindEcusResultCard(state)
         }
     }
@@ -112,15 +111,12 @@ fun FindEcusSection(
 
 @Composable
 private fun FindEcusResultCard(done: FindEcusUiState.Done) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Results", style = MaterialTheme.typography.titleMedium)
-            for (answer in done.answers) {
-                val req = "%03X".format(answer.requestId.toInt())
-                val resp = "%03X".format(answer.responseId.toInt())
-                val status = if (answer.answered) "answered" else "silent"
-                Text("$req → $resp: $status")
-            }
+    ResultBox("Results") {
+        for (answer in done.answers) {
+            val req = "%03X".format(answer.requestId.toInt())
+            val resp = "%03X".format(answer.responseId.toInt())
+            val status = if (answer.answered) "answered" else "silent"
+            Text("$req → $resp: $status")
         }
     }
 }
