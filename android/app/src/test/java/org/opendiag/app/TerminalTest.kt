@@ -41,6 +41,16 @@ class TerminalTest {
     }
 
     @Test
+    fun spacedPinAndFrontendCommandsAreRefused() {
+        // The adapter drops the spaces, so these reach the same commands as the unspaced forms.
+        assertNotNull(terminalRefusal("AT PROGV 6 00002EE0"))
+        assertNotNull(terminalRefusal("AT VIF PASSTHRU"))
+        assertNotNull(terminalRefusal("AT  VIF  PASSTHRU"))
+        assertNotNull(terminalRefusal("at progv 3 1"))
+        assertNotNull(terminalRefusal("PROGV 3 1"))
+    }
+
+    @Test
     fun aCommandWritesItsTextAndReturnsTheReplyWithoutThePrompt() {
         val source = RecordedElm327(replies = mapOf("ATI" to "ATI\rELM327 v2.3\r\r>"))
 

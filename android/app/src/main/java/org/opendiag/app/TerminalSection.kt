@@ -52,12 +52,14 @@ private val REFUSED_COMMANDS = listOf("PROGV", "VIF")
 /** Why [command] cannot be sent, or null if it can. */
 fun terminalRefusal(command: String): String? {
     val text = command.trim()
-    val upper = text.uppercase()
+    // The adapter removes spaces before it dispatches a command, so "AT PROGV" is "ATPROGV".
+    // Match on the same squashed form, or a spaced command gets past the refusal list.
+    val squashed = text.uppercase().filterNot { it.isWhitespace() }
     return when {
         text.isEmpty() -> "Type a command first."
         text.length > MAX_COMMAND_LENGTH -> "Commands are limited to $MAX_COMMAND_LENGTH characters."
         text.any { it.code !in 0x20..0x7E } -> "Use plain printable characters only."
-        REFUSED_COMMANDS.any { upper.startsWith(it) || upper.removePrefix("AT").startsWith(it) } ->
+        REFUSED_COMMANDS.any { squashed.startsWith(it) || squashed.removePrefix("AT").startsWith(it) } ->
             "Refused: the terminal does not send pin or frontend commands."
         else -> null
     }
