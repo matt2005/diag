@@ -1406,9 +1406,11 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 enum class RefusalReason {
     
     EXPLICIT_VEHICLE,
+    IDENTITY_ECU_MISMATCH,
     IDENTITY_MISMATCH,
     IDENTITY_UNKNOWN,
-    CONFIRMATION_DECLINED;
+    CONFIRMATION_DECLINED,
+    TOKEN_MISMATCH;
 
     
 

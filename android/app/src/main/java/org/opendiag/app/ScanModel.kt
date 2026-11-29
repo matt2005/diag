@@ -53,9 +53,11 @@ fun describeFailure(error: FfiException): FailureView = when (error) {
         FailureKind.NotAuthorized,
         when (error.reason) {
             RefusalReason.EXPLICIT_VEHICLE -> "explicit vehicle required"
+            RefusalReason.IDENTITY_ECU_MISMATCH -> "identity read from a different ECU"
             RefusalReason.IDENTITY_MISMATCH -> "identity mismatch"
             RefusalReason.IDENTITY_UNKNOWN -> "identity unknown"
             RefusalReason.CONFIRMATION_DECLINED -> "confirmation declined"
+            RefusalReason.TOKEN_MISMATCH -> "authorization does not match this write"
         },
     )
     is FfiException.SessionClosed -> FailureView(FailureKind.SessionClosed, "")
