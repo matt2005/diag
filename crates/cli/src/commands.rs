@@ -10,7 +10,7 @@ use std::io::Write;
 use opencardev_core::{BusKind, CanIdWidth, Capabilities, CoreError, Framing, Session, Transport};
 use opencardev_link::IsoTpLink;
 use opencardev_services::{exchange::Timing, uds};
-use opencardev_transports::elm327::{ByteStream, Elm327Transport};
+use opencardev_transports::elm327::{AdapterInfo, ByteStream, Elm327Transport};
 use opencardev_transports::j2534::{Api, J2534Transport};
 
 use crate::args::{ReadDidArgs, ScanArgs, Target};
@@ -35,23 +35,26 @@ pub fn voltage<V: BatteryVoltage>(source: &mut V, out: &mut dyn Write) -> Result
     Ok(millivolts)
 }
 
-/// The adapter's own voltage text. The ELM327 transport provides it. Tests use a fake.
+/// The adapter's identity and its own voltage text. The ELM327 transport provides it.
+/// Tests use a fake.
 pub trait AdapterVoltage {
-    /// The `ATRV` reply as received, `None` when the adapter gave no answer.
-    fn read_atrv(&mut self) -> Result<Option<String>, CoreError>;
+    /// The adapter's identity, with `battery_volts` holding the `ATRV` reply as received
+    /// (`None` when the adapter gave no answer).
+    fn read_identity(&mut self) -> Result<AdapterInfo, CoreError>;
 }
 
 impl<S: ByteStream> AdapterVoltage for Elm327Transport<S> {
     /// `identify` is the transport's one public read of `ATRV`. It runs the read-only
     /// queries `ATI`, `AT@1`, `ATDP`, `ATDPN` and `ATRV` and nothing else, and it does
     /// not open a bus connection.
-    fn read_atrv(&mut self) -> Result<Option<String>, CoreError> {
-        Ok(self.identify()?.battery_volts)
+    fn read_identity(&mut self) -> Result<AdapterInfo, CoreError> {
+        self.identify()
     }
 }
 
-/// Reads `ATRV` and prints the raw reply and its conversion. Sends nothing to an ECU, so
-/// it asks nothing. `adapter` names the port and the `ATI` answer.
+/// Reads the adapter's identity and `ATRV`, and prints the identity lines, the raw
+/// reply and its conversion. Sends nothing to an ECU, so it asks nothing. `adapter`
+/// names the port and the `ATI` answer.
 ///
 /// `ATRV` is what the adapter measures at its own supply pin. A bench read of `0.3V` is
 /// not a battery reading, so this prints no verdict (no "OK", no "low"): the raw text
@@ -61,12 +64,31 @@ pub fn elm327_voltage<V: AdapterVoltage>(
     adapter: &str,
     out: &mut dyn Write,
 ) -> Result<f64, Failure> {
-    let Some(raw) = source.read_atrv()? else {
+    let info = source.read_identity()?;
+    let Some(raw) = info.battery_volts.clone() else {
         return Err(Failure::Operation(
             "the adapter gave no answer to ATRV".to_owned(),
         ));
     };
     writeln!(out, "Adapter: {adapter}").map_err(output_failure)?;
+    writeln!(
+        out,
+        "AT@1 device description: {}",
+        info.device_description.as_deref().unwrap_or("no answer")
+    )
+    .map_err(output_failure)?;
+    writeln!(
+        out,
+        "ATDP protocol: {}",
+        info.protocol.as_deref().unwrap_or("no answer")
+    )
+    .map_err(output_failure)?;
+    writeln!(
+        out,
+        "ATDPN protocol number: {}",
+        info.protocol_number.as_deref().unwrap_or("no answer")
+    )
+    .map_err(output_failure)?;
     writeln!(out, "ATRV raw reply: {raw:?}").map_err(output_failure)?;
     let Some(volts) = parse_atrv(&raw) else {
         return Err(Failure::Operation(format!(
@@ -674,8 +696,14 @@ mod tests {
     struct FakeAtrv(Result<Option<String>, CoreError>);
 
     impl AdapterVoltage for FakeAtrv {
-        fn read_atrv(&mut self) -> Result<Option<String>, CoreError> {
-            self.0.clone()
+        fn read_identity(&mut self) -> Result<AdapterInfo, CoreError> {
+            Ok(AdapterInfo {
+                version: "ELM327 v2.3".to_owned(),
+                device_description: Some("OpenDIAG".to_owned()),
+                protocol: Some("AUTO".to_owned()),
+                protocol_number: Some("0".to_owned()),
+                battery_volts: self.0.clone()?,
+            })
         }
     }
 
@@ -695,7 +723,12 @@ mod tests {
         let text = String::from_utf8(out).expect("utf-8");
         assert_eq!(
             text,
-            "Adapter: COM5 (ELM327 v2.3)\nATRV raw reply: \"12.6V\"\nATRV converted: 12.6 V\n"
+            "Adapter: COM5 (ELM327 v2.3)\n\
+             AT@1 device description: OpenDIAG\n\
+             ATDP protocol: AUTO\n\
+             ATDPN protocol number: 0\n\
+             ATRV raw reply: \"12.6V\"\n\
+             ATRV converted: 12.6 V\n"
         );
     }
 
