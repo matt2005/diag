@@ -26,7 +26,8 @@ sections that the spine previously carried.
   The CLI has not been run against a real driver or adapter. A loopback test against the firmware peer (simulated) exists as of 2026-11-22 (Phase 8).
 - Phase 9 (ELM327 transport) is not done (2026-11-29). Host steps 1 to 4 are committed with simulated evidence
   (gate 695 tests). The bench identity read (step 5) passes on COM5 after the Windows DCB fix, with one recorded
-  firmware-string difference. Steps 6 and 7 are not run. See Phase 9 below.
+  firmware-string difference. Step 6 (bench protocol check) passes: the adapter answers, and the transport returns a
+  named no-ECU-reply result without a hang. Step 7 is not run. See Phase 9 below.
 - No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
 - Committed locally on `feat/initial-workspace` (no remote yet, so nothing is pushed). The Android work is in nine commits from `e291c7c` to `8638cc5`.
 
@@ -221,7 +222,11 @@ Status (2026-11-29): **not done.** Detailed plan: `plans/2026-11-28-phase-9-elm3
   `v1.0.4-36-g2be0495-dirty` then); the difference is recorded, not judged. The first attempts were refused because on
   Windows `serialport` set DTR and RTS with `EscapeCommFunction`, which this adapter did not act on. The fix sets them
   through the DCB.
-- Steps 6 and 7 have not been run. Phase 9 is not marked done until they are decided.
+- Step 6 (bench protocol check) **passes** on COM5 (2026-11-29, commit `c1636d4`). The adapter answers `ATE0`, `ATH1`,
+  `ATS1`, `ATSH7DF` and `0100` with no ECU attached. The reply is `SEARCHING...` then `?` after about 5.6 s. The
+  transport returns the named `NO_ECU_REPLY` result without a hang. What `?` means after a search is not established,
+  so the result does not claim that no ECU is connected.
+- Step 7 (vehicle read) has not been run and needs a separate approval. Phase 9 is not marked done until it is decided.
 - Not claimed: BLE, classic Bluetooth, clone v1.5, serial v1.3, any real ECU, any vehicle, any write service.
   BLE and classic Bluetooth stay parked (OD-6).
 
