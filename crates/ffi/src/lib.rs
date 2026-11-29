@@ -24,9 +24,11 @@ pub enum TransportReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RefusalReason {
     ExplicitVehicle,
+    IdentityEcuMismatch,
     IdentityMismatch,
     IdentityUnknown,
     ConfirmationDeclined,
+    TokenMismatch,
 }
 
 /// FFI form of `opencardev_core::CoreError`. Variant names are the stable
@@ -59,9 +61,11 @@ impl From<opencardev_core::RefusalReason> for RefusalReason {
     fn from(reason: opencardev_core::RefusalReason) -> Self {
         match reason {
             opencardev_core::RefusalReason::ExplicitVehicle => Self::ExplicitVehicle,
+            opencardev_core::RefusalReason::IdentityEcuMismatch => Self::IdentityEcuMismatch,
             opencardev_core::RefusalReason::IdentityMismatch => Self::IdentityMismatch,
             opencardev_core::RefusalReason::IdentityUnknown => Self::IdentityUnknown,
             opencardev_core::RefusalReason::ConfirmationDeclined => Self::ConfirmationDeclined,
+            opencardev_core::RefusalReason::TokenMismatch => Self::TokenMismatch,
         }
     }
 }

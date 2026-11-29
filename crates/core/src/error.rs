@@ -16,12 +16,17 @@ pub enum TransportReason {
 pub enum RefusalReason {
     /// No explicit vehicle, or a blank one.
     ExplicitVehicle,
+    /// The identity was read from a different ECU than the one the write targets.
+    IdentityEcuMismatch,
     /// The ECU identity contradicts the selected vehicle.
     IdentityMismatch,
     /// The ECU identity could not be verified and no override was given.
     IdentityUnknown,
     /// The user declined the confirmation.
     ConfirmationDeclined,
+    /// A token was presented for a different session, ECU, or action than the
+    /// one preflight authorised.
+    TokenMismatch,
 }
 
 /// The one error type the core returns. Variant names are part of the FFI

@@ -231,12 +231,59 @@ pub fn read_vin(link: &mut dyn MessageLink, timing: Timing) -> Result<String, Co
     })
 }
 
+/// Reads an identification data identifier and returns the part number it carries, as
+/// text. The caller supplies `did`: which identifier an ECU answers with its part number
+/// is ECU-specific, so no identifier is assumed here. Trailing NUL and space padding is
+/// removed, and nothing else. A space inside the value is refused: part numbers are
+/// written without spaces, so a space there usually means the ECU sent something other
+/// than a part number. An empty, all-0xFF or non-printable value is a protocol error, so
+/// it cannot be matched as if it were a real part number.
+pub fn read_identification(
+    link: &mut dyn MessageLink,
+    timing: Timing,
+    did: u16,
+) -> Result<String, CoreError> {
+    let data = read_data_by_identifier(link, timing, did)?;
+    let end = data
+        .iter()
+        .rposition(|&byte| byte != 0 && byte != b' ')
+        .map_or(0, |last| last + 1);
+    let part = &data[..end];
+    if part.is_empty() {
+        return Err(CoreError::Protocol {
+            what: "identification is empty",
+        });
+    }
+    // Checked on the untrimmed reply: 0xFF is the erased-memory value, not padding.
+    if data.iter().all(|&byte| byte == 0xFF) {
+        return Err(CoreError::Protocol {
+            what: "identification is all 0xFF",
+        });
+    }
+    // `is_ascii_graphic` excludes control characters, space and anything above 0x7E.
+    if !part.iter().all(u8::is_ascii_graphic) {
+        return Err(CoreError::Protocol {
+            what: "identification is not printable ASCII",
+        });
+    }
+    // Every byte is ASCII, so each byte maps to the same character.
+    Ok(part.iter().map(|&byte| char::from(byte)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::exchange::testing::ScriptedLink;
 
     const VIN: &[u8] = b"WVWZZZ1KZAW000001";
+    const PART_NUMBER: &[u8] = b"ABC1234567";
+
+    /// A positive 0x22 reply for DID 0xF189 carrying `data`.
+    fn identification_reply(data: &[u8]) -> Vec<u8> {
+        let mut reply = vec![0x62, 0xF1, 0x89];
+        reply.extend_from_slice(data);
+        reply
+    }
 
     #[test]
     fn request_bytes_for_each_service() {
@@ -501,6 +548,106 @@ mod tests {
     }
 
     #[test]
+    fn read_identification_parses_the_reply_and_sends_only_the_read_request() {
+        let reply = identification_reply(PART_NUMBER);
+        let mut link = ScriptedLink::with_replies(&[&reply]);
+        assert_eq!(
+            read_identification(&mut link, Timing::default(), 0xF189),
+            Ok(String::from("ABC1234567"))
+        );
+        assert_eq!(link.sent, vec![vec![0x22, 0xF1, 0x89]]);
+    }
+
+    #[test]
+    fn read_identification_trims_only_trailing_padding() {
+        let reply = identification_reply(b"ABC1234567\0\0 \0");
+        let mut link = ScriptedLink::with_replies(&[&reply]);
+        assert_eq!(
+            read_identification(&mut link, Timing::default(), 0xF189),
+            Ok(String::from("ABC1234567"))
+        );
+    }
+
+    #[test]
+    fn read_identification_propagates_a_negative_response() {
+        let mut link = ScriptedLink::with_replies(&[&[0x7F, 0x22, 0x31]]);
+        assert_eq!(
+            read_identification(&mut link, Timing::default(), 0xF189),
+            Err(CoreError::NegativeResponse {
+                service: 0x22,
+                code: 0x31,
+            })
+        );
+    }
+
+    #[test]
+    fn read_identification_waits_through_a_pending_response() {
+        let reply = identification_reply(PART_NUMBER);
+        let mut link = ScriptedLink::with_replies(&[&[0x7F, 0x22, 0x78], &reply[..]]);
+        assert_eq!(
+            read_identification(&mut link, Timing::default(), 0xF189),
+            Ok(String::from("ABC1234567"))
+        );
+        assert_eq!(link.sent, vec![vec![0x22, 0xF1, 0x89]]);
+    }
+
+    #[test]
+    fn read_identification_refuses_a_did_echo_mismatch() {
+        let mut reply = identification_reply(PART_NUMBER);
+        reply[2] = 0x8A;
+        let mut link = ScriptedLink::with_replies(&[&reply]);
+        assert!(matches!(
+            read_identification(&mut link, Timing::default(), 0xF189),
+            Err(CoreError::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn read_identification_refuses_an_empty_value() {
+        for data in [&b""[..], &b"\0\0 "[..]] {
+            let reply = identification_reply(data);
+            let mut link = ScriptedLink::with_replies(&[&reply]);
+            assert_eq!(
+                read_identification(&mut link, Timing::default(), 0xF189),
+                Err(CoreError::Protocol {
+                    what: "identification is empty",
+                }),
+                "data {data:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_identification_refuses_all_ff() {
+        let reply = identification_reply(&[0xFF; 10]);
+        let mut link = ScriptedLink::with_replies(&[&reply]);
+        assert_eq!(
+            read_identification(&mut link, Timing::default(), 0xF189),
+            Err(CoreError::Protocol {
+                what: "identification is all 0xFF",
+            })
+        );
+    }
+
+    #[test]
+    fn read_identification_refuses_a_non_printable_byte() {
+        // Interior NUL, tab, space (refused by design), DEL and a non-ASCII lead byte.
+        for bad in [0x00, 0x09, b' ', 0x7F, 0xC3] {
+            let mut data = PART_NUMBER.to_vec();
+            data[3] = bad;
+            let reply = identification_reply(&data);
+            let mut link = ScriptedLink::with_replies(&[&reply]);
+            assert_eq!(
+                read_identification(&mut link, Timing::default(), 0xF189),
+                Err(CoreError::Protocol {
+                    what: "identification is not printable ASCII",
+                }),
+                "byte {bad:#04x}"
+            );
+        }
+    }
+
+    #[test]
     fn standard_identifiers_match_annex_c() {
         assert_eq!(DID_ACTIVE_DIAGNOSTIC_SESSION, 0xF186);
         assert_eq!(DID_VEHICLE_IDENTIFICATION_NUMBER, 0xF190);
@@ -551,7 +698,12 @@ mod tests {
         read_vin(&mut link, timing).expect("vin");
         sent.append(&mut link.sent);
 
-        assert_eq!(sent.len(), 6);
+        let identification = identification_reply(PART_NUMBER);
+        let mut link = ScriptedLink::with_replies(&[&identification]);
+        read_identification(&mut link, timing, 0xF189).expect("identification");
+        sent.append(&mut link.sent);
+
+        assert_eq!(sent.len(), 7);
         for message in &sent {
             let service = message[0];
             assert!(

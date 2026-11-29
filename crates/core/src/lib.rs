@@ -12,12 +12,13 @@ mod interaction;
 mod preflight;
 mod session;
 mod transport;
+mod vin;
 
 pub use authorize::{
     ActionClass, Authorized, EcuAddress, VehicleSelection, WriteAction, WriteAuthorisation,
 };
 pub use error::{CoreError, RefusalReason, TransportReason};
-pub use identity::{EcuModel, EcuVariant, assess_compatibility};
+pub use identity::{EcuModel, EcuVariant, ReadIdentity, assess_compatibility};
 pub use interaction::{
     AutoConfirm, ConfirmPrompt, Decision, Decline, Interaction, ScriptedInteraction,
 };
@@ -27,3 +28,4 @@ pub use transport::{
     BitRates, Bus, BusCapability, BusKind, CanIdWidth, Capabilities, ExtendedAddress, Frame,
     Framing, IsoTpAddressing, KLines, KwpInit, Transport,
 };
+pub use vin::{ProjectLookup, VinRule, is_valid_vin, project_code};

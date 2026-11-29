@@ -65,9 +65,13 @@ pub fn describe(error: &CoreError) -> String {
         CoreError::NotAuthorized { reason } => {
             let check = match reason {
                 RefusalReason::ExplicitVehicle => "no explicit vehicle was named",
+                RefusalReason::IdentityEcuMismatch => {
+                    "identity was read from a different ECU than the target"
+                }
                 RefusalReason::IdentityMismatch => "ECU identity does not match the vehicle",
                 RefusalReason::IdentityUnknown => "ECU identity could not be verified",
                 RefusalReason::ConfirmationDeclined => "confirmation declined",
+                RefusalReason::TokenMismatch => "authorization does not match this write",
             };
             format!("not authorized: {check}")
         }
@@ -147,9 +151,11 @@ mod tests {
     fn each_refusal_reason_has_its_own_text() {
         let texts: Vec<String> = [
             RefusalReason::ExplicitVehicle,
+            RefusalReason::IdentityEcuMismatch,
             RefusalReason::IdentityMismatch,
             RefusalReason::IdentityUnknown,
             RefusalReason::ConfirmationDeclined,
+            RefusalReason::TokenMismatch,
         ]
         .into_iter()
         .map(|reason| describe(&CoreError::NotAuthorized { reason }))
@@ -160,6 +166,6 @@ mod tests {
         let mut unique = texts.clone();
         unique.sort();
         unique.dedup();
-        assert_eq!(unique.len(), 4, "{texts:?}");
+        assert_eq!(unique.len(), 6, "{texts:?}");
     }
 }

@@ -9,6 +9,14 @@ static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionId(u64);
 
+impl SessionId {
+    /// A fixed id for tests that need one without opening a session.
+    #[cfg(test)]
+    pub(crate) fn for_test(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
 /// Exclusive owner of one transport (AD-4).
 ///
 /// Frontends hold a `Session`, never the transport itself. Dropping the session
@@ -42,6 +50,12 @@ impl<T: Transport> Session<T> {
         self.bus
     }
 
+    /// True until [`Session::close`] releases the transport. An authorisation
+    /// is only valid while its session is open (AD-5).
+    pub fn is_open(&self) -> bool {
+        self.transport.is_some()
+    }
+
     pub fn transport(&self) -> Result<&T, CoreError> {
         self.transport.as_ref().ok_or(CoreError::SessionClosed)
     }
@@ -65,8 +79,10 @@ impl<T: Transport> Drop for Session<T> {
     }
 }
 
+/// A fake transport shared by this module's tests and by the preflight tests
+/// that need a real `Session`.
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::time::Duration;
@@ -76,10 +92,10 @@ mod tests {
     use crate::transport::{BitRates, BusCapability, BusKind, CanIdWidth, Capabilities, Framing};
 
     #[derive(Default)]
-    struct FakeTransport {
-        connects: Rc<RefCell<Vec<Bus>>>,
-        disconnects: Rc<Cell<u32>>,
-        capabilities: Capabilities,
+    pub(crate) struct FakeTransport {
+        pub(crate) connects: Rc<RefCell<Vec<Bus>>>,
+        pub(crate) disconnects: Rc<Cell<u32>>,
+        pub(crate) capabilities: Capabilities,
     }
 
     impl Transport for FakeTransport {
@@ -105,7 +121,7 @@ mod tests {
         }
     }
 
-    fn can_profile() -> Capabilities {
+    pub(crate) fn can_profile() -> Capabilities {
         Capabilities {
             buses: vec![BusCapability {
                 kind: BusKind::RawCan,
@@ -116,11 +132,40 @@ mod tests {
         }
     }
 
-    fn raw_can_500k() -> Bus {
+    pub(crate) fn raw_can_500k() -> Bus {
         Bus::RawCan {
             id_width: CanIdWidth::Bits11,
             bitrate_bps: 500_000,
         }
+    }
+
+    /// An open session over the fake transport.
+    pub(crate) fn open_fake_session() -> Session<FakeTransport> {
+        let transport = FakeTransport {
+            capabilities: can_profile(),
+            ..FakeTransport::default()
+        };
+        Session::open(transport, raw_can_500k()).expect("open")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use super::test_support::{FakeTransport, can_profile, raw_can_500k};
+
+    use super::*;
+
+    use crate::transport::{CanIdWidth, Capabilities};
+
+    #[test]
+    fn is_open_turns_false_after_close() {
+        let mut session = super::test_support::open_fake_session();
+        assert!(session.is_open());
+        session.close();
+        assert!(!session.is_open());
     }
 
     #[test]
