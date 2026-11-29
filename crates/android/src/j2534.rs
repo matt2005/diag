@@ -28,7 +28,7 @@ use opencardev_j2534_wire::operation::{Rpc, status};
 use opencardev_j2534_wire::protobuf::{Connect, Filter, FilterType, Read, Request, Response};
 use opencardev_j2534_wire::session::{Session, SessionError, Transport, TransportError};
 
-use crate::elm327::Elm327Link;
+use crate::elm327;
 use crate::{BytePipe, J2534Message};
 
 /// `J2534_CONNECT_LISTEN_ONLY` in `opendiag-firmware/main/j2534.h`: the adapter does not
@@ -93,8 +93,7 @@ pub fn read_messages(
     check_arguments(request_id, response_id, timeout_ms)?;
     let _guard = SessionGuard::acquire(busy)?;
 
-    let mut elm = Elm327Link::new(pipe.clone()).with_reply_wait(timing.switch_wait);
-    elm.enter_j2534_mode()?;
+    elm327::enter_j2534_mode(pipe.as_ref(), timing.switch_wait)?;
     run(&pipe, request_id, response_id, timeout_ms, timing)
 }
 

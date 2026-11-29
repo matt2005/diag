@@ -277,6 +277,7 @@ name = "opencardev-android"
 version = "0.1.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-elm327",
  "opencardev-ffi",
  "opencardev-j2534-wire",
  "opencardev-link",
@@ -297,6 +298,14 @@ dependencies = [
 [[package]]
 name = "opencardev-core"
 version = "0.1.0"
+
+[[package]]
+name = "opencardev-elm327"
+version = "0.1.0"
+dependencies = [
+ "opencardev-core",
+ "opencardev-link",
+]
 
 [[package]]
 name = "opencardev-ffi"

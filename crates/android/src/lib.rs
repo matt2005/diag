@@ -96,7 +96,7 @@ pub trait BytePipe: Send + Sync {
 /// or a timeout, so call it from the worker thread.
 #[uniffi::export]
 pub fn elm327_current_data(pipe: Arc<dyn BytePipe>, pid: u8) -> Result<Vec<EcuReading>, ScanError> {
-    let mut link = elm327::Elm327Link::new(pipe);
+    let mut link = elm327::pipe_link(pipe);
     link.initialise()?;
     Ok(opencardev_ffi::functional_current_data(&mut link, pid)?)
 }
@@ -116,7 +116,7 @@ pub fn elm327_read_did(
 ) -> Result<Vec<u8>, ScanError> {
     // Checked before the setup commands, so a refused ID writes nothing at all.
     elm327::check_standard_ids(request_id, response_id)?;
-    let mut link = elm327::Elm327Link::new(pipe);
+    let mut link = elm327::pipe_link(pipe);
     link.initialise()?;
     Ok(link.read_data_by_identifier(request_id, response_id, did)?)
 }
@@ -159,7 +159,7 @@ pub fn elm327_find_ecus(
     for candidate in &candidates {
         elm327::check_standard_ids(candidate.request_id, candidate.response_id)?;
     }
-    let mut link = elm327::Elm327Link::new(pipe);
+    let mut link = elm327::pipe_link(pipe);
     link.initialise()?;
     let mut answers = Vec::with_capacity(candidates.len());
     for candidate in candidates {
@@ -216,7 +216,8 @@ pub fn j2534_read_messages(
 }
 
 /// What an ELM327 reports about itself, from read-only queries. Optional fields are
-/// `None` when the adapter did not answer that query.
+/// `None` when the adapter did not answer that query. The platform-free twin is
+/// `opencardev_elm327::AdapterInfo`; this record is the UniFFI copy Kotlin sees.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AdapterInfo {
     /// `ATI`, for example `ELM327 v1.5`.
@@ -231,10 +232,22 @@ pub struct AdapterInfo {
     pub battery_volts: Option<String>,
 }
 
+impl From<opencardev_elm327::AdapterInfo> for AdapterInfo {
+    fn from(info: opencardev_elm327::AdapterInfo) -> Self {
+        Self {
+            version: info.version,
+            device_description: info.device_description,
+            protocol: info.protocol,
+            protocol_number: info.protocol_number,
+            battery_volts: info.battery_volts,
+        }
+    }
+}
+
 /// Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
 /// change or an OBD request, so it does not touch the bus. Blocks, so call it from the
 /// worker thread.
 #[uniffi::export]
 pub fn elm327_adapter_info(pipe: Arc<dyn BytePipe>) -> Result<AdapterInfo, ScanError> {
-    Ok(elm327::Elm327Link::new(pipe).identify()?)
+    Ok(elm327::pipe_link(pipe).identify()?.into())
 }

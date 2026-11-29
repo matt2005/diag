@@ -1,0 +1,14 @@
+[package]
+name = "opencardev-elm327"
+description = "Platform-free ELM327 text framing over a byte stream (Phase 9)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No platform, serial, USB or UniFFI dependencies (AD-1). A byte stream comes in
+# through `ByteStream`; the serial backend lives in `opencardev-transports`.
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-link = { path = "../link" }

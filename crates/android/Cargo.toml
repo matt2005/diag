@@ -1,6 +1,6 @@
 [package]
 name = "opencardev-android"
-description = "Android boundary: the Kotlin byte pipe, ELM327 framing, and scan exports (Phase 11)"
+description = "Android boundary: the Kotlin byte pipe, ELM327 byte-pipe wrapper, and scan exports (Phase 11)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 [dependencies]
 opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
+opencardev-elm327 = { path = "../elm327" }
 opencardev-services = { path = "../services" }
 opencardev-ffi = { path = "../ffi" }
 opencardev-j2534-wire = { path = "../j2534-wire" }
