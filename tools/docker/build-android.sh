@@ -11,6 +11,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO/tools/docker/run-checked.sh"
 RUN_RUST=1
 RUN_BINDINGS=1
 RUN_GRADLE=1
@@ -29,7 +30,7 @@ done
 
 if [ "$RUN_RUST" = 1 ]; then
     echo "== Rust: fmt, clippy and tests for the Android and J2534 crates"
-    docker run --rm --init --platform linux/amd64 \
+    docker_run_checked --init --platform linux/amd64 \
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 \
         -v "$REPO":/project -v opencardev-target-gate:/project/target -w /project \
         --entrypoint bash opencardev-test -c "
@@ -41,7 +42,7 @@ fi
 
 if [ "$RUN_BINDINGS" = 1 ]; then
     echo "== Bindings: build the native library for every shipped ABI and regenerate the Kotlin bindings"
-    docker run --rm --init --platform linux/amd64 \
+    docker_run_checked --init --platform linux/amd64 \
         -v "$REPO":/project -v opencardev-android-target:/project/target -w /project \
         opencardev-android sh -c "
             command -v uniffi-bindgen >/dev/null || cargo install uniffi --version 0.32.2 --features cli --locked
@@ -54,7 +55,7 @@ fi
 
 if [ "$RUN_GRADLE" = 1 ]; then
     echo "== Gradle: unit tests and debug APK (not installed)"
-    docker run --rm --init --platform linux/amd64 \
+    docker_run_checked --init --platform linux/amd64 \
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
         -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle \
         -v opencardev-android-keys:/root/.android -w /project/android \

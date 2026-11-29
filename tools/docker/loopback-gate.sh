@@ -41,8 +41,12 @@ fi
 docker build --platform linux/amd64 -f "$repo_root/docker/driver-loopback.Dockerfile" \
     -t "$image" "$repo_root"
 
+. "$repo_root/tools/docker/run-checked.sh"
+
+# docker_run_checked returns the peer run's own exit code. The docker CLI status alone is
+# not trusted (see run-checked.sh).
 run_peer() {
-    docker run --rm --init --platform linux/amd64 \
+    docker_run_checked --init --platform linux/amd64 \
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
         -e OPENCARDEV_J2534_DRIVER="$driver" \
         -e OPENCARDEV_FIRMWARE_DIR=/firmware \
