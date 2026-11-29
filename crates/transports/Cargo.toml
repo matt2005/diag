@@ -9,6 +9,10 @@ publish.workspace = true
 
 [dependencies]
 opencardev-core = { path = "../core" }
+# Workspace crates, not third-party: the platform-free ELM327 framing and the
+# FunctionalMessageLink trait the ELM327 transport implements.
+opencardev-elm327 = { path = "../elm327" }
+opencardev-link = { path = "../link" }
 libloading = "0.8"
 
 [features]

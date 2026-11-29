@@ -343,6 +343,8 @@ version = "0.1.0"
 dependencies = [
  "libloading",
  "opencardev-core",
+ "opencardev-elm327",
+ "opencardev-link",
 ]
 
 [[package]]
