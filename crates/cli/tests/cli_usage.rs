@@ -103,3 +103,38 @@ fn a_missing_driver_file_is_an_operational_failure_not_a_usage_error() {
     );
     assert!(!result.stderr.contains("Usage:"), "{}", result.stderr);
 }
+
+/// SIMULATED. An unknown `--transport` value is refused at parse time: exit 2 with the
+/// usage, before any driver is loaded or any serial port is listed or opened.
+#[test]
+fn an_unknown_transport_exits_two_and_opens_nothing() {
+    let result = run(&["voltage", "--transport", "serial", "--port", "COM5"]);
+    assert_eq!(result.code, Some(2));
+    assert!(
+        result.stderr.contains("--transport takes j2534 or elm327"),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stderr.contains("Usage:"), "{}", result.stderr);
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+}
+
+/// SIMULATED. `--port` without `--transport elm327` is a usage error (exit 2), parsed
+/// before anything is opened.
+#[test]
+fn a_port_without_the_elm327_transport_exits_two() {
+    let result = run(&["voltage", "--driver", "x", "--port", "COM5"]);
+    assert_eq!(result.code, Some(2));
+    assert!(result.stderr.contains("--port"), "{}", result.stderr);
+}
+
+/// SIMULATED. The help text documents the ELM327 transport, the 1209:D1A6 filter and
+/// that adapters opens no port.
+#[test]
+fn help_documents_the_elm327_transport() {
+    let result = run(&["--help"]);
+    assert_eq!(result.code, Some(0));
+    for text in ["--transport", "--port", "1209:D1A6", "opens no port"] {
+        assert!(result.stdout.contains(text), "{text}: {}", result.stdout);
+    }
+}

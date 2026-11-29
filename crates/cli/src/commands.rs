@@ -10,6 +10,7 @@ use std::io::Write;
 use opencardev_core::{BusKind, CanIdWidth, Capabilities, CoreError, Framing, Session, Transport};
 use opencardev_link::IsoTpLink;
 use opencardev_services::{exchange::Timing, uds};
+use opencardev_transports::elm327::{ByteStream, Elm327Transport};
 use opencardev_transports::j2534::{Api, J2534Transport};
 
 use crate::args::{ReadDidArgs, ScanArgs, Target};
@@ -32,6 +33,64 @@ pub fn voltage<V: BatteryVoltage>(source: &mut V, out: &mut dyn Write) -> Result
     let millivolts = source.read_battery_mv()?;
     writeln!(out, "Battery voltage (pin 16): {millivolts} mV").map_err(output_failure)?;
     Ok(millivolts)
+}
+
+/// The adapter's own voltage text. The ELM327 transport provides it. Tests use a fake.
+pub trait AdapterVoltage {
+    /// The `ATRV` reply as received, `None` when the adapter gave no answer.
+    fn read_atrv(&mut self) -> Result<Option<String>, CoreError>;
+}
+
+impl<S: ByteStream> AdapterVoltage for Elm327Transport<S> {
+    /// `identify` is the transport's one public read of `ATRV`. It runs the read-only
+    /// queries `ATI`, `AT@1`, `ATDP`, `ATDPN` and `ATRV` and nothing else, and it does
+    /// not open a bus connection.
+    fn read_atrv(&mut self) -> Result<Option<String>, CoreError> {
+        Ok(self.identify()?.battery_volts)
+    }
+}
+
+/// Reads `ATRV` and prints the raw reply and its conversion. Sends nothing to an ECU, so
+/// it asks nothing. `adapter` names the port and the `ATI` answer.
+///
+/// `ATRV` is what the adapter measures at its own supply pin. A bench read of `0.3V` is
+/// not a battery reading, so this prints no verdict (no "OK", no "low"): the raw text
+/// comes first, exactly as received, and the number is only that text converted.
+pub fn elm327_voltage<V: AdapterVoltage>(
+    source: &mut V,
+    adapter: &str,
+    out: &mut dyn Write,
+) -> Result<f64, Failure> {
+    let Some(raw) = source.read_atrv()? else {
+        return Err(Failure::Operation(
+            "the adapter gave no answer to ATRV".to_owned(),
+        ));
+    };
+    writeln!(out, "Adapter: {adapter}").map_err(output_failure)?;
+    writeln!(out, "ATRV raw reply: {raw:?}").map_err(output_failure)?;
+    let Some(volts) = parse_atrv(&raw) else {
+        return Err(Failure::Operation(format!(
+            "the ATRV reply {raw:?} is not a voltage in volts"
+        )));
+    };
+    writeln!(out, "ATRV converted: {volts} V").map_err(output_failure)?;
+    Ok(volts)
+}
+
+/// Converts an `ATRV` reply such as `12.6V` to volts. Digits and one decimal point, with
+/// an optional trailing `V`; anything else is not converted, so a status line is never
+/// read as a number.
+fn parse_atrv(raw: &str) -> Option<f64> {
+    let text = raw.trim();
+    let digits = text
+        .strip_suffix('V')
+        .or_else(|| text.strip_suffix('v'))
+        .unwrap_or(text)
+        .trim_end();
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    digits.parse::<f64>().ok()
 }
 
 /// What one ECU did when it was sent TesterPresent.
@@ -610,5 +669,94 @@ mod tests {
             failure,
             Failure::Operation("timed out waiting for a reply".to_owned())
         );
+    }
+
+    struct FakeAtrv(Result<Option<String>, CoreError>);
+
+    impl AdapterVoltage for FakeAtrv {
+        fn read_atrv(&mut self) -> Result<Option<String>, CoreError> {
+            self.0.clone()
+        }
+    }
+
+    fn atrv(reply: &str) -> FakeAtrv {
+        FakeAtrv(Ok(Some(reply.to_owned())))
+    }
+
+    /// SIMULATED (a fake reply; no adapter). The raw reply is printed as received and
+    /// then converted, and the output carries no judgement about the battery.
+    #[test]
+    fn elm327_voltage_prints_the_raw_reply_and_the_conversion() {
+        let mut out: Vec<u8> = Vec::new();
+
+        let volts = elm327_voltage(&mut atrv("12.6V"), "COM5 (ELM327 v2.3)", &mut out);
+
+        assert_eq!(volts, Ok(12.6));
+        let text = String::from_utf8(out).expect("utf-8");
+        assert_eq!(
+            text,
+            "Adapter: COM5 (ELM327 v2.3)\nATRV raw reply: \"12.6V\"\nATRV converted: 12.6 V\n"
+        );
+    }
+
+    /// SIMULATED. The plan's 0.3 V bench value is printed as read, with no verdict word.
+    #[test]
+    fn elm327_voltage_makes_no_battery_judgement() {
+        let mut out: Vec<u8> = Vec::new();
+
+        assert_eq!(elm327_voltage(&mut atrv("0.3V"), "COM5", &mut out), Ok(0.3));
+
+        let text = String::from_utf8(out).expect("utf-8").to_lowercase();
+        assert!(text.contains("\"0.3v\""), "{text}");
+        for verdict in ["battery", "ok", "good", "low", "fine", "healthy"] {
+            assert!(!text.contains(verdict), "{verdict} in {text}");
+        }
+    }
+
+    /// SIMULATED. A reply that is not a voltage is shown raw and then refused, never
+    /// converted to a number.
+    #[test]
+    fn elm327_voltage_refuses_a_reply_that_is_not_a_voltage() {
+        for reply in ["?", "NO DATA", "STOPPED", "", "inf", "1e3V", "12.6.1V"] {
+            let mut out: Vec<u8> = Vec::new();
+
+            let failure = elm327_voltage(&mut atrv(reply), "COM5", &mut out).expect_err(reply);
+
+            assert!(matches!(failure, Failure::Operation(_)), "{reply}");
+            assert_eq!(failure.exit_code(), 1);
+            let text = String::from_utf8(out).expect("utf-8");
+            assert!(text.contains("ATRV raw reply: "), "{text}");
+            assert!(!text.contains("converted"), "{text}");
+        }
+    }
+
+    /// SIMULATED. No answer and a transport failure both end in an operational failure.
+    #[test]
+    fn elm327_voltage_reports_no_answer_and_transport_failures() {
+        let mut out: Vec<u8> = Vec::new();
+        let mut none = FakeAtrv(Ok(None));
+        let failure = elm327_voltage(&mut none, "COM5", &mut out).expect_err("no answer");
+        assert!(matches!(failure, Failure::Operation(_)));
+        assert_eq!(failure.to_string(), "the adapter gave no answer to ATRV");
+        assert!(out.is_empty());
+
+        let mut timeout = FakeAtrv(Err(CoreError::Timeout));
+        let failure = elm327_voltage(&mut timeout, "COM5", &mut out).expect_err("timeout");
+        assert!(matches!(failure, Failure::Operation(_)));
+        assert_eq!(failure.to_string(), "timed out waiting for a reply");
+        assert!(out.is_empty());
+    }
+
+    /// SIMULATED. The conversion accepts digits with an optional trailing V and nothing
+    /// else.
+    #[test]
+    fn atrv_conversion_accepts_plain_voltages_only() {
+        assert_eq!(parse_atrv("12.6V"), Some(12.6));
+        assert_eq!(parse_atrv(" 13.8v "), Some(13.8));
+        assert_eq!(parse_atrv("0.3V"), Some(0.3));
+        assert_eq!(parse_atrv("12"), Some(12.0));
+        for bad in ["", "V", ".V", "-1V", "+1V", "NaN", "12,6V", "12.6 volts"] {
+            assert_eq!(parse_atrv(bad), None, "{bad}");
+        }
     }
 }

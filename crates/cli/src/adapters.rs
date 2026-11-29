@@ -6,8 +6,54 @@
 
 use std::io::Write;
 
+use opencardev_transports::elm327::{
+    Elm327Port, OPENDIAG_USB_PID, OPENDIAG_USB_VID, PortRole, list_elm327_ports,
+};
+
 use crate::confirm::output_failure;
 use crate::error::Failure;
+
+/// Lists the OpenDIAG serial ports (USB 1209:D1A6) for `--transport elm327`. Reads the
+/// platform's port list only: no port is opened and nothing is written to one. The CLI
+/// depends on `opencardev-transports` with its `enumeration` feature for this call.
+pub fn list_elm327() -> Result<Vec<Elm327Port>, Failure> {
+    Ok(list_elm327_ports()?)
+}
+
+/// Prints the OpenDIAG ports. Every line is an OpenDIAG port, because the list comes from
+/// `opendiag_ports`, which drops everything without the OpenDIAG VID and PID. The USB
+/// interface number is printed so the protocol port (interface 0) is told from the
+/// others; a port whose interface the platform did not report is never called the
+/// protocol port.
+pub fn render_elm327(ports: &[Elm327Port], out: &mut dyn Write) -> Result<(), Failure> {
+    let usb_id = format!("{OPENDIAG_USB_VID:04X}:{OPENDIAG_USB_PID:04X}");
+    if ports.is_empty() {
+        writeln!(out, "No OpenDIAG serial ports (USB {usb_id}) were found.")
+            .map_err(output_failure)?;
+    }
+    for port in ports {
+        let interface = match port.interface {
+            Some(interface) => format!("interface {interface}"),
+            None => "interface not reported".to_owned(),
+        };
+        let role = match port.role() {
+            PortRole::Protocol => "protocol port",
+            PortRole::NotProtocol => "not the protocol port",
+            PortRole::Unknown => "role unknown; name the port yourself",
+        };
+        writeln!(
+            out,
+            "OpenDIAG  {}  USB {usb_id}  {interface}  {role}",
+            port.name
+        )
+        .map_err(output_failure)?;
+    }
+    writeln!(
+        out,
+        "Enumeration lists USB {usb_id} ports only. No port was opened."
+    )
+    .map_err(output_failure)
+}
 
 /// One device key found under a PassThruSupport version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +320,7 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opencardev_transports::elm327::{PortDescription, UsbIds, opendiag_ports};
 
     #[cfg(not(windows))]
     #[test]
@@ -317,5 +364,78 @@ mod tests {
                 .expect("utf-8")
                 .starts_with("No J2534 devices")
         );
+    }
+
+    fn described(name: &str, ids: Option<(u16, u16, Option<u8>)>) -> PortDescription {
+        PortDescription {
+            name: name.to_owned(),
+            usb: ids.map(|(vid, pid, interface)| UsbIds {
+                vid,
+                pid,
+                interface,
+            }),
+        }
+    }
+
+    fn rendered(ports: &[Elm327Port]) -> String {
+        let mut out: Vec<u8> = Vec::new();
+        render_elm327(ports, &mut out).expect("render");
+        String::from_utf8(out).expect("utf-8")
+    }
+
+    /// SIMULATED (a made-up platform port list; no port is listed or opened). Only the
+    /// ports with USB 1209:D1A6 reach the output, each flagged OpenDIAG with its
+    /// interface, and other USB serial adapters and non-USB ports are never printed.
+    #[test]
+    fn elm327_listing_flags_opendiag_ports_and_omits_the_rest() {
+        let platform = [
+            described("COM3", Some((0x0403, 0x6001, None))),
+            described("COM5", Some((0x1209, 0xD1A6, Some(0)))),
+            described("COM6", Some((0x1209, 0xD1A6, Some(2)))),
+            described("COM7", Some((0x1209, 0x0001, Some(0)))),
+            described("COM1", None),
+        ];
+        let text = rendered(&opendiag_ports(&platform));
+
+        assert!(
+            text.contains("OpenDIAG  COM5  USB 1209:D1A6  interface 0  protocol port"),
+            "{text}"
+        );
+        assert!(
+            text.contains("OpenDIAG  COM6  USB 1209:D1A6  interface 2  not the protocol port"),
+            "{text}"
+        );
+        for other in ["COM3", "COM7", "COM1"] {
+            assert!(!text.contains(other), "{other} was listed: {text}");
+        }
+        assert_eq!(text.matches("OpenDIAG  ").count(), 2, "{text}");
+        assert!(text.contains("No port was opened."), "{text}");
+    }
+
+    /// SIMULATED. A port whose interface the platform did not report is listed, but never
+    /// called the protocol port.
+    #[test]
+    fn elm327_listing_does_not_guess_an_unreported_interface() {
+        let platform = [described("/dev/ttyACM0", Some((0x1209, 0xD1A6, None)))];
+        let text = rendered(&opendiag_ports(&platform));
+
+        assert!(text.contains("interface not reported"), "{text}");
+        assert!(text.contains("role unknown"), "{text}");
+        assert!(!text.contains("  protocol port"), "{text}");
+    }
+
+    /// SIMULATED. With no OpenDIAG port the listing says so, and still says nothing was
+    /// opened.
+    #[test]
+    fn elm327_listing_says_when_no_opendiag_port_exists() {
+        let platform = [described("COM3", Some((0x0403, 0x6001, None)))];
+        let text = rendered(&opendiag_ports(&platform));
+
+        assert!(
+            text.starts_with("No OpenDIAG serial ports (USB 1209:D1A6)"),
+            "{text}"
+        );
+        assert!(!text.contains("COM3"), "{text}");
+        assert!(text.contains("No port was opened."), "{text}");
     }
 }

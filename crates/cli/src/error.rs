@@ -3,6 +3,7 @@
 use std::fmt;
 
 use opencardev_core::{CoreError, RefusalReason};
+use opencardev_transports::elm327::SerialError;
 
 /// Why a command did not complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,14 @@ impl fmt::Display for Failure {
 impl From<CoreError> for Failure {
     fn from(error: CoreError) -> Self {
         Self::Operation(describe(&error))
+    }
+}
+
+/// A serial failure is an operational failure (exit code 1). The text is the detail, which
+/// names the port and why it was refused; the core error inside has no room for that.
+impl From<SerialError> for Failure {
+    fn from(error: SerialError) -> Self {
+        Self::Operation(error.detail)
     }
 }
 
@@ -145,6 +154,25 @@ mod tests {
             assert_eq!(failure, Failure::Operation(text.to_owned()));
             assert_eq!(failure.exit_code(), 1);
         }
+    }
+
+    /// SIMULATED. A serial refusal keeps the port-naming detail and exits 1, and the
+    /// ATI identity refusal is not turned into a usage error or a success.
+    #[test]
+    fn serial_errors_become_operational_failures_with_the_detail() {
+        let error = SerialError {
+            error: CoreError::Protocol {
+                what: "the port did not identify as an ELM327",
+            },
+            detail: "COM6 was refused before any setup command".to_owned(),
+        };
+        let failure = Failure::from(error);
+        assert_eq!(
+            failure,
+            Failure::Operation("COM6 was refused before any setup command".to_owned())
+        );
+        assert_eq!(failure.exit_code(), 1);
+        assert!(!failure.is_usage());
     }
 
     #[test]

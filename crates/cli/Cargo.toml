@@ -17,7 +17,9 @@ path = "src/main.rs"
 opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
 opencardev-services = { path = "../services" }
-opencardev-transports = { path = "../transports" }
+# `enumeration` is on by default in the transports crate; it is named here because
+# `adapters --transport elm327` calls `list_elm327_ports`, which exists only with it.
+opencardev-transports = { path = "../transports", features = ["enumeration"] }
 
 # Runs the built `opencardev` binary against the real Linux J2534 driver and a loopback
 # peer (tools/docker/driver-loopback.sh). Host only; no adapter is touched.

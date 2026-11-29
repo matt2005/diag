@@ -15,9 +15,10 @@ opencardev: vehicle diagnostics
 Usage:
   opencardev --version
   opencardev --help
-  opencardev adapters
+  opencardev adapters [--transport <j2534|elm327>]
   opencardev voltage  --driver <path> --device <name>
-  opencardev scan     --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
+  opencardev voltage  --transport elm327 [--port <name>]
+  opencardev scan    --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
                       --ids <hex,...> (--rx-offset <hex> | --rx-ids <hex,...>) [--yes]
   opencardev read-did --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
                       --ecu <hex> (--rx-offset <hex> | --rx-ids <hex>) --did <hex> [--yes]
@@ -30,6 +31,15 @@ voltage reads battery voltage on pin 16 and sends nothing to an ECU.
 --driver is the J2534 library to load (the i686 DLL on Windows, libopendiag.so on Linux).
 --device is the device name passed to PassThruOpen. IDs are hex, with or without 0x.
 adapters lists J2534 devices from the Windows registry and loads no driver.
+--transport picks the adapter path: j2534 (the default) or elm327. scan and read-did take
+j2534 only.
+With --transport elm327, adapters lists the serial ports with USB ID 1209:D1A6 (OpenDIAG)
+and their USB interface number, and opens no port. Interface 0 is the protocol port. Other
+interfaces are not the protocol port, and the firmware console is one of them.
+With --transport elm327, voltage opens --port (or the one OpenDIAG port on interface 0 when
+--port is left out), requires ATI to answer ELM327, then runs the read-only queries ATI, AT@1,
+ATDP, ATDPN and ATRV. It prints the raw ATRV reply and its conversion. ATRV is the adapter's
+own reading, not a verdict on the vehicle battery. It writes nothing else.
 
 Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
 
@@ -37,10 +47,31 @@ Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
 pub enum Command {
     Version,
     Help,
+    /// `adapters` over J2534: the registry listing.
     Adapters,
+    /// `adapters --transport elm327`: the OpenDIAG serial port listing. Opens nothing.
+    Elm327Adapters,
     Voltage(DriverArgs),
+    /// `voltage --transport elm327`.
+    Elm327Voltage(Elm327Args),
     Scan(ScanArgs),
     ReadDid(ReadDidArgs),
+}
+
+/// Which adapter path a command takes (`--transport`). J2534 is the default, so a
+/// command line written before the flag existed means what it always meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKind {
+    J2534,
+    Elm327,
+}
+
+/// The serial port for the ELM327 transport.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elm327Args {
+    /// `--port`. `None` means: use the one listed OpenDIAG port on USB interface 0, or
+    /// refuse when there is not exactly one.
+    pub port: Option<String>,
 }
 
 /// The J2534 library and the device name to open.
@@ -128,10 +159,30 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
     match command.as_str() {
         "--version" => no_options(rest).map(|()| Command::Version),
         "--help" | "-h" | "help" => no_options(rest).map(|()| Command::Help),
-        "adapters" => no_options(rest).map(|()| Command::Adapters),
+        "adapters" => {
+            let options = Options::parse(rest, &["--transport"], &[])?;
+            match transport_kind(&options)? {
+                TransportKind::J2534 => Ok(Command::Adapters),
+                TransportKind::Elm327 => Ok(Command::Elm327Adapters),
+            }
+        }
         "voltage" => {
-            let options = Options::parse(rest, &["--driver", "--device"], &[])?;
-            Ok(Command::Voltage(driver_args(&options)?))
+            let options = Options::parse(
+                rest,
+                &["--driver", "--device", "--transport", "--port"],
+                &[],
+            )?;
+            match transport_kind(&options)? {
+                TransportKind::J2534 => {
+                    refuse_flag(&options, "--port", "elm327")?;
+                    Ok(Command::Voltage(driver_args(&options)?))
+                }
+                TransportKind::Elm327 => {
+                    refuse_flag(&options, "--driver", "j2534")?;
+                    refuse_flag(&options, "--device", "j2534")?;
+                    Ok(Command::Elm327Voltage(elm327_args(&options)))
+                }
+            }
         }
         "scan" => {
             let options = Options::parse(
@@ -207,6 +258,34 @@ fn driver_args(options: &Options) -> Result<DriverArgs, Failure> {
         driver: options.required("--driver")?.to_owned(),
         device: options.required("--device")?.to_owned(),
     })
+}
+
+/// `--transport`, defaulting to J2534. An unknown value is refused, never guessed.
+fn transport_kind(options: &Options) -> Result<TransportKind, Failure> {
+    match options.value("--transport") {
+        None | Some("j2534") => Ok(TransportKind::J2534),
+        Some("elm327") => Ok(TransportKind::Elm327),
+        Some(other) => Err(usage(format!(
+            "--transport takes j2534 or elm327, not `{other}`"
+        ))),
+    }
+}
+
+/// Refuses a flag that belongs to the other transport, so a command line never
+/// silently ignores part of what the user typed.
+fn refuse_flag(options: &Options, flag: &str, belongs_to: &str) -> Result<(), Failure> {
+    if options.value(flag).is_some() {
+        return Err(usage(format!(
+            "{flag} is only for --transport {belongs_to}"
+        )));
+    }
+    Ok(())
+}
+
+fn elm327_args(options: &Options) -> Elm327Args {
+    Elm327Args {
+        port: options.value("--port").map(str::to_owned),
+    }
 }
 
 fn bus_args(options: &Options) -> Result<BusArgs, Failure> {
@@ -688,5 +767,120 @@ mod tests {
                 .expect_err("option")
                 .is_usage()
         );
+    }
+
+    /// SIMULATED (parsing only). Without `--transport` the J2534 path is taken, so a
+    /// command line written before the flag existed parses as it always did.
+    #[test]
+    fn transport_defaults_to_j2534() {
+        assert_eq!(parse(&words("adapters")), Ok(Command::Adapters));
+        assert_eq!(
+            parse(&words("adapters --transport j2534")),
+            Ok(Command::Adapters)
+        );
+        let plain = parse(&words(&format!("voltage {DRIVER}"))).expect("voltage");
+        let named = parse(&words(&format!("voltage {DRIVER} --transport j2534"))).expect("named");
+        assert_eq!(plain, named);
+        assert!(matches!(plain, Command::Voltage(_)));
+    }
+
+    /// SIMULATED (parsing only). `--port` is optional for ELM327: left out, the port is
+    /// chosen later, and only when exactly one OpenDIAG protocol port is listed.
+    #[test]
+    fn elm327_voltage_takes_an_optional_port() {
+        assert_eq!(
+            parse(&words("voltage --transport elm327")),
+            Ok(Command::Elm327Voltage(Elm327Args { port: None }))
+        );
+        assert_eq!(
+            parse(&words("voltage --transport elm327 --port COM5")),
+            Ok(Command::Elm327Voltage(Elm327Args {
+                port: Some("COM5".to_owned())
+            }))
+        );
+    }
+
+    /// SIMULATED (parsing only). `--port` without the ELM327 transport is refused, not
+    /// ignored, so it cannot be mistaken for a J2534 device choice.
+    #[test]
+    fn port_without_the_elm327_transport_is_refused() {
+        let line = words(&format!("voltage {DRIVER} --port COM5"));
+        let failure = parse(&line).expect_err("port on j2534");
+        assert!(failure.is_usage());
+        assert!(failure.to_string().contains("--port"), "{failure}");
+        let alone = parse(&words("voltage --port COM5")).expect_err("port alone");
+        assert!(alone.is_usage());
+    }
+
+    /// SIMULATED (parsing only). The J2534 flags are refused on the ELM327 transport.
+    #[test]
+    fn elm327_voltage_refuses_the_j2534_flags() {
+        for line in [
+            "voltage --transport elm327 --driver x.dll",
+            "voltage --transport elm327 --device OpenDIAG",
+            "voltage --transport elm327 --port COM5 --driver x.dll --device d",
+        ] {
+            assert!(parse(&words(line)).expect_err(line).is_usage(), "{line}");
+        }
+    }
+
+    /// SIMULATED (parsing only). An unknown transport is a usage error, never a guess.
+    #[test]
+    fn an_unknown_transport_is_refused() {
+        for line in [
+            "voltage --transport serial --port COM5",
+            "voltage --transport ELM327 --port COM5",
+            "adapters --transport bluetooth",
+        ] {
+            let failure = parse(&words(line)).expect_err(line);
+            assert!(failure.is_usage(), "{line}");
+            assert!(failure.to_string().contains("--transport"), "{failure}");
+        }
+        let missing = parse(&words("voltage --transport")).expect_err("no value");
+        assert!(missing.is_usage());
+    }
+
+    /// SIMULATED (parsing only). `adapters --transport elm327` lists ports and takes no
+    /// port name, because listing opens nothing.
+    #[test]
+    fn elm327_adapters_takes_no_port() {
+        assert_eq!(
+            parse(&words("adapters --transport elm327")),
+            Ok(Command::Elm327Adapters)
+        );
+        assert!(
+            parse(&words("adapters --transport elm327 --port COM5"))
+                .expect_err("port")
+                .is_usage()
+        );
+    }
+
+    /// SIMULATED (parsing only). `scan` and `read-did` stay on J2534 in this slice (D5):
+    /// `--transport` and `--port` are unknown options for them.
+    #[test]
+    fn scan_and_read_did_do_not_take_a_transport() {
+        let scan = scan_line("--transport elm327");
+        assert!(parse(&scan).expect_err("scan").is_usage());
+        let read_did = words(&format!(
+            "read-did {DRIVER} {BUS} --ecu 7E0 --rx-offset 8 --did F190 --port COM5"
+        ));
+        assert!(parse(&read_did).expect_err("read-did").is_usage());
+    }
+
+    /// SIMULATED (text only). The usage names the transport flag, the port flag, the
+    /// 1209:D1A6 filter and that ATRV is not a battery verdict.
+    #[test]
+    fn usage_describes_the_elm327_transport() {
+        for text in [
+            "--transport <j2534|elm327>",
+            "--port <name>",
+            "1209:D1A6",
+            "interface 0",
+            "raw ATRV reply",
+            "not a verdict",
+            "opens no port",
+        ] {
+            assert!(USAGE.contains(text), "USAGE lacks {text}");
+        }
     }
 }
