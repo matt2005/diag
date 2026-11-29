@@ -35,6 +35,7 @@
 //! | the stream reported a disconnect | `Transport { Disconnected }`, passed through; later calls fail the same way without writing |
 //! | any other stream error | passed through (desynced) |
 //! | the drain after a desync found no prompt | `Protocol` ("did not resynchronise") |
+//! | a bus request answered with only `SEARCHING...` and then `?` | `Protocol` ([`NO_ECU_REPLY`](crate::elm327::NO_ECU_REPLY)); what `?` means there is not established |
 //! | an adapter status line (`?`, `CAN ERROR`, ...) | `Adapter { code: 0, description: <the line> }` |
 //! | a malformed or truncated reply | `Protocol` |
 //! | `ATDPN` other than 6 after a successful exchange | `Adapter { code: 0, description: <number and ATDP text> }`, kept for later sends |
@@ -55,7 +56,9 @@ use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponde
 
 use super::command::{BusRequest, Command, Header, MAX_REQUEST_BYTES, squash};
 use super::profile::elm327_capabilities;
-use super::reply::{ProtocolCheck, assemble, check_protocol_number, status_error};
+use super::reply::{
+    ProtocolCheck, check_protocol_number, is_searching, request_messages, status_error,
+};
 
 /// The 11-bit functional request ID, the ELM327's default header.
 const FUNCTIONAL_ID: u32 = 0x7DF;
@@ -221,8 +224,23 @@ impl<S: ByteStream> Elm327Transport<S> {
     }
 
     /// Writes one command and returns its reply lines, without the echo and
-    /// `SEARCHING...`. The only path to `ByteStream::write` apart from the resync CR.
+    /// `SEARCHING...`.
     fn exec(&mut self, command: &Command, wait: Duration) -> Result<Vec<String>, CoreError> {
+        Ok(self
+            .exec_searching(command, wait)?
+            .into_iter()
+            .filter(|line| !is_searching(line))
+            .collect())
+    }
+
+    /// As `exec`, with `SEARCHING...` kept, so a bus request can tell a `?` after a
+    /// search from a bare one. The only path to `ByteStream::write` apart from the
+    /// resync CR.
+    fn exec_searching(
+        &mut self,
+        command: &Command,
+        wait: Duration,
+    ) -> Result<Vec<String>, CoreError> {
         if self.lost {
             return Err(disconnected());
         }
@@ -268,7 +286,7 @@ impl<S: ByteStream> Elm327Transport<S> {
     }
 
     /// Waits for the next `>` and returns the reply's lines, minus the echo of
-    /// `echo` and `SEARCHING...`.
+    /// `echo`.
     fn read_reply(&mut self, echo: &str, wait: Duration) -> Result<Vec<String>, CoreError> {
         let echo = squash(echo);
         let start = Instant::now();
@@ -300,7 +318,7 @@ impl<S: ByteStream> Elm327Transport<S> {
             if let Some(lines) = self.framer.next_reply() {
                 return Ok(lines
                     .into_iter()
-                    .filter(|line| squash(line) != echo && !line.starts_with("SEARCHING"))
+                    .filter(|line| squash(line) != echo)
                     .collect());
             }
         }
@@ -385,8 +403,8 @@ impl<S: ByteStream> Elm327Transport<S> {
         if self.header != Some(id) {
             self.point_header(header)?;
         }
-        let lines = self.exec(&request, wait.min(MAX_REPLY_WAIT))?;
-        let messages = assemble(&lines)?;
+        let lines = self.exec_searching(&request, wait.min(MAX_REPLY_WAIT))?;
+        let messages = request_messages(&lines)?;
         if !messages.is_empty() && !self.protocol_verified {
             self.verify_protocol()?;
         }
@@ -1000,7 +1018,8 @@ mod tests {
         assert_eq!(received(&mut transport), None);
     }
 
-    /// SIMULATED. Each status line is an adapter error carrying the line.
+    /// SIMULATED. Each status line is an adapter error carrying the line. `?` after
+    /// `SEARCHING...` is the no-ECU-reply case, tested on its own below.
     #[test]
     fn each_adapter_status_line_is_an_error() {
         for line in [
@@ -1010,7 +1029,6 @@ mod tests {
             "BUFFER FULL",
             "STOPPED",
             "<DATA ERROR",
-            "?",
             "ACT ALERT",
             "LV RESET",
             "BUS INIT: ...ERROR",
@@ -1490,5 +1508,72 @@ mod tests {
         );
         // The replies were consumed by the call, not queued for `receive`.
         assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+    }
+
+    fn all_responders() -> Vec<FunctionalResponder> {
+        (0..8)
+            .map(|n| FunctionalResponder {
+                response_id: 0x7E8 + n,
+                flow_control_id: 0x7E0 + n,
+            })
+            .collect()
+    }
+
+    /// SIMULATED. The bench reply shape of step 6 (`SEARCHING...`, then `?`), written
+    /// by hand: a functional request and a bus request both return the named
+    /// `NO_ECU_REPLY`, not the adapter's refusal, with nothing queued and no `ATDPN`.
+    #[test]
+    fn searching_then_question_mark_is_the_no_ecu_reply() {
+        let no_ecu = CoreError::Protocol {
+            what: crate::elm327::NO_ECU_REPLY,
+        };
+        let stream = adapter().then(OK).then("SEARCHING...\r?\r\r>");
+        let mut transport = connected(&stream);
+        let wait = TIMING.reply_wait;
+        let got =
+            transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &all_responders(), wait);
+        assert_eq!(got, Err(no_ecu.clone()));
+        assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+        assert_eq!(after_connect(&stream), vec!["ATSH7DF\r", "0100\r"]);
+
+        let stream = adapter().then(OK).then("22F190\rSEARCHING...\r?\r\r>");
+        let mut transport = connected(&stream);
+        assert_eq!(transport.send(&DID_REQUEST), Err(no_ecu));
+        assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+        assert_eq!(after_connect(&stream), vec!["ATSH7E0\r", "22F190\r"]);
+    }
+
+    /// SIMULATED. A `?` with no `SEARCHING...` before it is still the adapter's
+    /// refusal, for a functional request and a bus request.
+    #[test]
+    fn a_bare_question_mark_is_still_an_adapter_error() {
+        let refused = CoreError::Adapter {
+            code: 0,
+            description: "?".to_owned(),
+        };
+        let stream = adapter().then(OK).then("?\r\r>");
+        let mut transport = connected(&stream);
+        let wait = TIMING.reply_wait;
+        let got =
+            transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &all_responders(), wait);
+        assert_eq!(got, Err(refused.clone()));
+
+        let stream = adapter().then(OK).then("?\r\r>");
+        let mut transport = connected(&stream);
+        assert_eq!(transport.send(&DID_REQUEST), Err(refused));
+        assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+    }
+
+    /// SIMULATED. `SEARCHING...` then `NO DATA` is still no frames: `Ok` and empty.
+    #[test]
+    fn searching_then_no_data_is_still_no_frames() {
+        let stream = adapter().then(OK).then("SEARCHING...\rNO DATA\r\r>");
+        let mut transport = connected(&stream);
+        let wait = TIMING.reply_wait;
+        let got =
+            transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &all_responders(), wait);
+        assert_eq!(got, Ok(Vec::new()));
+        assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+        assert_eq!(after_connect(&stream), vec!["ATSH7DF\r", "0100\r"]);
     }
 }

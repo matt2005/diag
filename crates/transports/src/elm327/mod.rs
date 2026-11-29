@@ -26,6 +26,7 @@ mod testing;
 pub use command::{BusRequest, Command, Header, MAX_REQUEST_BYTES};
 pub use opencardev_elm327::{AdapterInfo, ByteStream};
 pub use profile::elm327_capabilities;
+pub use reply::NO_ECU_REPLY;
 pub use serial::{
     DEFAULT_SETTLE, Elm327Port, IdentifiedPort, OPENDIAG_USB_PID, OPENDIAG_USB_VID,
     PROTOCOL_INTERFACE, PortDescription, PortRole, PortSelection, SelectionKind, SerialError,

@@ -16,6 +16,17 @@ use super::command::{is_hex, squash};
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
 
+/// The `CoreError::Protocol` text for a bus request whose whole reply was
+/// `SEARCHING...` and then `?`. It states what was seen and nothing more: what the
+/// adapter means by `?` after a search is not established, so this does not say that
+/// no ECU is connected. A `?` without a search before it stays an `Adapter` error.
+pub const NO_ECU_REPLY: &str = "the adapter searched and sent ? with no ECU reply";
+
+/// `SEARCHING...`, which AUTO sends before the reply to its first bus request.
+pub(crate) fn is_searching(line: &str) -> bool {
+    line.starts_with("SEARCHING")
+}
+
 /// An adapter status line that ends the exchange with an error, or `None` for any
 /// other line. `SEARCHING...` is not one: it comes before a reply and is removed with
 /// the echo. The shared `adapter_error` predates `ACT ALERT` and `LV RESET`; they are
@@ -172,6 +183,26 @@ pub(crate) fn assemble(lines: &[String]) -> Result<Vec<(u32, Vec<u8>)>, CoreErro
     Ok(messages)
 }
 
+/// The messages of a bus request's reply, whose lines still include `SEARCHING...`.
+/// Exactly one or more `SEARCHING...` lines and then `?`, with nothing else, is
+/// `NO_ECU_REPLY`. Any other reply has its `SEARCHING...` lines removed and goes to
+/// `assemble`, so a bare `?` is still the adapter's refusal.
+pub(crate) fn request_messages(lines: &[String]) -> Result<Vec<(u32, Vec<u8>)>, CoreError> {
+    if let Some((last, before)) = lines.split_last()
+        && last == "?"
+        && !before.is_empty()
+        && before.iter().all(|line| is_searching(line))
+    {
+        return Err(CoreError::Protocol { what: NO_ECU_REPLY });
+    }
+    let rest: Vec<String> = lines
+        .iter()
+        .filter(|line| !is_searching(line))
+        .cloned()
+        .collect();
+    assemble(&rest)
+}
+
 /// What an `ATDPN` reply says about the bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProtocolCheck {
@@ -288,6 +319,52 @@ mod tests {
                 "{reply:?}"
             );
         }
+    }
+
+    /// SIMULATED: hand-written reply lines.
+    #[test]
+    fn searching_then_question_mark_alone_is_the_no_ecu_reply() {
+        for reply in [
+            &["SEARCHING...", "?"][..],
+            &["SEARCHING...", "SEARCHING...", "?"][..],
+        ] {
+            assert_eq!(
+                request_messages(&lines(reply)),
+                Err(CoreError::Protocol { what: NO_ECU_REPLY }),
+                "{reply:?}"
+            );
+        }
+    }
+
+    /// SIMULATED: hand-written reply lines. Without a search first, or with anything
+    /// else in the reply, `?` is the adapter's refusal as before.
+    #[test]
+    fn a_question_mark_without_a_search_or_with_other_lines_is_an_adapter_error() {
+        let refused = Err(CoreError::Adapter {
+            code: 0,
+            description: "?".to_owned(),
+        });
+        for reply in [
+            &["?"][..],
+            &["?", "SEARCHING..."][..],
+            &["SEARCHING...", "BUS INIT: ...OK", "?"][..],
+            &["SEARCHING...", "?", "?"][..],
+        ] {
+            assert_eq!(request_messages(&lines(reply)), refused, "{reply:?}");
+        }
+    }
+
+    /// SIMULATED: hand-written reply lines.
+    #[test]
+    fn searching_then_no_data_or_frames_is_read_as_before() {
+        assert_eq!(
+            request_messages(&lines(&["SEARCHING...", "NO DATA"])),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            request_messages(&lines(&["SEARCHING...", "7E8 06 41 00 BE 3E A8 13"])),
+            Ok(vec![(0x7E8, vec![0x41, 0x00, 0xBE, 0x3E, 0xA8, 0x13])])
+        );
     }
 
     /// SIMULATED: hand-written reply lines.
