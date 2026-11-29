@@ -3,7 +3,8 @@
 Evidence for OD-6 (`docs/plan-opencardev-diag.md`). Each row is one device on one transport, measured on the bench.
 Values are what the device reported. They are not taken from the clone label or the product name.
 
-Evidence kind for every row: **real hardware, bench, no vehicle, no ECU on the bus.**
+Evidence kind for every row of the matrix below: **real hardware, bench, no vehicle, no ECU on the bus.** The Phase 9
+section at the end labels each of its rows separately (simulated, host, bench, vehicle).
 
 ## Commands sent
 
@@ -65,3 +66,24 @@ Notes:
   data cannot show the cause. Do not treat it as a firmware result.
 - This row does not change the bench rows above. Its purpose is to record a BLE session that the phone app had, for later
   comparison.
+
+## Phase 9: desktop ELM327 transport
+
+Evidence for the Rust desktop path (`crates/transports` ELM327 transport, serial backend, and the `opendiag` CLI), as of
+2026-11-29. Each row has its own evidence kind. The bench row on 2026-11-21 above (COM5, Python) is unchanged.
+
+| Evidence kind | What | Result | Date |
+|---|---|---|---|
+| Simulated and host | Transport, serial backend and CLI, built and tested against simulated byte streams. Gate: 695 tests (commits `110c047`, `9e72b54`, `972bc81`, `a43f2eb`). No hardware was used by these tests. | Passed. Says nothing about electrical behaviour, timing or adapter compatibility. | 2026-11-29 |
+| Bench, no vehicle | Rust path on COM5: `opendiag voltage --transport elm327 --port COM5`, first attempts | **Refused before any setup command:** "the port did not answer ATI with a prompt; not an ELM327 protocol port". One `ATI` per attempt. Superseded by the row below. | 2026-11-29 |
+| Bench, no vehicle | Rust path on COM5, after the DCB fix (`a43f2eb`): `opendiag voltage --transport elm327 --port COM5` | **Passed**, with one recorded difference. `ATI` `ELM327 v2.3`, `ATDP` `AUTO`, `ATDPN` `0`, `ATRV` `0.3V`, all matching the 2026-11-21 row. `AT@1` `Maximus64 OpenDiag (v1.0.5)` differs from the 2026-11-21 `Maximus64 OpenDiag (v1.0.4-36-g2be0495-dirty)`; the firmware build string changed, and this is recorded rather than judged. Five read-only commands and the transport's connect setup (`ATE0`, `ATH1`, `ATS1`). No other command. | 2026-11-29 |
+| Vehicle | none | Not run. | not measured |
+
+Notes:
+- **Cause of the refusal, found.** On Windows, `serialport` raises DTR and RTS with `EscapeCommFunction`. On this
+  adapter under usbser.sys those calls do not bring up the firmware's USB data link, so `ATI` goes unanswered. Setting
+  the same lines through the port's DCB (`SetCommState`, as .NET and pyserial do) gets the answer at once. Observed in
+  replayed Win32 calls (bench, 2026-11-29). Why the escape calls fail is not established.
+- The adapter dropped off USB for a while during that session. The cause is not known.
+- The 2026-11-21 Python run on the same COM5 did get `ATI` answered (`ELM327 v2.3`). The Rust path now matches it.
+- BLE and classic Bluetooth stay parked (OD-6). The clone ELM327 v1.5 and the serial v1.3 are still not measured.

@@ -24,6 +24,9 @@ sections that the spine previously carried.
 - Phase 7 and Phase 8 code exists (written 2026-11-19, found and reconciled 2026-11-21): the preflight framework in
   `crates/core` and the `opencardev` binary in `crates/cli`. Its tests pass in the 2026-11-22 gate (Linux, host only).
   The CLI has not been run against a real driver or adapter. A loopback test against the firmware peer (simulated) exists as of 2026-11-22 (Phase 8).
+- Phase 9 (ELM327 transport) is not done (2026-11-29). Host steps 1 to 4 are committed with simulated evidence
+  (gate 695 tests). The bench identity read (step 5) passes on COM5 after the Windows DCB fix, with one recorded
+  firmware-string difference. Steps 6 and 7 are not run. See Phase 9 below.
 - No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
 - Committed locally on `feat/initial-workspace` (no remote yet, so nothing is pushed). The Android work is in nine commits from `e291c7c` to `8638cc5`.
 
@@ -207,6 +210,20 @@ driver or an adapter.
 
 Serial, BLE, and classic Bluetooth on desktop. OD-6 is narrowed on 2026-11-28 to the OpenDIAG adapter only: the
 clone and serial v1.3 rows are parked, and the OpenDIAG USB CDC row is already measured. The BLE row is parked too.
+
+Status (2026-11-29): **not done.** Detailed plan: `plans/2026-11-28-phase-9-elm327-transport.md`.
+
+- Host steps 1 to 4 are complete and committed (`110c047`, `9e72b54`, `972bc81`): the ELM327 transport, the serial
+  backend, and the CLI path. Evidence is simulated streams only, gate 695 tests. No hardware was used by the tests.
+- Step 8 (documentation) is complete: this section, `docs/elm327-capability-matrix.md`, and the crate doc.
+- Step 5 (bench identity read) **passes** on COM5 (2026-11-29, commit `a43f2eb` and the identity-print change). `ATI`,
+  `ATDP`, `ATDPN` and `ATRV` match the 2026-11-21 row. `AT@1` differs in its firmware build string (`v1.0.5` now,
+  `v1.0.4-36-g2be0495-dirty` then); the difference is recorded, not judged. The first attempts were refused because on
+  Windows `serialport` set DTR and RTS with `EscapeCommFunction`, which this adapter did not act on. The fix sets them
+  through the DCB.
+- Steps 6 and 7 have not been run. Phase 9 is not marked done until they are decided.
+- Not claimed: BLE, classic Bluetooth, clone v1.5, serial v1.3, any real ECU, any vehicle, any write service.
+  BLE and classic Bluetooth stay parked (OD-6).
 
 ### Phase 10 — OpenDIAG firmware transport
 
