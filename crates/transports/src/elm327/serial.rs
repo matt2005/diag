@@ -13,7 +13,8 @@
 //! as its default, and step 5 checks it on this path. The input is cleared after the
 //! settle, not before, so whatever the firmware sent while the lines came up is never
 //! read as the first reply. Dropping the stream clears DTR and RTS, best effort; a
-//! stream whose open sequence failed is dropped the same way.
+//! stream whose open sequence failed is dropped the same way. On Windows DTR and RTS
+//! are set through the port's DCB, not `EscapeCommFunction` (see the `COMPort` impl).
 //!
 //! Port selection. The OpenDIAG adapter is USB 1209:D1A6 with two CDC ports. The first,
 //! USB interface 0, carries protocol traffic; the second (interface 2) is the firmware
@@ -178,9 +179,9 @@ fn transport(reason: TransportReason) -> CoreError {
     CoreError::Transport { reason }
 }
 
-/// The calls [`SerialStream`] makes on a port. The real port is a
-/// `Box<dyn serialport::SerialPort>`; the seam lets the open sequence, the drop and the
-/// error mapping be tested with a simulated port.
+/// The calls [`SerialStream`] makes on a port. The real port is a `serialport::COMPort`
+/// on Windows and a `Box<dyn serialport::SerialPort>` elsewhere; the seam lets the open
+/// sequence, the drop and the error mapping be tested with a simulated port.
 pub trait SerialLine: Send {
     fn write_data_terminal_ready(&mut self, level: bool) -> serialport::Result<()>;
     fn write_request_to_send(&mut self, level: bool) -> serialport::Result<()>;
@@ -221,9 +222,135 @@ impl SerialLine for Box<dyn SerialPort> {
     }
 }
 
+/// The real port. On Windows it is the `COMPort` itself, so DTR and RTS can be set
+/// through the DCB; elsewhere it is the boxed port.
+#[cfg(windows)]
+type NativePort = serialport::COMPort;
+#[cfg(not(windows))]
+type NativePort = Box<dyn SerialPort>;
+
+/// On Windows, DTR and RTS are set by their DCB control fields (`SetCommState`), as
+/// .NET and pyserial do, not by `EscapeCommFunction` as `serialport` does. On the
+/// OpenDIAG adapter under usbser.sys the escape calls succeed but the firmware never
+/// sees DTR and RTS both set, so it does not bind its data link to USB and `ATI` goes
+/// unanswered (bench, 2026-11-29); the DCB fields reach it.
+#[cfg(windows)]
+impl SerialLine for serialport::COMPort {
+    fn write_data_terminal_ready(&mut self, level: bool) -> serialport::Result<()> {
+        dcb::set_line(self, ControlLine::Dtr, level)
+    }
+
+    fn write_request_to_send(&mut self, level: bool) -> serialport::Result<()> {
+        dcb::set_line(self, ControlLine::Rts, level)
+    }
+
+    fn clear_input(&mut self) -> serialport::Result<()> {
+        SerialPort::clear(self, serialport::ClearBuffer::Input)
+    }
+
+    fn set_timeout(&mut self, timeout: Duration) -> serialport::Result<()> {
+        SerialPort::set_timeout(self, timeout)
+    }
+
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        io::Read::read(self, buffer)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        io::Write::write_all(self, bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::Write::flush(self)
+    }
+}
+
+/// A modem-control output with a two-bit control field in the DCB flags.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy)]
+enum ControlLine {
+    Dtr,
+    Rts,
+}
+
+/// `flags` with `line`'s control field set to ENABLE (1, the line held on) when `level`,
+/// else DISABLE (0, held off). Every other bit is kept. The fields are `fDtrControl`
+/// (bits 4-5) and `fRtsControl` (bits 12-13) of the Win32 DCB.
+#[cfg(any(windows, test))]
+fn with_line_control(flags: u32, line: ControlLine, level: bool) -> u32 {
+    let shift = match line {
+        ControlLine::Dtr => 4,
+        ControlLine::Rts => 12,
+    };
+    (flags & !(0b11 << shift)) | (u32::from(level) << shift)
+}
+
+/// The DCB read and write behind [`ControlLine`] on Windows.
+#[cfg(windows)]
+mod dcb {
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+
+    use super::{ControlLine, with_line_control};
+
+    /// `DCB` from winbase.h. Only `flags` is changed; the rest goes back as read.
+    #[repr(C)]
+    #[derive(Default)]
+    #[allow(dead_code)] // Read and written by the OS; this code touches only `flags`.
+    struct Dcb {
+        length: u32,
+        baud_rate: u32,
+        flags: u32,
+        reserved: u16,
+        xon_lim: u16,
+        xoff_lim: u16,
+        byte_size: u8,
+        parity: u8,
+        stop_bits: u8,
+        xon_char: i8,
+        xoff_char: i8,
+        error_char: i8,
+        eof_char: i8,
+        evt_char: i8,
+        reserved1: u16,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCommState(file: *mut c_void, dcb: *mut Dcb) -> i32;
+        fn SetCommState(file: *mut c_void, dcb: *mut Dcb) -> i32;
+    }
+
+    /// Reads the port's DCB, sets `line`'s control field, and writes it back, which
+    /// also drives the line.
+    pub(super) fn set_line(
+        port: &serialport::COMPort,
+        line: ControlLine,
+        level: bool,
+    ) -> serialport::Result<()> {
+        let handle = port.as_raw_handle();
+        let mut dcb = Dcb {
+            length: size_of::<Dcb>() as u32,
+            ..Dcb::default()
+        };
+        // SAFETY: `handle` is the open COM handle `port` owns, and `dcb` is a DCB whose
+        // length field is set, as both calls require.
+        if unsafe { GetCommState(handle, &mut dcb) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        dcb.flags = with_line_control(dcb.flags, line, level);
+        // SAFETY: as above.
+        if unsafe { SetCommState(handle, &mut dcb) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+
 /// An ELM327 byte stream over a serial port. See the module text for the open
 /// sequence; dropping it clears DTR and RTS.
-pub struct SerialStream<P: SerialLine = Box<dyn SerialPort>> {
+pub struct SerialStream<P: SerialLine = NativePort> {
     port: P,
     /// The timeout the port is set to, so it is changed only when a call needs another.
     /// `None` until this stream has set it.
@@ -235,14 +362,17 @@ impl SerialStream {
     /// Opens `port_name` and runs the open sequence. Writes nothing; the identity
     /// probe is [`open_elm327_port`]'s job.
     pub fn open(port_name: &str, settings: &SerialSettings) -> Result<Self, SerialError> {
-        let port = serialport::new(port_name, settings.baud_rate)
+        let builder = serialport::new(port_name, settings.baud_rate)
             .data_bits(DataBits::Eight)
             .parity(Parity::None)
             .stop_bits(StopBits::One)
             .flow_control(FlowControl::None)
-            .timeout(settings.write_timeout)
-            .open()
-            .map_err(|error| open_error(port_name, &error))?;
+            .timeout(settings.write_timeout);
+        #[cfg(windows)]
+        let port = builder.open_native();
+        #[cfg(not(windows))]
+        let port = builder.open();
+        let port = port.map_err(|error| open_error(port_name, &error))?;
         let detail = format!("serial port {port_name} opened, but its open sequence failed");
         Self::start(port, settings, thread::sleep).map_err(|error| SerialError::new(error, detail))
     }
@@ -1232,5 +1362,24 @@ mod tests {
         let detail = identity_detail(&auto, &error);
         assert_mentions(&detail, "COM5 was refused");
         assert!(!detail.contains("named explicitly"), "{detail}");
+    }
+
+    /// SIMULATED. Setting DTR or RTS through the DCB changes only that line's two-bit
+    /// control field (fDtrControl bits 4-5, fRtsControl bits 12-13), to ENABLE or
+    /// DISABLE. No DCB is read from a port here.
+    #[test]
+    fn line_control_changes_only_its_own_field() {
+        // fBinary, with RTS and DTR both in handshake mode (2), so a stale bit shows.
+        let flags = 0x1 | (0b10 << 4) | (0b10 << 12);
+        let dtr_on = with_line_control(flags, ControlLine::Dtr, true);
+        assert_eq!(dtr_on, 0x1 | (0b01 << 4) | (0b10 << 12));
+        let both_on = with_line_control(dtr_on, ControlLine::Rts, true);
+        assert_eq!(both_on, 0x1011);
+        assert_eq!(with_line_control(both_on, ControlLine::Dtr, false), 0x1001);
+        assert_eq!(with_line_control(both_on, ControlLine::Rts, false), 0x0011);
+        assert_eq!(
+            with_line_control(u32::MAX, ControlLine::Rts, false),
+            !(0b11 << 12)
+        );
     }
 }
