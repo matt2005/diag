@@ -14,8 +14,17 @@ opencardev-core = { path = "../core" }
 opencardev-elm327 = { path = "../elm327" }
 opencardev-link = { path = "../link" }
 libloading = "0.8"
+# The desktop serial backend of the ELM327 transport (Phase 9, D2). Caret minimum 4.10.1:
+# 4.9.0 is the first release that enumerates USB ports on Linux from sysfs without
+# libudev, 4.10.0 is yanked, and Cargo.lock holds the exact version. Default features
+# are off so libudev (and its system library) is never pulled in.
+serialport = { version = "4.10.1", default-features = false }
 
 [features]
+default = ["enumeration"]
+# Lists serial ports by USB VID, PID and interface number (`list_elm327_ports`). Needs
+# no system library: Windows reads the SetupAPI hardware ID, Linux reads sysfs.
+enumeration = ["serialport/usbportinfo-interface"]
 # Runs the Phase 2 test against a real driver library and its loopback peer.
 # Needs OPENCARDEV_J2534_DRIVER; see tools/docker/driver-loopback.sh.
 driver-loopback = []
