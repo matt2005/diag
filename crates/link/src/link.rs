@@ -15,7 +15,7 @@ use opencardev_core::{
 };
 
 use crate::isotp::{
-    FlowStatus, MAX_ESCAPED_MESSAGE, Pdu, consecutive_data, encode_consecutive_frame_addressed,
+    FlowStatus, Pdu, consecutive_data, encode_consecutive_frame_addressed,
     encode_first_frame_addressed, encode_flow_control_addressed, encode_single_frame_addressed,
     first_frame_data, parse_addressed, single_frame_max, st_min_duration,
 };
@@ -76,6 +76,10 @@ fn refuse_padding_error(frame: &Frame) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The refusal text for a message over `MAX_ESCAPED_MESSAGE` bytes. `CoreError` takes a
+/// `&'static str`, so the number is written out; a test checks it against the constant.
+const OVERSIZED_MESSAGE: &str = "ISO-TP messages over 4294967295 bytes";
+
 /// Refuses empty messages and messages longer than the escaped 32-bit length can carry.
 fn check_send_length(length: usize) -> Result<(), CoreError> {
     if length == 0 {
@@ -83,9 +87,12 @@ fn check_send_length(length: usize) -> Result<(), CoreError> {
             what: "empty ISO-TP message",
         });
     }
-    if length > MAX_ESCAPED_MESSAGE {
+    // Same as `length > MAX_ESCAPED_MESSAGE` (which is `u32::MAX`), written as a
+    // conversion so it stays valid where usize is 32 bits: there every length fits, and
+    // a direct comparison is always false (clippy::absurd_extreme_comparisons).
+    if u32::try_from(length).is_err() {
         return Err(CoreError::Unsupported {
-            capability: "ISO-TP messages over 4294967295 bytes",
+            capability: OVERSIZED_MESSAGE,
         });
     }
     Ok(())
@@ -687,7 +694,8 @@ mod tests {
 
     use super::*;
     use crate::isotp::{
-        MAX_MESSAGE, encode_consecutive_frame, encode_first_frame, encode_flow_control,
+        MAX_ESCAPED_MESSAGE, MAX_MESSAGE, encode_consecutive_frame, encode_first_frame,
+        encode_flow_control,
     };
 
     const TX: u32 = 0x7E0;
@@ -965,11 +973,19 @@ mod tests {
             check_send_length(0),
             Err(CoreError::InvalidArgument { .. })
         ));
+        // Only a target with a usize wider than 32 bits can describe a longer message.
         #[cfg(target_pointer_width = "64")]
-        assert!(matches!(
+        assert_eq!(
             check_send_length(MAX_ESCAPED_MESSAGE + 1),
-            Err(CoreError::Unsupported { .. })
-        ));
+            Err(CoreError::Unsupported {
+                capability: OVERSIZED_MESSAGE,
+            })
+        );
+        assert_eq!(MAX_ESCAPED_MESSAGE as u64, u64::from(u32::MAX));
+        assert_eq!(
+            OVERSIZED_MESSAGE,
+            format!("ISO-TP messages over {MAX_ESCAPED_MESSAGE} bytes")
+        );
     }
 
     #[test]
