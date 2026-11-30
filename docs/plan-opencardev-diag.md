@@ -241,10 +241,17 @@ USB CDC and BLE. The firmware speaks two front-ends on its link: ELM327 and J253
 RPC directly). Speaking the RPC directly means tracking `J2534_PROTOCOL_REVISION`, which the driver checks for an
 exact match. OD-12 is settled (through the J2534 driver). Detailed plan: `plans/2026-11-29-phase-10-firmware-transport.md`.
 
-Status (2026-11-30): **not done.** Steps 1 to 4 are host-only. Step 1 (identity gate, `opendiag_fw`) is `9e0b588`
-and step 2 (CLI) is `0e6cd79`, both simulated. Step 3 (loopback against the real driver and the firmware peers) is
-emulator evidence, not hardware. Step 4 is these docs. Steps 5 to 7 (bench) are being run and are not yet recorded.
-Phase 10 is not marked done until steps 5 and 6 are recorded. BLE is deferred (10-B).
+Status (2026-11-30): **Phase 10-A is done.** Steps 1 to 7 have run and passed their exits. Step 1 (identity gate,
+`opendiag_fw`) is `9e0b588` and step 2 (CLI) is `0e6cd79`, both simulated (step 2 also emulator). Step 3 (loopback
+against the real v1.0.5 driver and the firmware and mock peers, `9a1408c`) is emulator evidence, not hardware. Step 4
+is the docs, `1b3678a`. Steps 5 to 7 are bench (real adapter, no vehicle): the adapter identified as OpenDIAG at wire 3
+(firmware "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset") and pin 16 read 313 mV on Windows USB CDC (step 5) and
+again on Linux USB CDC (step 7); a 10 s receive-only raw CAN run at 500 kbit/s saw 0 frames and no driver error (step 6).
+The 313 mV matches the Phase 3 reading and is not a vehicle battery reading. Zero frames is expected with no vehicle and
+is not evidence that the CAN path works. Logs are under `build/docker/phase10-bench/` and
+`build/docker/phase10-linux-bench/`. Not verified: any vehicle or ECU result, CAN receive on hardware, the electrical
+accuracy of the 313 mV reading, and the Windows i686 build of the transports test. BLE (10-B) is deferred (D8) and
+untested on hardware.
 
 Usage: the driver's data port is USB interface 00, the first CDC port, which carries protocol traffic. The CLI reads
 `OPENDIAG_DRIVER_CONFIG` only as the driver does: the CLI neither reads nor sets it (D5). `voltage`, `scan` and
