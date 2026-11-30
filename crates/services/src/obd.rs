@@ -24,7 +24,7 @@
 use opencardev_core::CoreError;
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder, MessageLink};
 
-use crate::exchange::{NEGATIVE_RESPONSE, RESPONSE_PENDING, Timing, exchange};
+use crate::exchange::{NEGATIVE_RESPONSE, Timing, exchange, receive_response};
 
 const MODE_CURRENT_DATA: u8 = 0x01;
 const MODE_FREEZE_FRAME: u8 = 0x02;
@@ -373,28 +373,21 @@ pub fn vin(link: &mut dyn MessageLink, timing: Timing) -> Result<String, CoreErr
     Ok(vin.iter().map(|&byte| char::from(byte)).collect())
 }
 
-/// Receives the next mode 09 PID 02 message and returns the bytes after its echo.
-/// Messages that answer something else are skipped, as `exchange` does. Silence before
-/// the count is reached means fewer messages arrived than the first one announced.
+/// Receives the next mode 09 PID 02 message and returns the bytes after its echo. It
+/// sends nothing: messages 2 to `count` follow the one request `vin` sent. The wait is
+/// `receive_response`'s, so response-pending extends it to `p2_star`, one deadline bounds
+/// each message, and a negative response is a typed error. Messages for another mode are
+/// skipped; a mode 09 reply for another PID is a Protocol error, as for the first
+/// message. Silence, or too many pending replies, before the count is reached means
+/// fewer messages arrived than the first one announced.
 fn next_vin_message(link: &mut dyn MessageLink, timing: Timing) -> Result<Vec<u8>, CoreError> {
-    let positive = MODE_VEHICLE_INFO + 0x40;
-    loop {
-        let Some(reply) = link.receive(timing.p2)? else {
-            return Err(CoreError::Protocol {
-                what: "OBD VIN reply has fewer messages than its count",
-            });
-        };
-        match reply.as_slice() {
-            [NEGATIVE_RESPONSE, MODE_VEHICLE_INFO, code, ..] if *code != RESPONSE_PENDING => {
-                return Err(CoreError::NegativeResponse {
-                    service: MODE_VEHICLE_INFO,
-                    code: *code,
-                });
-            }
-            [first, VIN_PID, rest @ ..] if *first == positive => return Ok(rest.to_vec()),
-            _ => {}
-        }
-    }
+    let reply = receive_response(link, MODE_VEHICLE_INFO, timing).map_err(|error| match error {
+        CoreError::Timeout => CoreError::Protocol {
+            what: "OBD VIN reply has fewer messages than its count",
+        },
+        other => other,
+    })?;
+    Ok(check_echo(&reply, MODE_VEHICLE_INFO, &[VIN_PID])?.to_vec())
 }
 
 /// The calibration ID (mode 09, PID 0x04). Returns the raw data: the count byte,
@@ -499,10 +492,11 @@ fn word(data: &[u8]) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::time::Duration;
 
     use super::*;
-    use crate::exchange::testing::ScriptedLink;
+    use crate::exchange::testing::{RecordingLink, ScriptedLink};
 
     /// Modes that a read-only client may send (SAE J1979). Mode 04 and mode 08 are not
     /// here.
@@ -959,6 +953,113 @@ mod tests {
             Err(CoreError::NegativeResponse {
                 service: 0x09,
                 code: 0x12,
+            })
+        );
+    }
+
+    #[test]
+    fn vin_follow_up_pending_is_waited_for() {
+        let mut link = ScriptedLink::with_replies(&[
+            &[
+                0x49, 0x02, 0x02, b'1', b'H', b'G', b'C', b'M', b'8', b'2', b'6', b'3', b'3', b'A',
+                b'0',
+            ],
+            &[0x7F, 0x09, 0x78],
+            &[0x49, 0x02, 0x02, b'0', b'4', b'3', b'5', b'2'],
+        ]);
+        assert_eq!(
+            vin(&mut link, Timing::default()),
+            Ok("1HGCM82633A004352".to_string())
+        );
+        assert_eq!(link.sent, vec![vec![0x09, 0x02]]);
+    }
+
+    #[test]
+    fn vin_follow_up_pending_waits_p2_star() {
+        let timing = Timing {
+            p2: Duration::from_millis(50),
+            p2_star: Duration::from_millis(5000),
+            max_pending: 2,
+        };
+        let mut link = RecordingLink {
+            replies: VecDeque::from([
+                vec![0x49, 0x02, 0x02, 0x00, 0x00, 0x00, b'1'],
+                vec![0x7F, 0x09, 0x78],
+                vec![0x49, 0x02, 0x02, b'H', b'G', b'C', b'M'],
+            ]),
+            ..RecordingLink::default()
+        };
+        // The VIN is too short, which is not what this test is about.
+        let _ = vin(&mut link, timing);
+        // Receive 1 is message 1, 2 is the pending reply, 3 is the wait after it.
+        assert_eq!(link.timeouts.len(), 3);
+        assert!(link.timeouts[2] > timing.p2);
+    }
+
+    #[test]
+    fn vin_follow_up_pending_forever_is_refused() {
+        let mut link = ScriptedLink::with_replies(&[
+            &[0x49, 0x02, 0x02, 0x00, 0x00, 0x00, b'1'],
+            &[0x7F, 0x09, 0x78],
+            &[0x7F, 0x09, 0x78],
+            &[0x7F, 0x09, 0x78],
+        ]);
+        let timing = Timing {
+            max_pending: 2,
+            ..Timing::default()
+        };
+        assert_eq!(
+            vin(&mut link, timing),
+            Err(CoreError::Protocol {
+                what: "OBD VIN reply has fewer messages than its count",
+            })
+        );
+    }
+
+    #[test]
+    fn vin_follow_up_negative_without_code_is_refused() {
+        let mut link = ScriptedLink::with_replies(&[
+            &[0x49, 0x02, 0x02, 0x00, 0x00, 0x00, b'1'],
+            &[0x7F, 0x09],
+        ]);
+        assert_eq!(
+            vin(&mut link, Timing::default()),
+            Err(CoreError::Protocol {
+                what: "negative response without a code",
+            })
+        );
+    }
+
+    #[test]
+    fn vin_follow_up_with_the_wrong_echo_is_refused() {
+        let mut link = ScriptedLink::with_replies(&[
+            &[0x49, 0x02, 0x02, 0x00, 0x00, 0x00, b'1'],
+            &[0x49, 0x04, 0x02, b'H', b'G', b'C', b'M'],
+        ]);
+        assert_eq!(
+            vin(&mut link, Timing::default()),
+            Err(CoreError::Protocol {
+                what: "OBD reply does not echo the request",
+            })
+        );
+    }
+
+    #[test]
+    fn vin_follow_up_deadline_is_not_reset_by_unrelated_traffic() {
+        let timing = Timing {
+            p2: Duration::from_millis(10),
+            p2_star: Duration::from_millis(10),
+            max_pending: 2,
+        };
+        let mut link = RecordingLink {
+            replies: VecDeque::from([vec![0x49, 0x02, 0x02, 0x00, 0x00, 0x00, b'1']]),
+            unrelated_forever: true,
+            ..RecordingLink::default()
+        };
+        assert_eq!(
+            vin(&mut link, timing),
+            Err(CoreError::Protocol {
+                what: "OBD VIN reply has fewer messages than its count",
             })
         );
     }

@@ -37,6 +37,35 @@ impl Default for Timing {
     }
 }
 
+/// What one received message means for a request to `service`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Classified {
+    /// `service + 0x40`: the whole message is the reply.
+    Positive,
+    /// `7F service 78`: the ECU asks the tester to keep waiting.
+    Pending,
+    /// `7F service code` with `code != 0x78`.
+    Negative(u8),
+    /// `7F service` with no code byte.
+    NegativeWithoutCode,
+    /// Anything else: traffic for some other request, or another mode.
+    Other,
+}
+
+/// Labels one received message for a request to `service`. Pure: the request-specific
+/// echo (the PID or data identifier) is not checked here, the caller does that.
+pub(crate) fn classify_reply(service: u8, reply: &[u8]) -> Classified {
+    match reply.first() {
+        Some(&NEGATIVE_RESPONSE) if reply.get(1) == Some(&service) => match reply.get(2) {
+            None => Classified::NegativeWithoutCode,
+            Some(&RESPONSE_PENDING) => Classified::Pending,
+            Some(&code) => Classified::Negative(code),
+        },
+        Some(&first) if first == service.wrapping_add(0x40) => Classified::Positive,
+        _ => Classified::Other,
+    }
+}
+
 /// Sends `request` and returns the positive response, which is the complete reply
 /// message including its service byte.
 pub fn exchange(
@@ -47,9 +76,19 @@ pub fn exchange(
     let service = *request.first().ok_or(CoreError::InvalidArgument {
         what: "empty request",
     })?;
-    let positive = service.wrapping_add(0x40);
     link.send(request)?;
+    receive_response(link, service, timing)
+}
 
+/// Waits for the positive response to `service` without sending anything, and returns
+/// the complete reply message. One deadline of `p2` bounds the wait; a response-pending
+/// reply is counted and moves the deadline to `p2_star`. Unrelated traffic does not
+/// extend the deadline.
+pub(crate) fn receive_response(
+    link: &mut dyn MessageLink,
+    service: u8,
+    timing: Timing,
+) -> Result<Vec<u8>, CoreError> {
     let mut deadline = Instant::now() + timing.p2;
     let mut pending = 0;
     loop {
@@ -57,23 +96,25 @@ pub fn exchange(
         let Some(reply) = link.receive(remaining)? else {
             return Err(CoreError::Timeout);
         };
-        match reply.first() {
-            Some(&NEGATIVE_RESPONSE) if reply.get(1) == Some(&service) => {
-                let code = *reply.get(2).ok_or(CoreError::Protocol {
-                    what: "negative response without a code",
-                })?;
-                if code != RESPONSE_PENDING {
-                    return Err(CoreError::NegativeResponse { service, code });
-                }
+        match classify_reply(service, &reply) {
+            Classified::Positive => return Ok(reply),
+            Classified::Pending => {
                 pending += 1;
                 if pending > timing.max_pending {
                     return Err(CoreError::Timeout);
                 }
                 deadline = Instant::now() + timing.p2_star;
             }
-            Some(&first) if first == positive => return Ok(reply),
+            Classified::Negative(code) => {
+                return Err(CoreError::NegativeResponse { service, code });
+            }
+            Classified::NegativeWithoutCode => {
+                return Err(CoreError::Protocol {
+                    what: "negative response without a code",
+                });
+            }
             // Traffic for some other request on this bus. Keep waiting for ours.
-            _ => {}
+            Classified::Other => {}
         }
     }
 }
@@ -112,11 +153,41 @@ pub(crate) mod testing {
             Ok(self.replies.pop_front())
         }
     }
+
+    /// A link that records the timeout of every `receive`, which `ScriptedLink` ignores.
+    /// It answers from a script, then reports silence, or, with `unrelated_forever`,
+    /// keeps delivering unrelated traffic until the timeout it is given is zero.
+    #[derive(Default)]
+    pub struct RecordingLink {
+        pub replies: VecDeque<Vec<u8>>,
+        pub timeouts: Vec<Duration>,
+        pub unrelated_forever: bool,
+    }
+
+    impl MessageLink for RecordingLink {
+        fn send(&mut self, _payload: &[u8]) -> Result<(), CoreError> {
+            Ok(())
+        }
+
+        fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, CoreError> {
+            self.timeouts.push(timeout);
+            if let Some(reply) = self.replies.pop_front() {
+                return Ok(Some(reply));
+            }
+            if self.unrelated_forever && !timeout.is_zero() {
+                std::thread::sleep(Duration::from_millis(2));
+                return Ok(Some(vec![0x50, 0x01]));
+            }
+            Ok(None)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::ScriptedLink;
+    use std::collections::VecDeque;
+
+    use super::testing::{RecordingLink, ScriptedLink};
     use super::*;
 
     fn quick() -> Timing {
@@ -203,5 +274,87 @@ mod tests {
             Err(CoreError::InvalidArgument { .. })
         ));
         assert!(link.sent.is_empty());
+    }
+
+    #[test]
+    fn classify_positive_reply_is_positive() {
+        assert_eq!(
+            classify_reply(0x22, &[0x62, 0xF1, 0x90]),
+            Classified::Positive
+        );
+    }
+
+    #[test]
+    fn classify_pending_reply_is_pending() {
+        assert_eq!(
+            classify_reply(0x22, &[0x7F, 0x22, 0x78]),
+            Classified::Pending
+        );
+    }
+
+    #[test]
+    fn classify_negative_reply_carries_the_code() {
+        assert_eq!(
+            classify_reply(0x22, &[0x7F, 0x22, 0x31]),
+            Classified::Negative(0x31)
+        );
+    }
+
+    #[test]
+    fn classify_negative_without_code_is_its_own_kind() {
+        assert_eq!(
+            classify_reply(0x22, &[0x7F, 0x22]),
+            Classified::NegativeWithoutCode
+        );
+    }
+
+    #[test]
+    fn classify_other_service_negative_is_other() {
+        assert_eq!(classify_reply(0x22, &[0x7F, 0x19, 0x31]), Classified::Other);
+    }
+
+    #[test]
+    fn classify_wrong_mode_is_other() {
+        assert_eq!(classify_reply(0x22, &[0x50, 0x01]), Classified::Other);
+    }
+
+    #[test]
+    fn classify_empty_reply_is_other() {
+        assert_eq!(classify_reply(0x22, &[]), Classified::Other);
+    }
+
+    #[test]
+    fn receive_response_waits_p2_star_after_pending() {
+        let timing = Timing {
+            p2: Duration::from_millis(50),
+            p2_star: Duration::from_millis(5000),
+            max_pending: 2,
+        };
+        let mut link = RecordingLink {
+            replies: VecDeque::from([vec![0x7F, 0x22, 0x78], vec![0x62, 0x01]]),
+            ..RecordingLink::default()
+        };
+        assert_eq!(
+            receive_response(&mut link, 0x22, timing),
+            Ok(vec![0x62, 0x01])
+        );
+        assert_eq!(link.timeouts.len(), 2);
+        assert!(link.timeouts[0] <= timing.p2);
+        assert!(link.timeouts[1] > timing.p2);
+        assert!(link.timeouts[1] <= timing.p2_star);
+    }
+
+    #[test]
+    fn receive_response_deadline_is_not_reset_by_unrelated_traffic() {
+        let mut link = RecordingLink {
+            unrelated_forever: true,
+            ..RecordingLink::default()
+        };
+        assert_eq!(
+            receive_response(&mut link, 0x22, quick()),
+            Err(CoreError::Timeout)
+        );
+        // Every wait is a share of the one deadline, never a fresh p2.
+        assert!(link.timeouts.iter().all(|t| *t <= quick().p2));
     }
 }
