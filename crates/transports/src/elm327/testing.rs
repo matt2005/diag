@@ -27,6 +27,10 @@ struct Script {
     dropped: u32,
     /// When set, every write fails with this error and is not recorded.
     fail_writes: Option<CoreError>,
+    /// The write with this index (0-based) is recorded, as if its bytes were taken,
+    /// then fails with this error and releases no reply: a flush error after the
+    /// bytes were accepted, say.
+    fail_at: Option<(usize, CoreError)>,
 }
 
 /// The fields are shared, so a test keeps a clone to inspect after the transport has
@@ -68,6 +72,11 @@ impl ScriptedStream {
         self.lock().fail_writes = Some(error);
     }
 
+    /// Makes write number `index` fail once after its bytes are recorded.
+    pub(crate) fn fail_write_at(&self, index: usize, error: CoreError) {
+        self.lock().fail_at = Some((index, error));
+    }
+
     pub(crate) fn written(&self) -> Vec<String> {
         self.lock().written.clone()
     }
@@ -83,6 +92,11 @@ impl ByteStream for ScriptedStream {
             .written
             .push(String::from_utf8_lossy(bytes).into_owned());
         let index = script.written.len() - 1;
+        if script.fail_at.as_ref().is_some_and(|(at, _)| *at == index)
+            && let Some((_, error)) = script.fail_at.take()
+        {
+            return Err(error);
+        }
         let drop_after = script.drop_after;
         if let Some((at, count)) = drop_after
             && at == index

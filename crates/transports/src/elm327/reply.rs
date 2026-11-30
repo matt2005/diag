@@ -235,6 +235,21 @@ pub(crate) fn check_protocol_number(reply: Option<&str>, after_success: bool) ->
     }
 }
 
+/// Classifies an `ATDPN` reply read after a bus request answered only `NO DATA`.
+/// Whether AUTO's search succeeded is then not known, so `0` or `A0` (AUTO has not
+/// found a protocol) is "not yet detected", as before any exchange. Any other answer
+/// is read as after a successful exchange: 6 is verified, and another protocol, `?`
+/// or no answer is a mismatch, so a bus on the wrong protocol is not taken for
+/// silence.
+pub(crate) fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck {
+    if let Some(reply) = reply
+        && matches!(squash(reply).as_str(), "0" | "A0")
+    {
+        return ProtocolCheck::NotYetDetected;
+    }
+    check_protocol_number(reply, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +288,37 @@ mod tests {
             );
         }
         assert_eq!(check_protocol_number(None, true), ProtocolCheck::Mismatch);
+    }
+
+    /// SIMULATED: hand-written reply lines. After `NO DATA`, `0` and `A0` are not yet
+    /// detected, 6 is verified, and any other number, `?` or no answer is a mismatch.
+    #[test]
+    fn protocol_number_after_no_data_accepts_6_and_waits_on_0() {
+        for reply in ["0", "A0", "a0", " A0 "] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::NotYetDetected,
+                "{reply}"
+            );
+        }
+        for reply in ["6", "A6", " a6 "] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::Verified,
+                "{reply}"
+            );
+        }
+        for reply in ["A2", "2", "A7", "3", "?", "A", "00", "AA0"] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::Mismatch,
+                "{reply}"
+            );
+        }
+        assert_eq!(
+            check_protocol_number_after_no_data(None),
+            ProtocolCheck::Mismatch
+        );
     }
 
     /// SIMULATED: hand-written reply lines.

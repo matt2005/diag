@@ -18,6 +18,10 @@
 //! from the header the adapter is known to hold; after connect that is unknown, so
 //! the first request always sets it. A header other than 0x7DF marks the adapter
 //! dirty, and disconnect then restores `ATSH7DF`, best effort, with a short wait.
+//! Both are recorded before the `ATSH` write, not after it: a write the stream reports
+//! as failed may still have reached the adapter, so the header becomes unknown (and
+//! dirty, unless it is 0x7DF) as soon as the write is attempted. Only `OK` or a
+//! refusal settles it.
 //!
 //! Desync. A command that times out, or loses bytes, may still be answered later. The
 //! link is then marked desynced, and before its next write it sends a CR, drains the
@@ -38,7 +42,7 @@
 //! | a bus request answered with only `SEARCHING...` and then `?` | `Protocol` ([`NO_ECU_REPLY`](crate::elm327::NO_ECU_REPLY)); what `?` means there is not established |
 //! | an adapter status line (`?`, `CAN ERROR`, ...) | `Adapter { code: 0, description: <the line> }` |
 //! | a malformed or truncated reply | `Protocol` |
-//! | `ATDPN` other than 6 after a successful exchange | `Adapter { code: 0, description: <number and ATDP text> }`, kept for later sends |
+//! | `ATDPN` other than 6 after a successful exchange, or other than 6, `0` or `A0` after `NO DATA` | `Adapter { code: 0, description: <number and ATDP text> }`, kept for later sends |
 //! | a request off the allow-list | `Unsupported` or `InvalidArgument`, before any byte |
 //! | a second request while a reply is queued | `Unsupported` |
 //!
@@ -57,7 +61,8 @@ use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponde
 use super::command::{BusRequest, Command, Header, MAX_REQUEST_BYTES, squash};
 use super::profile::elm327_capabilities;
 use super::reply::{
-    ProtocolCheck, check_protocol_number, is_searching, request_messages, status_error,
+    ProtocolCheck, check_protocol_number, check_protocol_number_after_no_data, is_searching,
+    request_messages, status_error,
 };
 
 /// The 11-bit functional request ID, the ELM327's default header.
@@ -133,7 +138,8 @@ pub struct Elm327Transport<S: ByteStream> {
     desynced: bool,
     /// The stream reported a disconnect; nothing more is written.
     lost: bool,
-    /// `ATDPN` has read 6 after a successful exchange on this connection.
+    /// `ATDPN` has read 6 after a completed exchange (ECU data or `NO DATA`) on this
+    /// connection; no later exchange queries it again.
     protocol_verified: bool,
     /// The protocol check failed on this connection; every later request gets this.
     protocol_refused: Option<CoreError>,
@@ -258,15 +264,17 @@ impl<S: ByteStream> Elm327Transport<S> {
         self.framer.clear();
         // Bytes dropped before this command cannot belong to its reply.
         let _ = self.stream.take_dropped_bytes();
-        if let Err(error) = self.stream.write(format!("{text}\r").as_bytes()) {
-            self.note(&error);
-            return Err(error);
-        }
         if let Command::SetHeader(header) = command {
-            // Written, so the adapter may hold it even if the answer is lost. Only an
+            // Recorded before the write: a write reported as failed (a flush error
+            // after the bytes were taken, say) may still have reached the adapter, so
+            // it may hold this header whatever the stream or the answer says. Only an
             // `OK` (or a refusal) settles it; see `point_header`.
             self.header = None;
             self.dirty |= header.id() != FUNCTIONAL_ID;
+        }
+        if let Err(error) = self.stream.write(format!("{text}\r").as_bytes()) {
+            self.note(&error);
+            return Err(error);
         }
         self.read_reply(&text, wait)
     }
@@ -405,23 +413,33 @@ impl<S: ByteStream> Elm327Transport<S> {
         }
         let lines = self.exec_searching(&request, wait.min(MAX_REPLY_WAIT))?;
         let messages = request_messages(&lines)?;
-        if !messages.is_empty() && !self.protocol_verified {
-            self.verify_protocol()?;
+        // Also after `NO DATA`, so a bus on another protocol is not read as silence.
+        if !self.protocol_verified {
+            self.verify_protocol(!messages.is_empty())?;
         }
         Ok(messages)
     }
 
-    /// The `ATDPN` check, after the first exchange that brought ECU data. Anything
-    /// but 6 refuses the reply and every later request on this connection, naming
-    /// the protocol AUTO reached in the adapter's own `ATDP` words.
-    fn verify_protocol(&mut self) -> Result<(), CoreError> {
+    /// The `ATDPN` check, after every completed exchange until 6 has been read once.
+    /// After ECU data anything but 6 refuses; after `NO DATA`, `0` or `A0` is "not yet
+    /// detected" and is checked again next time (see
+    /// [`check_protocol_number_after_no_data`]). A refusal covers the reply and every
+    /// later request on this connection, naming the protocol AUTO reached in the
+    /// adapter's own `ATDP` words.
+    fn verify_protocol(&mut self, brought_data: bool) -> Result<(), CoreError> {
         let number = self.raw_query(&Command::DescribeProtocolNumber)?;
-        match check_protocol_number(number.as_deref(), true) {
+        let check = if brought_data {
+            check_protocol_number(number.as_deref(), true)
+        } else {
+            check_protocol_number_after_no_data(number.as_deref())
+        };
+        match check {
             ProtocolCheck::Verified => {
                 self.protocol_verified = true;
                 Ok(())
             }
-            ProtocolCheck::NotYetDetected | ProtocolCheck::Mismatch => {
+            ProtocolCheck::NotYetDetected => Ok(()),
+            ProtocolCheck::Mismatch => {
                 let described = self.raw_query(&Command::DescribeProtocol).ok().flatten();
                 let error = CoreError::Adapter {
                     code: 0,
@@ -997,14 +1015,64 @@ mod tests {
         assert_eq!(received(&mut transport), None);
     }
 
-    /// SIMULATED. NO DATA is silence: `Ok`, nothing queued, no protocol query.
+    /// SIMULATED. NO DATA on protocol 6 is silence: `Ok`, nothing queued, and the
+    /// protocol is checked once and then not again.
     #[test]
-    fn no_data_queues_nothing_and_skips_the_protocol_check() {
-        let stream = adapter().then(OK).then(NO_DATA);
+    fn no_data_queues_nothing_and_checks_the_protocol_once() {
+        let stream = adapter().then(OK).then(NO_DATA).then(A6).then(NO_DATA);
         let mut transport = connected(&stream);
         transport.send(&DID_REQUEST).expect("send");
         assert_eq!(transport.receive(Duration::ZERO), Ok(None));
-        assert_eq!(after_connect(&stream), vec!["ATSH7E0\r", "22F190\r"]);
+        transport.send(&DID_REQUEST).expect("second send");
+        assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+        assert_eq!(
+            after_connect(&stream),
+            vec!["ATSH7E0\r", "22F190\r", "ATDPN\r", "22F190\r"]
+        );
+    }
+
+    /// SIMULATED. F2: NO DATA on another protocol (hand-written `A2`, J1850 VPW in the
+    /// ELM327 numbering) is refused with the ATDP text, not read as no ECU, and later
+    /// requests are refused without writing. Covers `send` and `request_functional`.
+    #[test]
+    fn no_data_on_another_protocol_is_refused_not_read_as_silence() {
+        let stream = adapter()
+            .then(OK)
+            .then(NO_DATA)
+            .then("A2\r\r>")
+            .then("AUTO, SAE J1850 VPW\r\r>");
+        let mut transport = connected(&stream);
+        let Err(CoreError::Adapter {
+            code: 0,
+            description,
+        }) = transport.send(&DID_REQUEST)
+        else {
+            panic!("expected a protocol refusal");
+        };
+        assert!(description.contains("A2"), "{description}");
+        assert!(description.contains("AUTO, SAE J1850 VPW"), "{description}");
+        assert_eq!(transport.receive(Duration::ZERO), Ok(None));
+        let written = stream.written().len();
+        assert!(matches!(
+            transport.send(&DID_REQUEST),
+            Err(CoreError::Adapter { .. })
+        ));
+        assert_eq!(stream.written().len(), written);
+
+        let stream = adapter()
+            .then(OK)
+            .then("SEARCHING...\rNO DATA\r\r>")
+            .then("A2\r\r>")
+            .then("AUTO, SAE J1850 VPW\r\r>");
+        let mut transport = connected(&stream);
+        let wait = TIMING.reply_wait;
+        let got =
+            transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &all_responders(), wait);
+        assert!(matches!(got, Err(CoreError::Adapter { .. })), "{got:?}");
+        assert_eq!(
+            after_connect(&stream),
+            vec!["ATSH7DF\r", "0100\r", "ATDPN\r", "ATDP\r"]
+        );
     }
 
     /// SIMULATED.
@@ -1052,7 +1120,7 @@ mod tests {
     /// SIMULATED. Rule 6 boundaries, all refused before any write.
     #[test]
     fn request_length_is_checked_before_any_write() {
-        let stream = adapter().then(OK).then(NO_DATA);
+        let stream = adapter().then(OK).then(NO_DATA).then(A6);
         let mut transport = connected(&stream);
         for bytes in [&[][..], &[0x00][..], &[0x00, 0x00, 0x07, 0xE0][..]] {
             assert!(
@@ -1075,13 +1143,13 @@ mod tests {
         // Seven request bytes is the longest single frame, and is sent.
         transport.send(&seven).expect("seven bytes");
         let written = after_connect(&stream);
-        assert_eq!(written, vec!["ATSH7E0\r", "010020406080A0\r"]);
+        assert_eq!(written, vec!["ATSH7E0\r", "010020406080A0\r", "ATDPN\r"]);
     }
 
     /// SIMULATED. 0x7FF is the top of 11 bits; 0x800 is refused before any write.
     #[test]
     fn ids_0x7ff_and_0x800_are_handled() {
-        let stream = adapter().then(OK).then(NO_DATA);
+        let stream = adapter().then(OK).then(NO_DATA).then(A6);
         let mut transport = transport(&stream);
         transport.connect(&iso_tp(0x7E8, 0x7FF)).expect("connect");
         assert!(matches!(
@@ -1092,7 +1160,10 @@ mod tests {
         transport
             .send(&[0x00, 0x00, 0x07, 0xFF, 0x3E, 0x00])
             .expect("send to 0x7FF");
-        assert_eq!(after_connect(&stream), vec!["ATSH7FF\r", "3E00\r"]);
+        assert_eq!(
+            after_connect(&stream),
+            vec!["ATSH7FF\r", "3E00\r", "ATDPN\r"]
+        );
 
         let wide = adapter();
         let mut refused = Elm327Transport::with_timing(wide.clone(), TIMING);
@@ -1276,8 +1347,9 @@ mod tests {
         }
     }
 
-    /// SIMULATED. Rule 3: `0` before any success is "not yet detected"; the check
-    /// runs only after the first exchange that brings data, and then only once.
+    /// SIMULATED. Rule 3: `0` before any success, and `0` after a NO DATA exchange, is
+    /// "not yet detected"; the check runs after every completed exchange until 6 is
+    /// read, and then not again.
     #[test]
     fn a_late_a6_after_a_no_data_exchange_is_accepted() {
         let stream = adapter()
@@ -1288,6 +1360,7 @@ mod tests {
             .then("0.3V\r\r>")
             .then(OK)
             .then(NO_DATA)
+            .then("0\r\r>")
             .then(DID_REPLY)
             .then(A6)
             .then(DID_REPLY_2);
@@ -1307,8 +1380,8 @@ mod tests {
             .iter()
             .filter(|w| *w == "ATDPN\r")
             .count();
-        // One from identify, one after the first data.
-        assert_eq!(checks, 2);
+        // One from identify, one after the NO DATA, one after the first data.
+        assert_eq!(checks, 3);
     }
 
     /// SIMULATED. Rule 4: a reply that arrives after its command timed out is drained,
@@ -1564,16 +1637,88 @@ mod tests {
         assert_eq!(transport.receive(Duration::ZERO), Ok(None));
     }
 
-    /// SIMULATED. `SEARCHING...` then `NO DATA` is still no frames: `Ok` and empty.
+    /// SIMULATED. `SEARCHING...` then `NO DATA` on protocol 6 is still no frames: `Ok`
+    /// and empty, after the protocol check.
     #[test]
     fn searching_then_no_data_is_still_no_frames() {
-        let stream = adapter().then(OK).then("SEARCHING...\rNO DATA\r\r>");
+        let stream = adapter()
+            .then(OK)
+            .then("SEARCHING...\rNO DATA\r\r>")
+            .then(A6);
         let mut transport = connected(&stream);
         let wait = TIMING.reply_wait;
         let got =
             transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &all_responders(), wait);
         assert_eq!(got, Ok(Vec::new()));
         assert_eq!(transport.receive(Duration::ZERO), Ok(None));
-        assert_eq!(after_connect(&stream), vec!["ATSH7DF\r", "0100\r"]);
+        assert_eq!(
+            after_connect(&stream),
+            vec!["ATSH7DF\r", "0100\r", "ATDPN\r"]
+        );
+    }
+
+    /// SIMULATED. F1: the ATSH write is reported as failed (as after a flush error
+    /// with the bytes already taken), so the adapter may hold the new header. The
+    /// header is unknown and dirty, and disconnect restores 0x7DF after the resync.
+    #[test]
+    fn a_failed_header_write_still_marks_the_header_dirty_for_restore() {
+        // ATSH7E0 fails; the resync CR then gets a prompt, and the restore gets OK.
+        let stream = adapter().then(">").then(OK);
+        stream.fail_write_at(
+            CONNECT_WRITES,
+            CoreError::Transport {
+                reason: TransportReason::Other,
+            },
+        );
+        let mut transport = connected(&stream);
+        assert_eq!(
+            transport.send(&DID_REQUEST),
+            Err(CoreError::Transport {
+                reason: TransportReason::Other,
+            })
+        );
+        transport.disconnect();
+        assert_eq!(after_connect(&stream), vec!["ATSH7E0\r", "\r", "ATSH7DF\r"]);
+    }
+
+    /// SIMULATED. F1: after a failed ATSH write the header is unknown, so the next
+    /// request to the old header (0x7DF here) sets it again instead of reusing it.
+    #[test]
+    fn a_failed_header_write_makes_the_next_request_set_the_header_again() {
+        let stream = adapter()
+            .then(OK)
+            .then(TWO_ECUS)
+            .then(A6)
+            // The resync CR after the failed ATSH7E0.
+            .then(">")
+            .then(OK)
+            .then(TWO_ECUS);
+        // Writes 4 to 6 are ATSH7DF, 0100, ATDPN; write 7 is ATSH7E0.
+        stream.fail_write_at(
+            CONNECT_WRITES + 3,
+            CoreError::Transport {
+                reason: TransportReason::Other,
+            },
+        );
+        let mut transport = connected(&stream);
+        let wait = TIMING.reply_wait;
+        let responders = all_responders();
+        let first = transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &responders, wait);
+        assert_eq!(first.map(|replies| replies.len()), Ok(2));
+        assert!(transport.send(&DID_REQUEST).is_err());
+        let again = transport.request_functional(FUNCTIONAL_ID, &[0x01, 0x00], &responders, wait);
+        assert_eq!(again.map(|replies| replies.len()), Ok(2));
+        assert_eq!(
+            after_connect(&stream),
+            vec![
+                "ATSH7DF\r",
+                "0100\r",
+                "ATDPN\r",
+                "ATSH7E0\r",
+                "\r",
+                "ATSH7DF\r",
+                "0100\r",
+            ]
+        );
     }
 }

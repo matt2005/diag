@@ -107,6 +107,14 @@ const BLANK_NAME: CoreError = CoreError::InvalidArgument {
 /// instead of a new one for every read.
 const READ_SLICE: Duration = Duration::from_millis(100);
 
+/// The shortest timeout given to the port. `serialport` 4.10.1 on Windows truncates
+/// the timeout to whole milliseconds (`COMPort::timeout_constant`, `as_millis`), so a
+/// last read with less than 1 ms left would set `ReadTotalTimeoutConstant` to 0. With
+/// the interval and multiplier at `MAXDWORD`, as that crate sets them, Microsoft
+/// documents the return-at-once behaviour only for a constant above 0, so 0 is kept
+/// out. The extra wait is under 1 ms.
+const MIN_PORT_TIMEOUT: Duration = Duration::from_millis(1);
+
 /// Bytes read from the port in one call.
 const READ_CHUNK: usize = 256;
 
@@ -401,6 +409,7 @@ impl<P: SerialLine> SerialStream<P> {
     }
 
     fn use_timeout(&mut self, timeout: Duration) -> Result<(), CoreError> {
+        let timeout = timeout.max(MIN_PORT_TIMEOUT);
         if self.timeout != Some(timeout) {
             self.port.set_timeout(timeout).map_err(line_err)?;
             self.timeout = Some(timeout);
@@ -1169,6 +1178,33 @@ mod tests {
             Call::Read,
         ];
         assert_eq!(port.calls()[OPEN_CALLS..], expected);
+    }
+
+    /// SIMULATED. F8: a wait under 1 ms (or zero) reaches the port as 1 ms, never as a
+    /// timeout `serialport` would truncate to 0 ms; 1 ms and longer pass unchanged.
+    /// Checks only the value handed to the recording port, not Windows behaviour.
+    #[test]
+    fn a_sub_millisecond_wait_is_clamped_to_one_millisecond_at_the_port() {
+        let port = SimulatedPort::default();
+        let mut stream = started(&port);
+        for wait in [
+            Duration::from_micros(500),
+            Duration::from_nanos(1),
+            Duration::ZERO,
+        ] {
+            assert_eq!(stream.read(wait), Ok(None), "{wait:?}");
+        }
+        assert_eq!(stream.read(Duration::from_millis(2)), Ok(None));
+        let expected = [
+            Call::Timeout(MIN_PORT_TIMEOUT),
+            Call::Read,
+            Call::Read,
+            Call::Read,
+            Call::Timeout(Duration::from_millis(2)),
+            Call::Read,
+        ];
+        assert_eq!(port.calls()[OPEN_CALLS..], expected);
+        assert_eq!(MIN_PORT_TIMEOUT, Duration::from_millis(1));
     }
 
     /// SIMULATED. Received bytes are returned as read; a zero-byte read is end of file.
