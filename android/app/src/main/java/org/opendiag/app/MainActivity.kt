@@ -243,16 +243,21 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Sends one command the user typed and confirmed. The text goes to the adapter as written:
-     * no ELM327 command is built or changed here, and PROGV and VIF are refused before this runs
-     * (see `terminalRefusal`). Each send opens the adapter, so it runs under the same single
-     * worker as the other sections. Same bench-only rule as the scan.
+     * READ-ONLY. Sends one command the user typed and confirmed, in its normalised form (see
+     * `normaliseTerminalCommand`). Only the read-only AT queries and OBD modes on the terminal's
+     * allow-list are sent (see `terminalRefusal`); anything else is refused here and nothing is
+     * written. Each send opens the adapter, so it runs under the same single worker as the other
+     * sections. Same bench-only rule as the scan.
      */
     private fun runTerminalCommand(command: String) {
         if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
             readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
             findEcusState == FindEcusUiState.Running || terminalState.running
         ) return
+        terminalRefusal(command)?.let {
+            terminalState = terminalState.copy(notRun = it)
+            return
+        }
         terminalState = terminalState.copy(running = true, notRun = null)
         usb.requestAdapter { found ->
             val device = found.getOrElse {
