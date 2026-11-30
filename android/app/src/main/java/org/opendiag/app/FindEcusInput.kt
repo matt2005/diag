@@ -28,7 +28,6 @@ fun parseEcuPairs(text: String): List<EcuPair>? {
 /** The sentence the confirmation dialog shows before anything is sent. */
 fun describeFindEcus(pairs: List<EcuPair>): String {
     val listed = pairs.joinToString(", ") { "%03X (reply %03X)".format(it.requestId, it.responseId) }
-    return "Read-only. If the adapter has not found the vehicle's protocol yet, it first searches the bus for it " +
-        "(AUTO), which can put its own traffic on the bus. It then transmits TesterPresent (0x3E 00), a diagnostic " +
+    return "$AUTO_SEARCH_NOTICE It then transmits TesterPresent (0x3E 00), a diagnostic " +
         "request, not a write service, to each listed request ID: $listed."
 }

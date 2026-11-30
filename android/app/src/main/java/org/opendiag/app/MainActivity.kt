@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_ffi.coreVersion
 
 // Every call into Rust runs on the scan worker thread, never the main thread (OD-A7).
@@ -131,24 +132,15 @@ class MainActivity : ComponentActivity() {
      * There is no write, clear (mode 04) or UDS path here, and none may be added to this method.
      * Bench use only until the user authorizes a vehicle.
      */
-    private fun runUsbScan() {
-        if (usbBusy()) return
-        scanState = ScanUiState.Running
-        usb.requestAdapter { found ->
-            val device = found.getOrElse {
-                scanState = ScanUiState.NotRun(usbReason(it))
-                return@requestAdapter
-            }
-            worker.submit({
-                // Rust calls stay on the scan worker thread (OD-A7).
-                usb.open(device).use { pipe -> runScan(pipe) }
-            }) { result ->
-                scanState = result.fold(
-                    onSuccess = { ScanUiState.Done(it) },
-                    onFailure = { ScanUiState.NotRun(usbReason(it)) },
-                )
-            }
-        }
+    private fun runUsbScan() = runOnAdapter(
+        markRunning = { scanState = ScanUiState.Running; true },
+        notRun = { scanState = ScanUiState.NotRun(usbReason(it)) },
+        work = { pipe -> runScan(pipe) },
+    ) { result ->
+        scanState = result.fold(
+            onSuccess = { ScanUiState.Done(it) },
+            onFailure = { ScanUiState.NotRun(usbReason(it)) },
+        )
     }
 
     /**
@@ -156,18 +148,12 @@ class MainActivity : ComponentActivity() {
      * made by the Rust `elm327_adapter_info` over the pipe. No OBD request, no protocol change,
      * and nothing is written to the bus. Same bench-only rule as the scan.
      */
-    private fun runAdapterTest() {
-        if (usbBusy()) return
-        adapterState = AdapterUiState.Running
-        usb.requestAdapter { found ->
-            val device = found.getOrElse {
-                adapterState = AdapterUiState.NotRun(usbReason(it))
-                return@requestAdapter
-            }
-            worker.submit({ usb.open(device).use { pipe -> identifyAdapter(pipe) } }) { result ->
-                adapterState = result.getOrElse { AdapterUiState.NotRun(usbReason(it)) }
-            }
-        }
+    private fun runAdapterTest() = runOnAdapter(
+        markRunning = { adapterState = AdapterUiState.Running; true },
+        notRun = { adapterState = AdapterUiState.NotRun(usbReason(it)) },
+        work = { pipe -> identifyAdapter(pipe) },
+    ) { result ->
+        adapterState = result.getOrElse { AdapterUiState.NotRun(usbReason(it)) }
     }
 
     /**
@@ -176,18 +162,12 @@ class MainActivity : ComponentActivity() {
      * clear, session change, security access or routine path, and none may be added to this
      * method. Same bench-only rule as the scan.
      */
-    private fun runReadDid(requestId: Int, responseId: Int, did: Int) {
-        if (usbBusy()) return
-        readDidState = ReadDidUiState.Running
-        usb.requestAdapter { found ->
-            val device = found.getOrElse {
-                readDidState = ReadDidUiState.NotRun(usbReason(it))
-                return@requestAdapter
-            }
-            worker.submit({ usb.open(device).use { pipe -> readDid(pipe, requestId, responseId, did) } }) { result ->
-                readDidState = result.getOrElse { ReadDidUiState.NotRun(usbReason(it)) }
-            }
-        }
+    private fun runReadDid(requestId: Int, responseId: Int, did: Int) = runOnAdapter(
+        markRunning = { readDidState = ReadDidUiState.Running; true },
+        notRun = { readDidState = ReadDidUiState.NotRun(usbReason(it)) },
+        work = { pipe -> readDid(pipe, requestId, responseId, did) },
+    ) { result ->
+        readDidState = result.getOrElse { ReadDidUiState.NotRun(usbReason(it)) }
     }
 
     /**
@@ -197,22 +177,13 @@ class MainActivity : ComponentActivity() {
      * be added to this method. Leaving the `use` block closes the pipe, and closing the USB
      * connection is how the adapter returns to ELM327 mode. Same bench-only rule as the scan.
      */
-    private fun runJ2534Read(requestId: Int, responseId: Int, timeoutMs: Int) {
-        if (usbBusy()) return
-        j2534State = J2534UiState.Running
-        usb.requestAdapter { found ->
-            val device = found.getOrElse {
-                j2534State = J2534UiState.NotRun(usbReason(it))
-                return@requestAdapter
-            }
-            worker.submit({
-                // Rust calls stay on the scan worker thread (OD-A7). The use block closes the pipe,
-                // which returns the adapter to ELM327 mode.
-                usb.open(device).use { pipe -> readJ2534(pipe, requestId, responseId, timeoutMs) }
-            }) { result ->
-                j2534State = result.getOrElse { J2534UiState.NotRun(usbReason(it)) }
-            }
-        }
+    private fun runJ2534Read(requestId: Int, responseId: Int, timeoutMs: Int) = runOnAdapter(
+        markRunning = { j2534State = J2534UiState.Running; true },
+        notRun = { j2534State = J2534UiState.NotRun(usbReason(it)) },
+        // Leaving the `use` block in runOnAdapter closes the pipe, which returns the adapter to ELM327 mode.
+        work = { pipe -> readJ2534(pipe, requestId, responseId, timeoutMs) },
+    ) { result ->
+        j2534State = result.getOrElse { J2534UiState.NotRun(usbReason(it)) }
     }
 
     /**
@@ -221,18 +192,12 @@ class MainActivity : ComponentActivity() {
      * clear, session change, security access or routine path, and none may be added to this method.
      * Same bench-only rule as the scan.
      */
-    private fun runFindEcus(pairs: List<EcuPair>) {
-        if (usbBusy()) return
-        findEcusState = FindEcusUiState.Running
-        usb.requestAdapter { found ->
-            val device = found.getOrElse {
-                findEcusState = FindEcusUiState.NotRun(usbReason(it))
-                return@requestAdapter
-            }
-            worker.submit({ usb.open(device).use { pipe -> findEcus(pipe, pairs) } }) { result ->
-                findEcusState = result.getOrElse { FindEcusUiState.NotRun(usbReason(it)) }
-            }
-        }
+    private fun runFindEcus(pairs: List<EcuPair>) = runOnAdapter(
+        markRunning = { findEcusState = FindEcusUiState.Running; true },
+        notRun = { findEcusState = FindEcusUiState.NotRun(usbReason(it)) },
+        work = { pipe -> findEcus(pipe, pairs) },
+    ) { result ->
+        findEcusState = result.getOrElse { FindEcusUiState.NotRun(usbReason(it)) }
     }
 
     /**
@@ -242,30 +207,52 @@ class MainActivity : ComponentActivity() {
      * written. Each send opens the adapter, so it runs under the same single worker as the other
      * sections. Same bench-only rule as the scan.
      */
-    private fun runTerminalCommand(command: String) {
+    private fun runTerminalCommand(command: String) = runOnAdapter(
+        markRunning = {
+            val refusal = terminalRefusal(command)
+            if (refusal != null) {
+                terminalState = terminalState.copy(notRun = refusal)
+            } else {
+                terminalState = terminalState.copy(running = true, notRun = null)
+            }
+            refusal == null
+        },
+        notRun = { terminalState = terminalState.copy(running = false, notRun = usbReason(it)) },
+        work = { pipe -> sendTerminalCommand(pipe, command) },
+    ) { result ->
+        terminalState = result.fold(
+            onSuccess = { reply ->
+                terminalState.copy(
+                    running = false,
+                    history = (terminalState.history + TerminalEntry(command, reply))
+                        .takeLast(TERMINAL_HISTORY_LIMIT),
+                )
+            },
+            onFailure = { terminalState.copy(running = false, notRun = usbReason(it)) },
+        )
+    }
+
+    /**
+     * The one path every USB `run*` method takes, so the busy check cannot be skipped. It refuses
+     * to start while [usbBusy], calls [markRunning] (which returns false to stop before the adapter
+     * is touched, for example when the terminal refuses a command), asks for the adapter, then runs
+     * [work] on the scan worker thread (OD-A7) with the port open. Leaving the `use` block closes
+     * the pipe. [notRun] reports a failure to find the adapter; [done] receives the result of [work].
+     */
+    private fun <T> runOnAdapter(
+        markRunning: () -> Boolean,
+        notRun: (Throwable) -> Unit,
+        work: (BytePipe) -> T,
+        done: (Result<T>) -> Unit,
+    ) {
         if (usbBusy()) return
-        terminalRefusal(command)?.let {
-            terminalState = terminalState.copy(notRun = it)
-            return
-        }
-        terminalState = terminalState.copy(running = true, notRun = null)
+        if (!markRunning()) return
         usb.requestAdapter { found ->
             val device = found.getOrElse {
-                terminalState = terminalState.copy(running = false, notRun = usbReason(it))
+                notRun(it)
                 return@requestAdapter
             }
-            worker.submit({ usb.open(device).use { pipe -> sendTerminalCommand(pipe, command) } }) { result ->
-                terminalState = result.fold(
-                    onSuccess = { reply ->
-                        terminalState.copy(
-                            running = false,
-                            history = (terminalState.history + TerminalEntry(command, reply))
-                                .takeLast(TERMINAL_HISTORY_LIMIT),
-                        )
-                    },
-                    onFailure = { terminalState.copy(running = false, notRun = usbReason(it)) },
-                )
-            }
+            worker.submit({ usb.open(device).use { pipe -> work(pipe) } }, done)
         }
     }
 

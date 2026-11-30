@@ -73,12 +73,14 @@ class UsbAdapterConnectorTest {
         assertEquals(listOf("DTR", "RTS"), failures)
     }
 
+    private fun newPending() = PendingPermission<String> { a, b -> a == b }
+
     private fun failureOf(result: Result<String>?): UsbOpenFailure? =
         (result?.exceptionOrNull() as? UsbOpenException)?.failure
 
     @Test
     fun aSecondRequestIsRefusedAndTheFirstKeepsItsCallback() {
-        val pending = PendingPermission<String> { a, b -> a == b }
+        val pending = newPending()
         var first: Result<String>? = null
         var second: Result<String>? = null
         assertTrue(pending.begin("dev1") { first = it })
@@ -91,7 +93,7 @@ class UsbAdapterConnectorTest {
 
     @Test
     fun aDeniedAnswerIsPermissionDeniedAndRunsOnce() {
-        val pending = PendingPermission<String> { a, b -> a == b }
+        val pending = newPending()
         var calls = 0
         var result: Result<String>? = null
         pending.begin("dev1") {
@@ -106,7 +108,7 @@ class UsbAdapterConnectorTest {
 
     @Test
     fun detachOfTheRequestedDeviceFailsThePendingRequest() {
-        val pending = PendingPermission<String> { a, b -> a == b }
+        val pending = newPending()
         var result: Result<String>? = null
         pending.begin("dev1") { result = it }
         pending.detached("dev2")

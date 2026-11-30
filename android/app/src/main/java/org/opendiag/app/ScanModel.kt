@@ -5,6 +5,7 @@ import uniffi.opencardev_android.ScanException
 import uniffi.opencardev_android.elm327AdapterInfo
 import uniffi.opencardev_android.elm327CurrentData
 import uniffi.opencardev_ffi.EcuOutcome
+import uniffi.opencardev_ffi.EcuReading
 import uniffi.opencardev_ffi.FfiException
 import uniffi.opencardev_ffi.RefusalReason
 import uniffi.opencardev_ffi.TransportReason
@@ -81,6 +82,17 @@ sealed interface ScanOutcome {
     data class Failed(val failure: FailureView) : ScanOutcome
 }
 
+/**
+ * Runs one Rust call. A `ScanException.Failed` is mapped with [describeFailure] and handed to
+ * [onFailure], so every screen turns the same failure into the same text.
+ */
+inline fun <T> scanCall(onFailure: (FailureView) -> T, call: () -> T): T =
+    try {
+        call()
+    } catch (e: ScanException.Failed) {
+        onFailure(describeFailure(e.error))
+    }
+
 /** Supported-PID bitmap: the most significant bit of byte 0 is PID `base + 1`. */
 fun supportedPids(bitmap: ByteArray, base: Int = 0): List<Int> {
     val out = ArrayList<Int>()
@@ -123,39 +135,34 @@ fun runScan(pipe: BytePipe): ScanOutcome {
     val failures = HashMap<Int, MutableList<EcuFailure>>()
     val ids = sortedSetOf<Int>()
 
-    val bitmaps = try {
-        elm327CurrentData(pipe, 0x00u)
-    } catch (e: ScanException.Failed) {
-        return ScanOutcome.Failed(describeFailure(e.error))
+    fun addFailure(id: Int, pid: Int, failure: FailureView) {
+        failures.getOrPut(id) { mutableListOf() } += EcuFailure(pid, failure)
     }
-    for (reading in bitmaps) {
-        val id = reading.id.toInt()
-        ids += id
-        when (val outcome = reading.outcome) {
-            is EcuOutcome.Data -> supported[id] = supportedPids(outcome.bytes)
-            is EcuOutcome.Failed ->
-                failures.getOrPut(id) { mutableListOf() } += EcuFailure(0x00, describeFailure(outcome.error))
-        }
-    }
-    for ((pid, decode) in DECODED_PIDS) {
-        val listing = supported.filterValues { pid in it }.keys
-        if (listing.isEmpty()) continue
-        val readings = try {
-            elm327CurrentData(pipe, pid.toUByte())
-        } catch (e: ScanException.Failed) {
-            val failure = describeFailure(e.error)
-            for (id in listing) failures.getOrPut(id) { mutableListOf() } += EcuFailure(pid, failure)
-            continue
-        }
+
+    // Each ECU's result for one PID: remember the ECU, then keep its bytes or record its failure.
+    fun record(pid: Int, readings: List<EcuReading>, onData: (id: Int, bytes: ByteArray) -> Unit) {
         for (reading in readings) {
             val id = reading.id.toInt()
             ids += id
             when (val outcome = reading.outcome) {
-                is EcuOutcome.Data -> decode(outcome.bytes)?.let { (label, text) ->
-                    values.getOrPut(id) { mutableListOf() } += PidValue(pid, label, text)
-                }
-                is EcuOutcome.Failed ->
-                    failures.getOrPut(id) { mutableListOf() } += EcuFailure(pid, describeFailure(outcome.error))
+                is EcuOutcome.Data -> onData(id, outcome.bytes)
+                is EcuOutcome.Failed -> addFailure(id, pid, describeFailure(outcome.error))
+            }
+        }
+    }
+
+    val bitmaps = scanCall({ return ScanOutcome.Failed(it) }) { elm327CurrentData(pipe, 0x00u) }
+    record(0x00, bitmaps) { id, bytes -> supported[id] = supportedPids(bytes) }
+    for ((pid, decode) in DECODED_PIDS) {
+        val listing = supported.filterValues { pid in it }.keys
+        if (listing.isEmpty()) continue
+        val readings = scanCall({ failure ->
+            for (id in listing) addFailure(id, pid, failure)
+            null
+        }) { elm327CurrentData(pipe, pid.toUByte()) } ?: continue
+        record(pid, readings) { id, bytes ->
+            decode(bytes)?.let { (label, text) ->
+                values.getOrPut(id) { mutableListOf() } += PidValue(pid, label, text)
             }
         }
     }
@@ -171,8 +178,4 @@ fun runScan(pipe: BytePipe): ScanOutcome {
  * scan worker thread (OD-A7).
  */
 fun identifyAdapter(pipe: BytePipe): AdapterUiState =
-    try {
-        AdapterUiState.Info(elm327AdapterInfo(pipe))
-    } catch (e: ScanException.Failed) {
-        AdapterUiState.Failed(describeFailure(e.error))
-    }
+    scanCall({ AdapterUiState.Failed(it) }) { AdapterUiState.Info(elm327AdapterInfo(pipe)) }

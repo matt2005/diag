@@ -2,12 +2,9 @@ package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.J2534Message
-import uniffi.opencardev_android.ScanException
 import uniffi.opencardev_android.j2534ReadMessages
 
 /** One listen-only J2534 read, kept apart from the scan, the adapter test and the DID read. */
@@ -35,10 +31,8 @@ sealed interface J2534UiState {
  * (OD-A7). Failures use the same mapping and text as the adapter test.
  */
 fun readJ2534(pipe: BytePipe, requestId: Int, responseId: Int, timeoutMs: Int): J2534UiState =
-    try {
+    scanCall({ J2534UiState.NotRun(failureLine(it)) }) {
         J2534UiState.Done(j2534ReadMessages(pipe, requestId.toUInt(), responseId.toUInt(), timeoutMs.toUInt()))
-    } catch (e: ScanException.Failed) {
-        J2534UiState.NotRun(failureLine(describeFailure(e.error)))
     }
 
 /**
@@ -64,9 +58,9 @@ fun J2534Section(
 
     Column(modifier = modifier) {
         Text("J2534 read", style = MaterialTheme.typography.titleMedium)
-        J2534Field("Request ID (11-bit hex)", requestText, requestId == null, "Enter 3 hex digits, 000 to 7FF") { requestText = it }
-        J2534Field("Reply ID (11-bit hex)", responseText, responseId == null, "Enter 3 hex digits, 000 to 7FF") { responseText = it }
-        J2534Field("Timeout (ms)", timeoutText, timeoutMs == null, "Enter a whole number, 1 to 30000") { timeoutText = it }
+        IdField("Request ID (11-bit hex)", requestText, requestId == null, "Enter 3 hex digits, 000 to 7FF") { requestText = it }
+        IdField("Reply ID (11-bit hex)", responseText, responseId == null, "Enter 3 hex digits, 000 to 7FF") { responseText = it }
+        IdField("Timeout (ms)", timeoutText, timeoutMs == null, "Enter a whole number, 1 to 30000") { timeoutText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != J2534UiState.Running,
@@ -85,32 +79,14 @@ fun J2534Section(
     }
 
     if (confirming && requestId != null && responseId != null && timeoutMs != null) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("Send read?") },
-            text = { Text(describeJ2534Read(requestId, responseId, timeoutMs)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirming = false
-                    onRead(requestId, responseId, timeoutMs)
-                }) { Text("Send read") }
-            },
-            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        ConfirmSend(
+            title = "Send read?",
+            text = describeJ2534Read(requestId, responseId, timeoutMs),
+            confirmLabel = "Send read",
+            onConfirm = { onRead(requestId, responseId, timeoutMs) },
+            onDismiss = { confirming = false },
         )
     }
-}
-
-@Composable
-private fun J2534Field(label: String, value: String, isError: Boolean, errorText: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        isError = isError,
-        supportingText = if (isError) ({ Text(errorText) }) else null,
-        modifier = Modifier.padding(top = 8.dp),
-    )
 }
 
 @Composable

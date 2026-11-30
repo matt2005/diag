@@ -15,6 +15,8 @@ import uniffi.opencardev_ffi.TransportReason
  * Nothing here touches an adapter, a device or an emulator.
  */
 class FakePipeScanTest {
+    private fun scanWith(source: RecordedElm327): ScanOutcome = runScan(QueuedBytePipe(source))
+
     @Test
     fun supportedPidListComesBackFromTwoEcus() {
         val source = RecordedElm327()
@@ -29,7 +31,7 @@ class FakePipeScanTest {
 
     @Test
     fun scanListsPidsValuesAndPerEcuResults() {
-        val report = (runScan(QueuedBytePipe(RecordedElm327())) as ScanOutcome.Report).ecus
+        val report = (scanWith(RecordedElm327()) as ScanOutcome.Report).ecus
         assertEquals(listOf(0x7E8, 0x7E9), report.map { it.id })
         assertEquals(17, report[0].supportedPids.size)
         assertEquals(
@@ -49,7 +51,7 @@ class FakePipeScanTest {
         val replies = RecordedElm327.DEMO_REPLIES + mapOf(
             "010C" to "010C\r7E8 04 41 0C 1A F8 \r7E9 03 7F 01 12 \r\r>",
         )
-        val report = (runScan(QueuedBytePipe(RecordedElm327(replies))) as ScanOutcome.Report).ecus
+        val report = (scanWith(RecordedElm327(replies)) as ScanOutcome.Report).ecus
         assertTrue(report[0].failures.isEmpty())
         assertEquals(
             listOf(EcuFailure(0x0C, FailureView(FailureKind.NegativeResponse, "service 0x01, code 0x12"))),
@@ -62,7 +64,7 @@ class FakePipeScanTest {
         // The whole 010C call fails on an adapter error line; the bitmap, 0105 and 010D stay.
         val replies = RecordedElm327.DEMO_REPLIES + mapOf("010C" to "010C\rCAN ERROR\r\r>")
         val source = RecordedElm327(replies)
-        val report = (runScan(QueuedBytePipe(source)) as ScanOutcome.Report).ecus
+        val report = (scanWith(source) as ScanOutcome.Report).ecus
         assertEquals(listOf(0x7E8, 0x7E9), report.map { it.id })
         assertEquals(17, report[0].supportedPids.size)
         assertEquals(listOf(0x05, 0x0D), report[0].values.map { it.pid })
@@ -78,7 +80,7 @@ class FakePipeScanTest {
     @Test
     fun aFailedFirstCallIsAWholeFailure() {
         val replies = RecordedElm327.SETUP + mapOf("0100" to "0100\rCAN ERROR\r\r>")
-        val outcome = runScan(QueuedBytePipe(RecordedElm327(replies)))
+        val outcome = scanWith(RecordedElm327(replies))
         assertTrue(outcome.toString(), outcome is ScanOutcome.Failed)
     }
 
@@ -89,7 +91,7 @@ class FakePipeScanTest {
             "ATDPN" to "ATDPN\rA3\r\r>",
             "ATDP" to "ATDP\rAUTO, ISO 9141-2\r\r>",
         )
-        val outcome = runScan(QueuedBytePipe(RecordedElm327(replies)))
+        val outcome = scanWith(RecordedElm327(replies))
         assertEquals(FailureKind.Adapter, (outcome as ScanOutcome.Failed).failure.kind)
     }
 
@@ -100,7 +102,7 @@ class FakePipeScanTest {
             "0100" to "0100\rSEARCHING...\rNO DATA\r\r>",
             "ATDPN" to "ATDPN\rA0\r\r>",
         )
-        assertEquals(ScanOutcome.Report(emptyList()), runScan(QueuedBytePipe(RecordedElm327(replies))))
+        assertEquals(ScanOutcome.Report(emptyList()), scanWith(RecordedElm327(replies)))
     }
 
     @Test

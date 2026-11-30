@@ -21,10 +21,14 @@ fun parseDid(text: String): Int? {
     return trimmed.removePrefix("0x").removePrefix("0X").toInt(16)
 }
 
+/** The first two sentences of the send dialogs that may start the adapter's AUTO protocol search. */
+const val AUTO_SEARCH_NOTICE =
+    "Read-only. If the adapter has not found the vehicle's protocol yet, it first searches the bus for it " +
+        "(AUTO), which can put its own traffic on the bus."
+
 /** The sentence the confirmation dialog shows before anything is sent. */
 fun describeRequest(requestId: Int, responseId: Int, did: Int): String =
     (
-        "Read-only. If the adapter has not found the vehicle's protocol yet, it first searches the bus for it " +
-            "(AUTO), which can put its own traffic on the bus. It then transmits ReadDataByIdentifier 0x22 %04X, " +
+        "$AUTO_SEARCH_NOTICE It then transmits ReadDataByIdentifier 0x22 %04X, " +
             "a diagnostic read, not a write service, to ECU %03X (reply %03X)."
         ).format(did, requestId, responseId)

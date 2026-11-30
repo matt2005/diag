@@ -2,12 +2,10 @@ package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.EcuAnswer
 import uniffi.opencardev_android.EcuCandidate
-import uniffi.opencardev_android.ScanException
 import uniffi.opencardev_android.elm327FindEcus
 
 /** One find-ECUs probe, kept apart from the scan, the adapter test and the DID read. */
@@ -37,11 +34,9 @@ sealed interface FindEcusUiState {
  * ECU is reported as not answering, not as an error.
  */
 fun findEcus(pipe: BytePipe, pairs: List<EcuPair>): FindEcusUiState =
-    try {
+    scanCall({ FindEcusUiState.NotRun(failureLine(it)) }) {
         val candidates = pairs.map { EcuCandidate(it.requestId.toUInt(), it.responseId.toUInt()) }
         FindEcusUiState.Done(elm327FindEcus(pipe, candidates))
-    } catch (e: ScanException.Failed) {
-        FindEcusUiState.NotRun(failureLine(describeFailure(e.error)))
     }
 
 /**
@@ -107,17 +102,12 @@ fun FindEcusSection(
     }
 
     if (confirming && pairs != null) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("Send find?") },
-            text = { Text(describeFindEcus(pairs)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirming = false
-                    onFind(pairs)
-                }) { Text("Send") }
-            },
-            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        ConfirmSend(
+            title = "Send find?",
+            text = describeFindEcus(pairs),
+            confirmLabel = "Send",
+            onConfirm = { onFind(pairs) },
+            onDismiss = { confirming = false },
         )
     }
 }

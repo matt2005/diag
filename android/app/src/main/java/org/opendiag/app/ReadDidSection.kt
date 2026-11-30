@@ -2,12 +2,9 @@ package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
-import uniffi.opencardev_android.ScanException
 import uniffi.opencardev_android.elm327ReadDid
 
 /** One data identifier read, kept apart from the scan and the adapter test. */
@@ -41,15 +37,13 @@ fun printableAscii(data: ByteArray): String? =
  * (OD-A7). Failures use the same mapping and text as the adapter test.
  */
 fun readDid(pipe: BytePipe, requestId: Int, responseId: Int, did: Int): ReadDidUiState =
-    try {
+    scanCall({ ReadDidUiState.NotRun(failureLine(it)) }) {
         ReadDidUiState.Done(
             requestId,
             responseId,
             did,
             elm327ReadDid(pipe, requestId.toUInt(), responseId.toUInt(), did.toUShort()),
         )
-    } catch (e: ScanException.Failed) {
-        ReadDidUiState.NotRun(failureLine(describeFailure(e.error)))
     }
 
 /**
@@ -96,32 +90,14 @@ fun ReadDidSection(
     }
 
     if (confirming && requestId != null && responseId != null && did != null) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("Send read?") },
-            text = { Text(describeRequest(requestId, responseId, did)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirming = false
-                    onRead(requestId, responseId, did)
-                }) { Text("Send read") }
-            },
-            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        ConfirmSend(
+            title = "Send read?",
+            text = describeRequest(requestId, responseId, did),
+            confirmLabel = "Send read",
+            onConfirm = { onRead(requestId, responseId, did) },
+            onDismiss = { confirming = false },
         )
     }
-}
-
-@Composable
-private fun IdField(label: String, value: String, isError: Boolean, errorText: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        isError = isError,
-        supportingText = if (isError) ({ Text(errorText) }) else null,
-        modifier = Modifier.padding(top = 8.dp),
-    )
 }
 
 @Composable

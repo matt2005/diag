@@ -3,12 +3,10 @@ package org.opendiag.app
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -186,17 +184,12 @@ fun TerminalSection(
     }
 
     pending?.let { command ->
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            title = { Text("Send to adapter?") },
-            text = { Text("Sends \"$command\" to the adapter.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    pending = null
-                    onSend(command)
-                }) { Text("Send") }
-            },
-            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
+        ConfirmSend(
+            title = "Send to adapter?",
+            text = "Sends \"$command\" to the adapter.",
+            confirmLabel = "Send",
+            onConfirm = { onSend(command) },
+            onDismiss = { pending = null },
         )
     }
 }
