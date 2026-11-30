@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.util.Log
 import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
 import com.hoho.android.usbserial.driver.ProbeTable
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -15,18 +16,88 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.io.IOException
 
 /** Why no pipe was opened. The screen shows these; none is an `FfiError`. */
-enum class UsbOpenFailure { NoSupport, NoAdapter, PermissionDenied, OpenFailed }
+enum class UsbOpenFailure { NoSupport, NoAdapter, PermissionDenied, OpenFailed, RequestPending }
 
 class UsbOpenException(val failure: UsbOpenFailure) : Exception(failure.name)
 
+private const val TAG = "OpenDIAG-USB"
+
+/**
+ * Drops DTR, then RTS, then closes [port]. The firmware treats the port as open only while both
+ * lines are asserted (opendiag-firmware main/usb_cdc.c tinyusb_cdc_line_state_cb), and the J2534
+ * path relies on that to return the adapter to ELM327 mode. usb-serial-for-android 3.11.0 does not
+ * clear the lines itself: CommonUsbSerialPort.close() and CdcAcmSerialPort.closeInt() only cancel
+ * requests, release the interfaces and close the connection. Each clear is tried on its own, and a
+ * failure is passed to [onClearFailed] and never stops the close.
+ */
+internal fun clearLinesThenClose(port: UsbSerialPort, onClearFailed: (String, Exception) -> Unit) {
+    try {
+        port.dtr = false
+    } catch (e: Exception) {
+        onClearFailed("DTR", e)
+    }
+    try {
+        port.rts = false
+    } catch (e: Exception) {
+        onClearFailed("RTS", e)
+    }
+    port.close()
+}
+
+private val logClearFailure: (String, Exception) -> Unit = { line, e ->
+    Log.w(TAG, "could not clear $line before closing the adapter port", e)
+}
+
 /** [UsbSerialPort] as a [SerialLink]. */
-private class PortLink(private val port: UsbSerialPort) : SerialLink {
+internal class PortLink(
+    private val port: UsbSerialPort,
+    private val onClearFailed: (String, Exception) -> Unit = logClearFailure,
+) : SerialLink {
     override fun read(buffer: ByteArray, timeoutMs: Int): Int = port.read(buffer, timeoutMs)
     override fun write(bytes: ByteArray) = port.write(bytes, WRITE_TIMEOUT_MS)
-    override fun close() = port.close()
+    override fun close() = clearLinesThenClose(port, onClearFailed)
 
     private companion object {
         const val WRITE_TIMEOUT_MS = 1000
+    }
+}
+
+/**
+ * The one USB permission request that may wait for the system dialog. A second request while one
+ * waits is refused, so the first caller's callback is never overwritten. Main thread only.
+ * Generic over the device so JVM tests can use plain values.
+ */
+internal class PendingPermission<D : Any>(private val sameDevice: (D, D) -> Boolean) {
+    private var device: D? = null
+    private var callback: ((Result<D>) -> Unit)? = null
+
+    val waiting: Boolean get() = callback != null
+
+    /** Holds [onResult] for [requested]. False, and nothing changed, if a request is already waiting. */
+    fun begin(requested: D, onResult: (Result<D>) -> Unit): Boolean {
+        if (callback != null) return false
+        device = requested
+        callback = onResult
+        return true
+    }
+
+    /** Answers the waiting request, if any, by [granted]; the callback runs once. */
+    fun complete(granted: (D) -> Boolean) {
+        val d = device ?: return
+        val c = callback ?: return
+        device = null
+        callback = null
+        c(if (granted(d)) Result.success(d) else Result.failure(UsbOpenException(UsbOpenFailure.PermissionDenied)))
+    }
+
+    /** Fails the waiting request as [UsbOpenFailure.NoAdapter] if [gone] is its device. */
+    fun detached(gone: D) {
+        val d = device ?: return
+        val c = callback ?: return
+        if (!sameDevice(d, gone)) return
+        device = null
+        callback = null
+        c(Result.failure(UsbOpenException(UsbOpenFailure.NoAdapter)))
     }
 }
 
@@ -38,8 +109,7 @@ private class PortLink(private val port: UsbSerialPort) : SerialLink {
 class UsbAdapterConnector(private val context: Context) {
     private val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager?
     private val permissionAction = "${context.packageName}.USB_PERMISSION"
-    private var pendingResult: ((Result<UsbDevice>) -> Unit)? = null
-    private var pendingDevice: UsbDevice? = null
+    private val pending = PendingPermission<UsbDevice> { a, b -> a.deviceName == b.deviceName }
 
     /** Called on the main thread when the adapter is plugged in (true) or unplugged (false). */
     var onPlugChanged: ((Boolean) -> Unit)? = null
@@ -61,23 +131,17 @@ class UsbAdapterConnector(private val context: Context) {
                     // The permission result is matched by the device we asked about, not by
                     // EXTRA_DEVICE: an immutable PendingIntent may not carry that extra, and
                     // without it the scan waited forever on the first approval.
-                    val device = pendingDevice ?: return
-                    val callback = pendingResult ?: return
-                    pendingResult = null
-                    pendingDevice = null
-                    callback(
-                        if (usbManager?.hasPermission(device) == true) {
-                            Result.success(device)
-                        } else {
-                            Result.failure(UsbOpenException(UsbOpenFailure.PermissionDenied))
-                        },
-                    )
+                    pending.complete { usbManager?.hasPermission(it) == true }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED, UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     val device = intent.deviceExtra() ?: return
                     if (!AdapterUsbId.matches(device.vendorId, device.productId)) return
                     val attached = intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED
-                    if (!attached && device.deviceName == openDevice?.deviceName) closePipe()
+                    if (!attached) {
+                        if (device.deviceName == openDevice?.deviceName) closePipe()
+                        // A request for an unplugged device may never get its permission broadcast.
+                        pending.detached(device)
+                    }
                     onPlugChanged?.invoke(attached)
                 }
             }
@@ -97,7 +161,11 @@ class UsbAdapterConnector(private val context: Context) {
         }
     }
 
-    /** Calls [onResult] with the permitted adapter, or why there is none. Main thread. */
+    /**
+     * Calls [onResult] with the permitted adapter, or why there is none. Main thread. While an
+     * earlier request waits for the permission dialog, a new one fails at once with
+     * [UsbOpenFailure.RequestPending] and the earlier one keeps its callback.
+     */
     fun requestAdapter(onResult: (Result<UsbDevice>) -> Unit) {
         val manager = usbManager
         if (manager == null || !context.packageManager.hasSystemFeature("android.hardware.usb.host")) {
@@ -113,8 +181,10 @@ class UsbAdapterConnector(private val context: Context) {
             onResult(Result.success(device))
             return
         }
-        pendingResult = onResult
-        pendingDevice = device
+        if (!pending.begin(device, onResult)) {
+            onResult(Result.failure(UsbOpenException(UsbOpenFailure.RequestPending)))
+            return
+        }
         val intent = Intent(permissionAction).setPackage(context.packageName)
         manager.requestPermission(
             device,
@@ -146,7 +216,8 @@ class UsbAdapterConnector(private val context: Context) {
             port.dtr = true
             port.rts = true
         } catch (e: IOException) {
-            runCatching { port.close() }
+            // DTR may already be asserted when RTS fails, so this close drops the lines too.
+            runCatching { clearLinesThenClose(port, logClearFailure) }
             throw UsbOpenException(UsbOpenFailure.OpenFailed)
         }
         val pipe = UsbSerialPipe(PortLink(port))

@@ -45,6 +45,19 @@ fun findEcus(pipe: BytePipe, pairs: List<EcuPair>): FindEcusUiState =
     }
 
 /**
+ * One candidate's result line. A candidate that could not be checked shows its failure, not
+ * "silent": Rust sets `answered` false whenever `failure` is set.
+ */
+fun findEcusStatus(answer: EcuAnswer): String {
+    val failure = answer.failure
+    return when {
+        failure != null -> "not checked, " + failureLine(describeFailure(failure))
+        answer.answered -> "answered"
+        else -> "silent"
+    }
+}
+
+/**
  * The "Find ECUs" fields, button and result. Nothing is sent until the dialog's "Send" is pressed.
  * The button is disabled while [enabled] is false or the pairs input is invalid.
  */
@@ -115,8 +128,7 @@ private fun FindEcusResultCard(done: FindEcusUiState.Done) {
         for (answer in done.answers) {
             val req = "%03X".format(answer.requestId.toInt())
             val resp = "%03X".format(answer.responseId.toInt())
-            val status = if (answer.answered) "answered" else "silent"
-            Text("$req → $resp: $status")
+            Text("$req → $resp: ${findEcusStatus(answer)}")
         }
     }
 }

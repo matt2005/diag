@@ -57,9 +57,11 @@ class FindEcusInputTest {
     @Test
     fun descriptionStatesTheReadOnlyTesterPresentCheck() {
         val text = describeFindEcus(listOf(EcuPair(0x7E0, 0x7E8), EcuPair(0x18, 0x19)))
-        for (part in listOf("TesterPresent", "3E 00", "read-only", "7E0", "7E8", "018", "019")) {
+        for (part in listOf("TesterPresent", "3E 00", "read-only", "7E0", "7E8", "018", "019", "AUTO", "transmits")) {
             assertTrue(part, part.lowercase() in text.lowercase())
         }
+        // The protocol search and the request both use the bus, so no "nothing is written" claim.
+        assertTrue(text, "nothing" !in text.lowercase())
         assertNotNull(text)
     }
 }

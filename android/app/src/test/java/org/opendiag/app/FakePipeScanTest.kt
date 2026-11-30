@@ -23,7 +23,7 @@ class FakePipeScanTest {
         assertEquals(listOf(0x7E8, 0x7E9), readings.map { it.id.toInt() })
         val bitmaps = readings.map { (it.outcome as EcuOutcome.Data).bytes.map { b -> b.toInt() and 0xFF } }
         assertEquals(listOf(listOf(0xBE, 0x3E, 0xA8, 0x13), listOf(0x98, 0x18, 0x00, 0x01)), bitmaps)
-        assertEquals(listOf("ATE0", "ATH1", "ATS1", "0100"), source.written)
+        assertEquals(listOf("ATE0", "ATH1", "ATS1", "ATAR", "ATSH7DF", "0100", "ATDPN"), source.written)
         assertTrue(0x0C in supportedPids((readings[0].outcome as EcuOutcome.Data).bytes))
     }
 
@@ -58,8 +58,48 @@ class FakePipeScanTest {
     }
 
     @Test
+    fun aLaterCallThatFailsKeepsWhatWasReadAndRecordsThePid() {
+        // The whole 010C call fails on an adapter error line; the bitmap, 0105 and 010D stay.
+        val replies = RecordedElm327.DEMO_REPLIES + mapOf("010C" to "010C\rCAN ERROR\r\r>")
+        val source = RecordedElm327(replies)
+        val report = (runScan(QueuedBytePipe(source)) as ScanOutcome.Report).ecus
+        assertEquals(listOf(0x7E8, 0x7E9), report.map { it.id })
+        assertEquals(17, report[0].supportedPids.size)
+        assertEquals(listOf(0x05, 0x0D), report[0].values.map { it.pid })
+        assertEquals(listOf(0x05, 0x0D), report[1].values.map { it.pid })
+        for (ecu in report) {
+            val failure = ecu.failures.single()
+            assertEquals(0x0C, failure.pid)
+            assertEquals(FailureKind.Adapter, failure.failure.kind)
+        }
+        assertTrue("010D" in source.written)
+    }
+
+    @Test
+    fun aFailedFirstCallIsAWholeFailure() {
+        val replies = RecordedElm327.SETUP + mapOf("0100" to "0100\rCAN ERROR\r\r>")
+        val outcome = runScan(QueuedBytePipe(RecordedElm327(replies)))
+        assertTrue(outcome.toString(), outcome is ScanOutcome.Failed)
+    }
+
+    @Test
+    fun aProtocolOtherThanCan11At500FailsTheScan() {
+        // AUTO reached ISO 9141-2 (3); the ATDPN check refuses it, so the bitmap is not used.
+        val replies = RecordedElm327.DEMO_REPLIES + mapOf(
+            "ATDPN" to "ATDPN\rA3\r\r>",
+            "ATDP" to "ATDP\rAUTO, ISO 9141-2\r\r>",
+        )
+        val outcome = runScan(QueuedBytePipe(RecordedElm327(replies)))
+        assertEquals(FailureKind.Adapter, (outcome as ScanOutcome.Failed).failure.kind)
+    }
+
+    @Test
     fun aSilentBusIsAnEmptyReportNotAnError() {
-        val replies = RecordedElm327.SETUP + mapOf("0100" to "0100\rSEARCHING...\rNO DATA\r\r>")
+        // AUTO found no protocol, so ATDPN answers A0, which is not an error after NO DATA.
+        val replies = RecordedElm327.SETUP + mapOf(
+            "0100" to "0100\rSEARCHING...\rNO DATA\r\r>",
+            "ATDPN" to "ATDPN\rA0\r\r>",
+        )
         assertEquals(ScanOutcome.Report(emptyList()), runScan(QueuedBytePipe(RecordedElm327(replies))))
     }
 

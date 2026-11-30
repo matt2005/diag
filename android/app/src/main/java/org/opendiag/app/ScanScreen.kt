@@ -40,7 +40,11 @@ fun pidHex(pid: Int): String = "%02X".format(pid)
 fun failureLine(failure: FailureView): String =
     if (failure.detail.isEmpty()) failureTitle(failure.kind) else "${failureTitle(failure.kind)}: ${failure.detail}"
 
-/** Scan results over whatever pipe [onRun] uses. The caller says where the bytes come from. */
+/**
+ * Scan results over whatever pipe [onRun] uses. The caller says where the bytes come from.
+ * The USB button is disabled while [usbEnabled] is false, that is while another section holds
+ * the adapter.
+ */
 @Composable
 fun ScanScreen(
     state: ScanUiState,
@@ -48,11 +52,12 @@ fun ScanScreen(
     runLabel: String,
     modifier: Modifier = Modifier,
     onRunUsb: (() -> Unit)? = null,
+    usbEnabled: Boolean = true,
 ) {
     Column(modifier = modifier) {
         Button(onClick = onRun, enabled = state != ScanUiState.Running) { Text(runLabel) }
         if (onRunUsb != null) {
-            Button(onClick = onRunUsb, enabled = state != ScanUiState.Running) { Text("Scan over USB") }
+            Button(onClick = onRunUsb, enabled = usbEnabled && state != ScanUiState.Running) { Text("Scan over USB") }
             Text(USB_READ_ONLY_NOTICE, modifier = Modifier.padding(top = 8.dp))
         }
         when (state) {

@@ -23,5 +23,8 @@ fun parseDid(text: String): Int? {
 
 /** The sentence the confirmation dialog shows before anything is sent. */
 fun describeRequest(requestId: Int, responseId: Int, did: Int): String =
-    "Read-only. Sends ReadDataByIdentifier 0x22 %04X to ECU %03X (reply %03X) through the USB adapter. Nothing is written to the bus."
-        .format(did, requestId, responseId)
+    (
+        "Read-only. If the adapter has not found the vehicle's protocol yet, it first searches the bus for it " +
+            "(AUTO), which can put its own traffic on the bus. It then transmits ReadDataByIdentifier 0x22 %04X, " +
+            "a diagnostic read, not a write service, to ECU %03X (reply %03X)."
+        ).format(did, requestId, responseId)

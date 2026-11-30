@@ -3,6 +3,7 @@ package org.opendiag.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.opencardev_android.EcuAnswer
 import uniffi.opencardev_ffi.FfiException
 import uniffi.opencardev_ffi.RefusalReason
 import uniffi.opencardev_ffi.TransportReason
@@ -49,6 +50,20 @@ class ScanModelTest {
         val titles = FailureKind.entries.map(::failureTitle)
         assertEquals(titles.size, titles.toSet().size)
         assertTrue(titles.none { it.isBlank() })
+    }
+
+    @Test
+    fun aFindEcusCandidateThatFailedShowsItsFailureNotSilent() {
+        assertEquals("answered", findEcusStatus(EcuAnswer(0x7E0u, 0x7E8u, true, null)))
+        assertEquals("silent", findEcusStatus(EcuAnswer(0x7E0u, 0x7E8u, false, null)))
+        assertEquals(
+            "not checked, No reply in time",
+            findEcusStatus(EcuAnswer(0x7E1u, 0x7E9u, false, FfiException.Timeout())),
+        )
+        assertEquals(
+            "not checked, Adapter error: CAN ERROR",
+            findEcusStatus(EcuAnswer(0x7E1u, 0x7E9u, false, FfiException.Adapter(0u, "CAN ERROR"))),
+        )
     }
 
     @Test

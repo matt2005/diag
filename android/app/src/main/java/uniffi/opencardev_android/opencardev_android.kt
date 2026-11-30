@@ -900,7 +900,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_current_data() and 0xFFFF) != 44443) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_func_elm327_find_ecus() and 0xFFFF) != 51115) {
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_find_ecus() and 0xFFFF) != 2311) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_did() and 0xFFFF) != 32040) {
@@ -1693,7 +1693,8 @@ public object FfiConverterTypeBytePipe: FfiConverter<BytePipe, Long> {
 
 /**
  * What an ELM327 reports about itself, from read-only queries. Optional fields are
- * `None` when the adapter did not answer that query.
+ * `None` when the adapter did not answer that query. The platform-free twin is
+ * `opencardev_elm327::AdapterInfo`; this record is the UniFFI copy Kotlin sees.
  */
 data class AdapterInfo (
     /**
@@ -1764,14 +1765,24 @@ public object FfiConverterTypeAdapterInfo: FfiConverterRustBuffer<AdapterInfo> {
 
 
 /**
- * Whether a candidate ECU answered its TesterPresent request.
+ * Whether a candidate ECU answered its TesterPresent request, or why it could not be
+ * checked.
  */
 data class EcuAnswer (
     var `requestId`: kotlin.UInt
     , 
     var `responseId`: kotlin.UInt
     , 
+    /**
+     * `true` when anything answered on `response_id`. Always `false` with a `failure`.
+     */
     var `answered`: kotlin.Boolean
+    , 
+    /**
+     * Why this candidate could not be checked (a timeout, an adapter error, a lost
+     * link). `None` when the check completed, whether or not the ECU answered.
+     */
+    var `failure`: FfiException?
     
 ){
     
@@ -1791,19 +1802,22 @@ public object FfiConverterTypeEcuAnswer: FfiConverterRustBuffer<EcuAnswer> {
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeFfiError.read(buf),
         )
     }
 
     override fun allocationSize(value: EcuAnswer) = (
             FfiConverterUInt.allocationSize(value.`requestId`) +
             FfiConverterUInt.allocationSize(value.`responseId`) +
-            FfiConverterBoolean.allocationSize(value.`answered`)
+            FfiConverterBoolean.allocationSize(value.`answered`) +
+            FfiConverterOptionalTypeFfiError.allocationSize(value.`failure`)
     )
 
     override fun write(value: EcuAnswer, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`requestId`, buf)
             FfiConverterUInt.write(value.`responseId`, buf)
             FfiConverterBoolean.write(value.`answered`, buf)
+            FfiConverterOptionalTypeFfiError.write(value.`failure`, buf)
     }
 }
 
@@ -2144,6 +2158,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFfiError: FfiConverterRustBuffer<FfiException?> {
+    override fun read(buf: ByteBuffer): FfiException? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiError.read(buf)
+    }
+
+    override fun allocationSize(value: FfiException?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiError.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiException?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiError.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeEcuAnswer: FfiConverterRustBuffer<List<EcuAnswer>> {
     override fun read(buf: ByteBuffer): List<EcuAnswer> {
         val len = buf.getInt()
@@ -2304,8 +2350,11 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
          * answered. Read-only: TesterPresent is the only service sent. Each candidate needs
          * 11-bit IDs, and the list must hold between 1 and 32 candidates. Every candidate is
          * checked before anything is sent, so a refused list writes nothing at all. A silent
-         * ECU is reported as not answering, not as an error. Blocks until all candidates are
-         * done, so call it from the worker thread.
+         * ECU is reported as not answering, not as an error. A failure on one candidate (a
+         * timeout, an adapter error) is recorded in that candidate's `failure` and the next
+         * candidate is still checked, so the answers already gathered are kept; the call itself
+         * fails only for a refused list or a failed adapter setup. Blocks until all candidates
+         * are done, so call it from the worker thread.
          */
     @Throws(ScanException::class) fun `elm327FindEcus`(`pipe`: BytePipe, `candidates`: List<EcuCandidate>): List<EcuAnswer> {
             return FfiConverterSequenceTypeEcuAnswer.lift(

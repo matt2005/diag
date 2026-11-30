@@ -110,45 +110,60 @@ val DECODED_PIDS: Map<Int, (ByteArray) -> Pair<String, String>?> = mapOf(
  * Reads the supported-PID bitmap, then each PID in [DECODED_PIDS] that some ECU lists.
  * Blocks until the adapter answers or Rust times out, so call it only from the scan
  * worker thread, never the main thread (OD-A7).
+ *
+ * A failure of the first call (the adapter setup and the PID 0x00 bitmap) fails the whole
+ * scan, because nothing has been read. A later call that fails as a whole is recorded as a
+ * failure for that PID on each ECU that listed it, and the scan keeps what it already read.
+ * Each call repeats the setup, so a setup failure on a later call is recorded the same way:
+ * the error does not say which step failed.
  */
 fun runScan(pipe: BytePipe): ScanOutcome {
-    try {
-        val supported = HashMap<Int, List<Int>>()
-        val values = HashMap<Int, MutableList<PidValue>>()
-        val failures = HashMap<Int, MutableList<EcuFailure>>()
-        val ids = sortedSetOf<Int>()
+    val supported = HashMap<Int, List<Int>>()
+    val values = HashMap<Int, MutableList<PidValue>>()
+    val failures = HashMap<Int, MutableList<EcuFailure>>()
+    val ids = sortedSetOf<Int>()
 
-        for (reading in elm327CurrentData(pipe, 0x00u)) {
-            val id = reading.id.toInt()
-            ids += id
-            when (val outcome = reading.outcome) {
-                is EcuOutcome.Data -> supported[id] = supportedPids(outcome.bytes)
-                is EcuOutcome.Failed ->
-                    failures.getOrPut(id) { mutableListOf() } += EcuFailure(0x00, describeFailure(outcome.error))
-            }
-        }
-        for ((pid, decode) in DECODED_PIDS) {
-            if (supported.values.none { pid in it }) continue
-            for (reading in elm327CurrentData(pipe, pid.toUByte())) {
-                val id = reading.id.toInt()
-                ids += id
-                when (val outcome = reading.outcome) {
-                    is EcuOutcome.Data -> decode(outcome.bytes)?.let { (label, text) ->
-                        values.getOrPut(id) { mutableListOf() } += PidValue(pid, label, text)
-                    }
-                    is EcuOutcome.Failed ->
-                        failures.getOrPut(id) { mutableListOf() } += EcuFailure(pid, describeFailure(outcome.error))
-                }
-            }
-        }
-        return ScanOutcome.Report(
-            ids.map { id ->
-                EcuReport(id, supported[id].orEmpty(), values[id].orEmpty(), failures[id].orEmpty())
-            },
-        )
+    val bitmaps = try {
+        elm327CurrentData(pipe, 0x00u)
     } catch (e: ScanException.Failed) {
         return ScanOutcome.Failed(describeFailure(e.error))
     }
+    for (reading in bitmaps) {
+        val id = reading.id.toInt()
+        ids += id
+        when (val outcome = reading.outcome) {
+            is EcuOutcome.Data -> supported[id] = supportedPids(outcome.bytes)
+            is EcuOutcome.Failed ->
+                failures.getOrPut(id) { mutableListOf() } += EcuFailure(0x00, describeFailure(outcome.error))
+        }
+    }
+    for ((pid, decode) in DECODED_PIDS) {
+        val listing = supported.filterValues { pid in it }.keys
+        if (listing.isEmpty()) continue
+        val readings = try {
+            elm327CurrentData(pipe, pid.toUByte())
+        } catch (e: ScanException.Failed) {
+            val failure = describeFailure(e.error)
+            for (id in listing) failures.getOrPut(id) { mutableListOf() } += EcuFailure(pid, failure)
+            continue
+        }
+        for (reading in readings) {
+            val id = reading.id.toInt()
+            ids += id
+            when (val outcome = reading.outcome) {
+                is EcuOutcome.Data -> decode(outcome.bytes)?.let { (label, text) ->
+                    values.getOrPut(id) { mutableListOf() } += PidValue(pid, label, text)
+                }
+                is EcuOutcome.Failed ->
+                    failures.getOrPut(id) { mutableListOf() } += EcuFailure(pid, describeFailure(outcome.error))
+            }
+        }
+    }
+    return ScanOutcome.Report(
+        ids.map { id ->
+            EcuReport(id, supported[id].orEmpty(), values[id].orEmpty(), failures[id].orEmpty())
+        },
+    )
 }
 
 /**

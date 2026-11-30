@@ -20,14 +20,22 @@ class RecordedElm327(
     }
 
     companion object {
+        /** The Rust `initialise` sequence, in order, each answered OK. The protocol stays on AUTO. */
         val SETUP: Map<String, String> = mapOf(
             "ATE0" to "ATE0\rOK\r\r>",
             "ATH1" to "ATH1\rOK\r\r>",
             "ATS1" to "ATS1\rOK\r\r>",
+            "ATAR" to "ATAR\rOK\r\r>",
+            "ATSH7DF" to "ATSH7DF\rOK\r\r>",
         )
 
-        /** Two ECUs, 0x7E8 and 0x7E9, both answering every request in [DECODED_PIDS]. */
+        /**
+         * Two ECUs, 0x7E8 and 0x7E9, both answering every request in [DECODED_PIDS]. AUTO has
+         * found protocol 6 (ISO 15765-4 CAN 11/500), which the Rust `ATDPN` check after a bus
+         * request accepts.
+         */
         val DEMO_REPLIES: Map<String, String> = SETUP + mapOf(
+            "ATDPN" to "ATDPN\rA6\r\r>",
             "0100" to "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>",
             "0105" to "0105\r7E8 03 41 05 5A \r7E9 03 41 05 5C \r\r>",
             "010C" to "010C\r7E8 04 41 0C 1A F8 \r7E9 04 41 0C 0B B8 \r\r>",

@@ -76,43 +76,35 @@ class MainActivity : ComponentActivity() {
                             onRun = ::runSimulatedScan,
                             onRunUsb = ::runUsbScan,
                             runLabel = "Run simulated scan",
+                            usbEnabled = !usbBusy(),
                         )
                         AdapterTestSection(
                             state = adapterState,
-                            enabled = scanState != ScanUiState.Running && j2534State != J2534UiState.Running &&
-                                findEcusState != FindEcusUiState.Running && !terminalState.running,
+                            enabled = !usbBusy(),
                             onTest = ::runAdapterTest,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         ReadDidSection(
                             state = readDidState,
-                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                j2534State != J2534UiState.Running && findEcusState != FindEcusUiState.Running &&
-                                !terminalState.running,
+                            enabled = !usbBusy(),
                             onRead = ::runReadDid,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         J2534Section(
                             state = j2534State,
-                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                readDidState != ReadDidUiState.Running && findEcusState != FindEcusUiState.Running &&
-                                !terminalState.running,
+                            enabled = !usbBusy(),
                             onRead = ::runJ2534Read,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         FindEcusSection(
                             state = findEcusState,
-                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                readDidState != ReadDidUiState.Running && j2534State != J2534UiState.Running &&
-                                !terminalState.running,
+                            enabled = !usbBusy(),
                             onFind = ::runFindEcus,
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         TerminalSection(
                             state = terminalState,
-                            enabled = scanState != ScanUiState.Running && adapterState != AdapterUiState.Running &&
-                                readDidState != ReadDidUiState.Running && j2534State != J2534UiState.Running &&
-                                findEcusState != FindEcusUiState.Running,
+                            enabled = !usbBusy(),
                             onSend = ::runTerminalCommand,
                             modifier = Modifier.padding(top = 16.dp),
                         )
@@ -123,15 +115,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * READ-ONLY. The only bytes this scan sends are the ELM327 setup (ATE0, ATH1, ATS1) and
-     * mode 01 requests, all written by the Rust `elm327_current_data` over the pipe. There is
-     * no write, clear (mode 04) or UDS path here, and none may be added to this method.
+     * True while any section holds the adapter. Every USB `run*` method refuses to start while
+     * this is true, so no two of them ask for permission or open the port at once. The buttons
+     * are disabled on the same states.
+     */
+    private fun usbBusy(): Boolean =
+        scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
+            readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
+            findEcusState == FindEcusUiState.Running || terminalState.running
+
+    /**
+     * READ-ONLY. The only bytes this scan sends are the ELM327 setup (ATE0, ATH1, ATS1, ATAR,
+     * ATSH7DF), mode 01 requests and the read-only protocol check (ATDPN, and ATDP when the
+     * protocol is refused), all written by the Rust `elm327_current_data` over the pipe.
+     * There is no write, clear (mode 04) or UDS path here, and none may be added to this method.
      * Bench use only until the user authorizes a vehicle.
      */
     private fun runUsbScan() {
-        if (adapterState == AdapterUiState.Running || j2534State == J2534UiState.Running ||
-            findEcusState == FindEcusUiState.Running
-        ) return
+        if (usbBusy()) return
         scanState = ScanUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -156,9 +157,7 @@ class MainActivity : ComponentActivity() {
      * and nothing is written to the bus. Same bench-only rule as the scan.
      */
     private fun runAdapterTest() {
-        if (scanState == ScanUiState.Running || j2534State == J2534UiState.Running ||
-            findEcusState == FindEcusUiState.Running
-        ) return
+        if (usbBusy()) return
         adapterState = AdapterUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -178,9 +177,7 @@ class MainActivity : ComponentActivity() {
      * method. Same bench-only rule as the scan.
      */
     private fun runReadDid(requestId: Int, responseId: Int, did: Int) {
-        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            j2534State == J2534UiState.Running || findEcusState == FindEcusUiState.Running
-        ) return
+        if (usbBusy()) return
         readDidState = ReadDidUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -201,9 +198,7 @@ class MainActivity : ComponentActivity() {
      * connection is how the adapter returns to ELM327 mode. Same bench-only rule as the scan.
      */
     private fun runJ2534Read(requestId: Int, responseId: Int, timeoutMs: Int) {
-        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            readDidState == ReadDidUiState.Running || findEcusState == FindEcusUiState.Running
-        ) return
+        if (usbBusy()) return
         j2534State = J2534UiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -227,9 +222,7 @@ class MainActivity : ComponentActivity() {
      * Same bench-only rule as the scan.
      */
     private fun runFindEcus(pairs: List<EcuPair>) {
-        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running
-        ) return
+        if (usbBusy()) return
         findEcusState = FindEcusUiState.Running
         usb.requestAdapter { found ->
             val device = found.getOrElse {
@@ -250,10 +243,7 @@ class MainActivity : ComponentActivity() {
      * sections. Same bench-only rule as the scan.
      */
     private fun runTerminalCommand(command: String) {
-        if (scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
-            findEcusState == FindEcusUiState.Running || terminalState.running
-        ) return
+        if (usbBusy()) return
         terminalRefusal(command)?.let {
             terminalState = terminalState.copy(notRun = it)
             return
@@ -284,6 +274,7 @@ class MainActivity : ComponentActivity() {
         UsbOpenFailure.NoAdapter -> "no OpenDIAG adapter attached"
         UsbOpenFailure.PermissionDenied -> "USB permission denied"
         UsbOpenFailure.OpenFailed -> "could not open the adapter's data port"
+        UsbOpenFailure.RequestPending -> "a USB permission request is already waiting for an answer"
         null -> error.javaClass.simpleName
     }
 

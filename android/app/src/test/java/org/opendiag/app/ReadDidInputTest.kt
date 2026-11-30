@@ -39,7 +39,9 @@ class ReadDidInputTest {
     @Test
     fun requestDescriptionNamesTheServiceDidAndIds() {
         val text = describeRequest(0x7E0, 0x7E8, 0xF190)
-        for (part in listOf("0x22", "F190", "7E0", "7E8", "Read-only")) assertTrue(part, part in text)
+        for (part in listOf("0x22", "F190", "7E0", "7E8", "Read-only", "AUTO", "transmits")) assertTrue(part, part in text)
+        // The protocol search and the request both use the bus, so no "nothing is written" claim.
+        assertTrue(text, "nothing" !in text.lowercase())
     }
 
     @Test
