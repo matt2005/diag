@@ -7,9 +7,11 @@
 # are off there). What the two runs cover:
 #   mock      transports driver_loopback and link driver_loopback_isotp against the driver's
 #             mock_peer.py, which loops frames back. Shows the driver ABI and the ReadMsgs path.
-#   firmware  the same two, plus the CLI's cli_loopback (cli-loopback feature), against the
-#             firmware J2534 core with the bus faked by the contract library. The script also
-#             checks the peer's fake bus log for the CAN frames the tests sent.
+#             Then the CLI's cli_loopback (cli-loopback feature): the mock peer is not identified
+#             as OpenDIAG firmware, so voltage, scan and read-did must be refused (D3).
+#   firmware  the same three against the firmware J2534 core with the bus faked by the contract
+#             library; it is identified, so the CLI commands run. The script also checks the
+#             peer's fake bus log for the CAN frames the tests sent.
 # Neither run shows electrical timing, programming compatibility, or real ECU behaviour.
 #
 # Inputs:

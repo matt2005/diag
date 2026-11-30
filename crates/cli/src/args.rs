@@ -30,6 +30,13 @@ confirmation. --yes skips the question only. It never changes the target list.
 voltage reads battery voltage on pin 16 and sends nothing to an ECU.
 --driver is the J2534 library to load (the i686 DLL on Windows, libopendiag.so on Linux).
 --device is the device name passed to PassThruOpen. IDs are hex, with or without 0x.
+With --driver, voltage, scan and read-did first read the driver's version strings. Only the
+OpenDIAG driver reporting OpenDIAG firmware at protobuf wire 3 and J2534 API 05.00 is
+identified. Any other driver is refused, with the reason and the strings it reported, before
+any bus connect or pin 16 read. This includes voltage.
+The OpenDIAG driver finds its adapter (the COM port, or the device path on Linux) in its own
+opendiag.ini. To use another file, set OPENDIAG_DRIVER_CONFIG to its full path before running
+opencardev. opencardev neither reads nor sets OPENDIAG_DRIVER_CONFIG.
 adapters lists J2534 devices from the Windows registry and loads no driver.
 --transport picks the adapter path: j2534 (the default) or elm327. scan and read-did take
 j2534 only.
@@ -865,6 +872,27 @@ mod tests {
             "read-did {DRIVER} {BUS} --ecu 7E0 --rx-offset 8 --did F190 --port COM5"
         ));
         assert!(parse(&read_did).expect_err("read-did").is_usage());
+    }
+
+    /// SIMULATED (text only). The usage names the driver's config variable (D5) and
+    /// says that an unidentified driver is refused for every J2534 command, voltage
+    /// included (D3).
+    #[test]
+    fn usage_names_the_driver_config_and_the_identity_gate() {
+        for text in [
+            "OPENDIAG_DRIVER_CONFIG",
+            "neither reads nor sets",
+            "Any other driver is refused",
+            "This includes voltage.",
+        ] {
+            assert!(USAGE.contains(text), "USAGE lacks {text}");
+        }
+        // The revision in the text is the one the identity check pins (D4).
+        let wire = opencardev_transports::opendiag_fw::PROFILE_WIRE_REVISION;
+        assert!(
+            USAGE.contains(&format!("protobuf wire {wire} and")),
+            "{USAGE}"
+        );
     }
 
     /// SIMULATED (text only). The usage names the transport flag, the port flag, the

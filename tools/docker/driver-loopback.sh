@@ -89,9 +89,10 @@ if [ "$status" -eq 0 ]; then
     cargo test --locked -p opencardev-link --features driver-loopback --test driver_loopback_isotp -- --nocapture --test-threads=1 \
         || status=$?
 fi
-# Phase 8: the opencardev binary itself, against the firmware peer only (the mock peer loops
-# frames back, so its replies to a scan are not a meaningful result).
-if [ "$status" -eq 0 ] && [ "$peer_kind" = "firmware" ]; then
+# Phase 8 and Phase 10 step 2: the opencardev binary itself, against both peers. The firmware
+# peer is identified, so the commands run on its faked bus. The mock peer's version text has no
+# wire revision, so it is unidentified and every command must be refused before any connect (D3).
+if [ "$status" -eq 0 ]; then
     cargo test --locked -p opencardev-cli --features cli-loopback --test cli_loopback -- --nocapture --test-threads=1 \
         || status=$?
 fi

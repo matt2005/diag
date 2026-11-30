@@ -4,6 +4,11 @@
 //! Only read services are sent: TesterPresent (0x3E) and ReadDataByIdentifier (0x22).
 //! The ISO-TP link runs on raw CAN frames, because the J2534 profile declares
 //! ISO 15765 as adapter-framed (AD-8).
+//!
+//! The J2534 commands (`voltage`, `scan`, `read-did`) take the identity the driver's
+//! version strings earned (`opendiag_fw::open`) and refuse an unidentified driver
+//! before anything else, so it never reaches a connect, a bus, or the pin 16 read
+//! (AD-7, D3).
 
 use std::io::Write;
 
@@ -12,10 +17,33 @@ use opencardev_link::IsoTpLink;
 use opencardev_services::{exchange::Timing, uds};
 use opencardev_transports::elm327::{AdapterInfo, ByteStream, Elm327Transport};
 use opencardev_transports::j2534::{Api, J2534Transport};
+use opencardev_transports::opendiag_fw::{Identification, PROFILE_WIRE_REVISION};
 
 use crate::args::{ReadDidArgs, ScanArgs, Target};
 use crate::confirm::{Confirm, Plan, authorize, output_failure};
 use crate::error::Failure;
+
+/// The identity gate for the J2534 commands (D3). An identified OpenDIAG firmware
+/// passes. Anything else is refused with the reason the identity check gave, and
+/// the version strings as the driver returned them.
+///
+/// The decision is the identity result itself, not the capability set and not a
+/// match on any text: the empty set alone would let `voltage` through, because a
+/// pin 16 read needs no declared bus. D3 applies the empty set to `voltage` too.
+pub fn require_identified(identification: &Identification) -> Result<(), Failure> {
+    let Err(reason) = &identification.identity else {
+        return Ok(());
+    };
+    let version = &identification.version;
+    Err(Failure::Unsupported(format!(
+        "refused: the driver did not identify an OpenDIAG adapter ({reason}). \
+         It reported firmware {:?}, DLL {:?}, API {:?}. Only the OpenDIAG driver with \
+         OpenDIAG firmware at protobuf wire {PROFILE_WIRE_REVISION} gets the OpenDIAG \
+         profile, so voltage, scan and read-did are refused before any bus connect or pin \
+         read.",
+        version.firmware, version.dll, version.api
+    )))
+}
 
 /// Battery voltage on pin 16. The J2534 transport provides it. Tests use a fake.
 pub trait BatteryVoltage {
@@ -29,7 +57,14 @@ impl<A: Api> BatteryVoltage for J2534Transport<A> {
 }
 
 /// Reads and prints battery voltage. Sends nothing to an ECU, so it asks nothing.
-pub fn voltage<V: BatteryVoltage>(source: &mut V, out: &mut dyn Write) -> Result<u32, Failure> {
+///
+/// Refused for an unidentified driver before the pin is read (D3).
+pub fn voltage<V: BatteryVoltage>(
+    source: &mut V,
+    identification: &Identification,
+    out: &mut dyn Write,
+) -> Result<u32, Failure> {
+    require_identified(identification)?;
     let millivolts = source.read_battery_mv()?;
     writeln!(out, "Battery voltage (pin 16): {millivolts} mV").map_err(output_failure)?;
     Ok(millivolts)
@@ -143,14 +178,17 @@ impl ScanResult {
 /// Sends TesterPresent to each explicit ECU in `args.targets`, in order.
 ///
 /// The confirmation comes before the session opens, so a declined scan connects
-/// nothing and sends nothing. A transport failure stops the scan.
+/// nothing and sends nothing. A transport failure stops the scan. An unidentified
+/// driver is refused first, before the plan is printed (D3).
 pub fn scan<T: Transport>(
     transport: T,
+    identification: &Identification,
     args: &ScanArgs,
     timing: Timing,
     confirm: &mut dyn Confirm,
     out: &mut dyn Write,
 ) -> Result<Vec<ScanResult>, Failure> {
+    require_identified(identification)?;
     let bus = args.bus.bus();
     require_raw_frames(transport.capabilities())?;
     transport.capabilities().check(&bus)?;
@@ -186,14 +224,17 @@ pub fn scan<T: Transport>(
     Ok(results)
 }
 
-/// Reads one data identifier from one ECU and prints its bytes.
+/// Reads one data identifier from one ECU and prints its bytes. An unidentified
+/// driver is refused first, before the plan is printed (D3).
 pub fn read_did<T: Transport>(
     transport: T,
+    identification: &Identification,
     args: &ReadDidArgs,
     timing: Timing,
     confirm: &mut dyn Confirm,
     out: &mut dyn Write,
 ) -> Result<Vec<u8>, Failure> {
+    require_identified(identification)?;
     let bus = args.bus.bus();
     require_raw_frames(transport.capabilities())?;
     transport.capabilities().check(&bus)?;
@@ -295,6 +336,9 @@ mod tests {
     use opencardev_core::{
         BitRates, Bus, BusCapability, CanIdWidth, Capabilities, Frame, Framing, Transport,
     };
+
+    use opencardev_transports::j2534::Version;
+    use opencardev_transports::opendiag_fw::{OpenDiagIdentity, Unidentified};
 
     use super::*;
     use crate::args::{BusArgs, DriverArgs};
@@ -425,6 +469,69 @@ mod tests {
         }
     }
 
+    /// The identity `opendiag_fw::open` returns for the driver's firmware peer text
+    /// (`"OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset"`).
+    fn identified() -> Identification {
+        Identification {
+            version: Version {
+                firmware: "OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset".to_owned(),
+                dll: "OpenDIAG v1.0.5".to_owned(),
+                api: "05.00".to_owned(),
+            },
+            identity: Ok(OpenDiagIdentity {
+                firmware: "host-test".to_owned(),
+                wire: 3,
+                dll: "v1.0.5".to_owned(),
+            }),
+        }
+    }
+
+    /// The identity `opendiag_fw::open` returns for the driver's mock peer text,
+    /// which names OpenDIAG but carries no wire revision.
+    fn mock_peer() -> Identification {
+        Identification {
+            version: Version {
+                firmware: "OpenDIAG deterministic test peer".to_owned(),
+                dll: "OpenDIAG v1.0.5".to_owned(),
+                api: "05.00".to_owned(),
+            },
+            identity: Err(Unidentified::NoWireRevision),
+        }
+    }
+
+    /// Unidentified results for several reasons, each with the strings that give it.
+    fn unidentified() -> Vec<Identification> {
+        let third_party = Identification {
+            version: Version {
+                firmware: "OBDLink MX+ 5.6.19".to_owned(),
+                dll: "Tactrix OpenPort 2.0".to_owned(),
+                api: "05.00".to_owned(),
+            },
+            identity: Err(Unidentified::DriverNotOpenDiag),
+        };
+        let wire_4 = Identification {
+            version: Version {
+                firmware: "OpenDIAG v1.1.0; protobuf wire 4; J2534 05.00 subset".to_owned(),
+                dll: "OpenDIAG v1.1.0".to_owned(),
+                api: "05.00".to_owned(),
+            },
+            identity: Err(Unidentified::WireRevision { found: 4 }),
+        };
+        vec![mock_peer(), third_party, wire_4]
+    }
+
+    /// The refusal text names the identity check's own reason.
+    fn assert_refused_for(failure: &Failure, identification: &Identification) {
+        let Err(reason) = &identification.identity else {
+            panic!("the case must be unidentified");
+        };
+        assert!(matches!(failure, Failure::Unsupported(_)), "{failure:?}");
+        assert_eq!(failure.exit_code(), 1);
+        let text = failure.to_string();
+        assert!(text.contains(&reason.to_string()), "{text}");
+        assert!(text.contains(&identification.version.firmware), "{text}");
+    }
+
     fn driver() -> DriverArgs {
         DriverArgs {
             driver: "C:/drivers/opendiag32.dll".to_owned(),
@@ -482,7 +589,8 @@ mod tests {
         let mut answer = Answer::new(false);
         let mut out: Vec<u8> = Vec::new();
 
-        let results = scan(transport, &args, FAST, &mut answer, &mut out).expect("scan");
+        let results =
+            scan(transport, &identified(), &args, FAST, &mut answer, &mut out).expect("scan");
 
         let answered: Vec<(u32, u32)> = results
             .iter()
@@ -509,7 +617,15 @@ mod tests {
         let args = scan_args(vec![target(0x7E2, 0x7EA), target(0x7E0, 0x7E8)], true);
         let mut answer = Answer::new(false);
 
-        scan(transport, &args, FAST, &mut answer, &mut Vec::<u8>::new()).expect("scan");
+        scan(
+            transport,
+            &identified(),
+            &args,
+            FAST,
+            &mut answer,
+            &mut Vec::<u8>::new(),
+        )
+        .expect("scan");
 
         let sent = sent_frames(&log);
         assert_eq!(sent.len(), 2);
@@ -525,7 +641,7 @@ mod tests {
         let mut answer = Answer::new(false);
         let mut out: Vec<u8> = Vec::new();
 
-        let result = scan(transport, &args, FAST, &mut answer, &mut out);
+        let result = scan(transport, &identified(), &args, FAST, &mut answer, &mut out);
 
         assert_eq!(result.expect_err("declined"), Failure::Declined);
         assert_eq!(answer.asked, 1);
@@ -548,8 +664,15 @@ mod tests {
         let args = scan_args(vec![target(0x7E0, 0x7E8)], true);
         let mut answer = Answer::new(false);
 
-        let results =
-            scan(transport, &args, FAST, &mut answer, &mut Vec::<u8>::new()).expect("scan");
+        let results = scan(
+            transport,
+            &identified(),
+            &args,
+            FAST,
+            &mut answer,
+            &mut Vec::<u8>::new(),
+        )
+        .expect("scan");
 
         assert_eq!(answer.asked, 0);
         assert_eq!(results.len(), 1);
@@ -564,6 +687,7 @@ mod tests {
 
         scan(
             transport,
+            &identified(),
             &args,
             FAST,
             &mut Answer::new(false),
@@ -583,7 +707,14 @@ mod tests {
         let args = scan_args(vec![target(0x7E0, 0x7E8)], false);
         let mut answer = Answer::new(true);
 
-        let result = scan(transport, &args, FAST, &mut answer, &mut Vec::<u8>::new());
+        let result = scan(
+            transport,
+            &identified(),
+            &args,
+            FAST,
+            &mut answer,
+            &mut Vec::<u8>::new(),
+        );
 
         let failure = result.expect_err("unsupported");
         assert!(matches!(failure, Failure::Unsupported(_)), "{failure:?}");
@@ -599,7 +730,14 @@ mod tests {
         args.bus.bitrate_bps = 250_000;
         let mut answer = Answer::new(true);
 
-        let result = scan(transport, &args, FAST, &mut answer, &mut Vec::<u8>::new());
+        let result = scan(
+            transport,
+            &identified(),
+            &args,
+            FAST,
+            &mut answer,
+            &mut Vec::<u8>::new(),
+        );
 
         assert_eq!(
             result.expect_err("bit rate"),
@@ -624,6 +762,7 @@ mod tests {
 
         let data = read_did(
             transport,
+            &identified(),
             &args,
             FAST,
             &mut Answer::new(false),
@@ -656,13 +795,160 @@ mod tests {
         let mut answer = Answer::new(false);
         let mut out: Vec<u8> = Vec::new();
 
-        let result = read_did(transport, &args, FAST, &mut answer, &mut out);
+        let result = read_did(transport, &identified(), &args, FAST, &mut answer, &mut out);
 
         assert_eq!(result.expect_err("declined"), Failure::Declined);
         assert!(sent_frames(&log).is_empty());
         assert!(log.borrow().connects.is_empty());
         let text = String::from_utf8(out).expect("utf-8");
         assert!(text.contains("ReadDataByIdentifier (0x22 F190)"), "{text}");
+    }
+
+    /// SIMULATED (scripted transport, constructed identity results; no driver). An
+    /// unidentified driver is refused before the plan, the question, any connect or
+    /// any frame, with or without `--yes`. The scripted bus declares raw CAN at
+    /// 500 kbit/s, so the capability check alone would have let the scan through:
+    /// the refusal comes from the identity result.
+    #[test]
+    fn scan_refuses_an_unidentified_driver_before_any_connect() {
+        for identification in unidentified() {
+            for yes in [false, true] {
+                let log = Rc::new(RefCell::new(Log::default()));
+                let transport = ScriptedBus::new(Rc::clone(&log), three_ecus());
+                let args = scan_args(vec![target(0x7E0, 0x7E8)], yes);
+                let mut answer = Answer::new(true);
+                let mut out: Vec<u8> = Vec::new();
+
+                let result = scan(
+                    transport,
+                    &identification,
+                    &args,
+                    FAST,
+                    &mut answer,
+                    &mut out,
+                );
+
+                assert_refused_for(&result.expect_err("unidentified"), &identification);
+                assert_eq!(log.borrow().connects.len(), 0, "no connect");
+                assert!(sent_frames(&log).is_empty());
+                assert_eq!(answer.asked, 0, "refused before the question");
+                assert!(out.is_empty(), "nothing printed: {out:?}");
+            }
+        }
+    }
+
+    /// SIMULATED (scripted transport, constructed identity results; no driver). As for
+    /// scan: an unidentified driver is refused before any connect or frame, although
+    /// the scripted ECU would answer.
+    #[test]
+    fn read_did_refuses_an_unidentified_driver_before_any_connect() {
+        for identification in unidentified() {
+            let log = Rc::new(RefCell::new(Log::default()));
+            let answer = [0x62, 0xF1, 0x90, 0x41];
+            let transport =
+                ScriptedBus::new(Rc::clone(&log), vec![(0x7E0, Ecu::new(0x7E8, &answer))]);
+            let args = ReadDidArgs {
+                driver: driver(),
+                bus: bus(),
+                target: target(0x7E0, 0x7E8),
+                did: 0xF190,
+                yes: true,
+            };
+            let mut confirm = Answer::new(true);
+            let mut out: Vec<u8> = Vec::new();
+
+            let result = read_did(
+                transport,
+                &identification,
+                &args,
+                FAST,
+                &mut confirm,
+                &mut out,
+            );
+
+            assert_refused_for(&result.expect_err("unidentified"), &identification);
+            assert_eq!(log.borrow().connects.len(), 0, "no connect");
+            assert!(sent_frames(&log).is_empty());
+            assert_eq!(confirm.asked, 0);
+            assert!(out.is_empty(), "nothing printed: {out:?}");
+        }
+    }
+
+    /// SIMULATED (constructed identity results). The full refusal text for the
+    /// driver's mock peer: the identity check's reason and the strings as read.
+    #[test]
+    fn the_refusal_names_the_reason_and_the_version_strings() {
+        assert_eq!(
+            require_identified(&mock_peer()),
+            Err(Failure::Unsupported(
+                "refused: the driver did not identify an OpenDIAG adapter (the firmware \
+                 reports no protobuf wire revision). It reported firmware \"OpenDIAG \
+                 deterministic test peer\", DLL \"OpenDIAG v1.0.5\", API \"05.00\". Only the \
+                 OpenDIAG driver with OpenDIAG firmware at protobuf wire 3 gets the OpenDIAG \
+                 profile, so voltage, scan and read-did are refused before any bus connect \
+                 or pin read."
+                    .to_owned()
+            ))
+        );
+        assert_eq!(require_identified(&identified()), Ok(()));
+    }
+
+    /// SIMULATED (scripted transport). An identified driver keeps today's behaviour:
+    /// the scan connects once, sends TesterPresent and reports the answer.
+    #[test]
+    fn scan_runs_as_before_for_an_identified_driver() {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let transport = ScriptedBus::new(Rc::clone(&log), three_ecus());
+        let args = scan_args(vec![target(0x7E0, 0x7E8)], true);
+        let mut out: Vec<u8> = Vec::new();
+
+        let results = scan(
+            transport,
+            &identified(),
+            &args,
+            FAST,
+            &mut Answer::new(false),
+            &mut out,
+        )
+        .expect("scan");
+
+        assert_eq!(results[0].reply, Reply::Answered);
+        assert_eq!(log.borrow().connects.len(), 1);
+        assert_eq!(sent_frames(&log).len(), 1);
+    }
+
+    /// Counts pin 16 reads, so a refusal can be shown to come before the read.
+    struct CountingVoltage {
+        reads: u32,
+    }
+
+    impl BatteryVoltage for CountingVoltage {
+        fn read_battery_mv(&mut self) -> Result<u32, CoreError> {
+            self.reads += 1;
+            Ok(12_600)
+        }
+    }
+
+    /// SIMULATED (fake pin read, constructed identity results). D3: the empty set
+    /// applies to voltage too, so an unidentified driver is refused and the pin is
+    /// never read. An identified one reads it once.
+    #[test]
+    fn voltage_refuses_an_unidentified_driver_before_the_pin_read() {
+        for identification in unidentified() {
+            let mut source = CountingVoltage { reads: 0 };
+            let mut out: Vec<u8> = Vec::new();
+
+            let failure = voltage(&mut source, &identification, &mut out).expect_err("refused");
+
+            assert_refused_for(&failure, &identification);
+            assert_eq!(source.reads, 0, "pin 16 must not be read");
+            assert!(out.is_empty());
+        }
+
+        let mut source = CountingVoltage { reads: 0 };
+        let read = voltage(&mut source, &identified(), &mut Vec::<u8>::new());
+        assert_eq!(read, Ok(12_600));
+        assert_eq!(source.reads, 1);
     }
 
     struct FakeVoltage(Result<u32, CoreError>);
@@ -678,7 +964,7 @@ mod tests {
         let mut source = FakeVoltage(Ok(12_600));
         let mut out: Vec<u8> = Vec::new();
 
-        assert_eq!(voltage(&mut source, &mut out), Ok(12_600));
+        assert_eq!(voltage(&mut source, &identified(), &mut out), Ok(12_600));
         let text = String::from_utf8(out).expect("utf-8");
         assert_eq!(text, "Battery voltage (pin 16): 12600 mV\n");
     }
@@ -686,7 +972,8 @@ mod tests {
     #[test]
     fn voltage_reports_a_transport_failure() {
         let mut source = FakeVoltage(Err(CoreError::Timeout));
-        let failure = voltage(&mut source, &mut Vec::<u8>::new()).expect_err("timeout");
+        let failure =
+            voltage(&mut source, &identified(), &mut Vec::<u8>::new()).expect_err("timeout");
         assert_eq!(
             failure,
             Failure::Operation("timed out waiting for a reply".to_owned())

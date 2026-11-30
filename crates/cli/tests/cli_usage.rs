@@ -128,6 +128,18 @@ fn a_port_without_the_elm327_transport_exits_two() {
     assert!(result.stderr.contains("--port"), "{}", result.stderr);
 }
 
+/// SIMULATED. The help text names the driver's config variable (D5, documentation only)
+/// and says that an unidentified driver is refused for voltage too (D3). No driver is
+/// loaded.
+#[test]
+fn help_documents_the_driver_config_and_the_identity_gate() {
+    let result = run(&["--help"]);
+    assert_eq!(result.code, Some(0));
+    for text in ["OPENDIAG_DRIVER_CONFIG", "This includes voltage."] {
+        assert!(result.stdout.contains(text), "{text}: {}", result.stdout);
+    }
+}
+
 /// SIMULATED. The help text documents the ELM327 transport, the 1209:D1A6 filter and
 /// that adapters opens no port.
 #[test]
