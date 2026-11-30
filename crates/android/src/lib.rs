@@ -128,12 +128,17 @@ pub struct EcuCandidate {
     pub response_id: u32,
 }
 
-/// Whether a candidate ECU answered its TesterPresent request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+/// Whether a candidate ECU answered its TesterPresent request, or why it could not be
+/// checked.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EcuAnswer {
     pub request_id: u32,
     pub response_id: u32,
+    /// `true` when anything answered on `response_id`. Always `false` with a `failure`.
     pub answered: bool,
+    /// Why this candidate could not be checked (a timeout, an adapter error, a lost
+    /// link). `None` when the check completed, whether or not the ECU answered.
+    pub failure: Option<FfiError>,
 }
 
 /// The most candidates one find-ECUs call may check.
@@ -143,11 +148,22 @@ const MAX_CANDIDATES: usize = 32;
 /// answered. Read-only: TesterPresent is the only service sent. Each candidate needs
 /// 11-bit IDs, and the list must hold between 1 and 32 candidates. Every candidate is
 /// checked before anything is sent, so a refused list writes nothing at all. A silent
-/// ECU is reported as not answering, not as an error. Blocks until all candidates are
-/// done, so call it from the worker thread.
+/// ECU is reported as not answering, not as an error. A failure on one candidate (a
+/// timeout, an adapter error) is recorded in that candidate's `failure` and the next
+/// candidate is still checked, so the answers already gathered are kept; the call itself
+/// fails only for a refused list or a failed adapter setup. Blocks until all candidates
+/// are done, so call it from the worker thread.
 #[uniffi::export]
 pub fn elm327_find_ecus(
     pipe: Arc<dyn BytePipe>,
+    candidates: Vec<EcuCandidate>,
+) -> Result<Vec<EcuAnswer>, ScanError> {
+    find_ecus(elm327::pipe_link(pipe), candidates)
+}
+
+/// `elm327_find_ecus` over a link the caller built, so a test can shorten the reply wait.
+fn find_ecus(
+    mut link: elm327::PipeLink,
     candidates: Vec<EcuCandidate>,
 ) -> Result<Vec<EcuAnswer>, ScanError> {
     if candidates.is_empty() || candidates.len() > MAX_CANDIDATES {
@@ -159,15 +175,21 @@ pub fn elm327_find_ecus(
     for candidate in &candidates {
         elm327::check_standard_ids(candidate.request_id, candidate.response_id)?;
     }
-    let mut link = elm327::pipe_link(pipe);
     link.initialise()?;
     let mut answers = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        let answered = link.tester_present(candidate.request_id, candidate.response_id)?;
+        // Each check sets its own ATSH and ATCRA first, so a failed restore after one
+        // candidate does not leave the next pointed at the wrong ECU.
+        let (answered, failure) =
+            match link.tester_present(candidate.request_id, candidate.response_id) {
+                Ok(answered) => (answered, None),
+                Err(error) => (false, Some(FfiError::from(error))),
+            };
         answers.push(EcuAnswer {
             request_id: candidate.request_id,
             response_id: candidate.response_id,
             answered,
+            failure,
         });
     }
     Ok(answers)

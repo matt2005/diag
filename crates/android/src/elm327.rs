@@ -188,7 +188,17 @@ mod tests {
 
     // Hand-written ELM327 text in the shape the adapter sends; not captured from a
     // device.
-    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>";
+    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>\
+                         ATAR\rOK\r\r>ATSH7DF\rOK\r\r>ATSP6\rOK\r\r>";
+    /// What `initialise` writes, in order.
+    const SETUP_WRITES: [&str; 6] = [
+        "ATE0\r",
+        "ATH1\r",
+        "ATS1\r",
+        "ATAR\r",
+        "ATSH7DF\r",
+        "ATSP6\r",
+    ];
     const TWO_ECUS: &str =
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
 
@@ -225,10 +235,9 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(
-            *pipe.written.lock().unwrap(),
-            vec!["ATE0\r", "ATH1\r", "ATS1\r", "0100\r"]
-        );
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.push("0100\r");
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
     #[test]
@@ -334,19 +343,100 @@ mod tests {
         );
         // The adapter adds the length byte, so the wire carries 03 22 F1 90. Only
         // service 0x22 is ever sent.
-        assert_eq!(
-            *pipe.written.lock().unwrap(),
-            vec![
-                "ATE0\r",
-                "ATH1\r",
-                "ATS1\r",
-                "ATSH7E0\r",
-                "ATCRA7E8\r",
-                "22F190\r",
-                RESTORE[0],
-                RESTORE[1]
-            ]
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.extend([
+            "ATSH7E0\r",
+            "ATCRA7E8\r",
+            "22F190\r",
+            RESTORE[0],
+            RESTORE[1],
+        ]);
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
+    /// Queues a reply that never comes, so the command written at that point times out.
+    fn push_silence(pipe: &ScriptedPipe) {
+        pipe.replies.lock().unwrap().push_back(Vec::new());
+    }
+
+    /// Appends scripted replies after the ones already queued.
+    fn push_replies(pipe: &ScriptedPipe, text: &str) {
+        let more = ScriptedPipe::with_chunks(text, 6);
+        let more = std::mem::take(&mut *more.replies.lock().unwrap());
+        pipe.replies.lock().unwrap().extend(more);
+    }
+
+    #[test]
+    fn find_ecus_records_a_timeout_against_its_candidate_and_checks_the_next() {
+        // Candidate 1 (7E0/7E8) never answers the TesterPresent request at all, not even
+        // NO DATA; candidate 2 (7E1/7E9) answers.
+        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{ADDRESSING}"), 6);
+        push_silence(&pipe);
+        push_replies(
+            &pipe,
+            &format!(
+                "{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{RESTORED}"
+            ),
         );
+        let candidates = vec![
+            crate::EcuCandidate {
+                request_id: ECU,
+                response_id: ECU_REPLY,
+            },
+            crate::EcuCandidate {
+                request_id: 0x7E1,
+                response_id: 0x7E9,
+            },
+        ];
+        let answers = crate::find_ecus(link(pipe.clone()), candidates);
+        assert_eq!(
+            answers,
+            Ok(vec![
+                crate::EcuAnswer {
+                    request_id: ECU,
+                    response_id: ECU_REPLY,
+                    answered: false,
+                    failure: Some(FfiError::Timeout),
+                },
+                crate::EcuAnswer {
+                    request_id: 0x7E1,
+                    response_id: 0x7E9,
+                    answered: true,
+                    failure: None,
+                },
+            ])
+        );
+        // The restore still ran after the timeout, and candidate 2 was addressed afresh.
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", RESTORE[0], RESTORE[1]]);
+        expected.extend(["ATSH7E1\r", "ATCRA7E9\r", "3E00\r", RESTORE[0], RESTORE[1]]);
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn adapter_info_leaves_out_a_refused_description_and_succeeds() {
+        let pipe = ScriptedPipe::with_chunks(
+            "ATI\rELM327 v1.5\r\r>AT@1\r?\r\r>ATDP\rAUTO\r\r>ATDPN\rA0\r\r>ATRV\r12.6V\r\r>",
+            6,
+        );
+        let info = crate::elm327_adapter_info(pipe).expect("identify");
+        assert_eq!(info.device_description, None);
+        assert_eq!(info.battery_volts.as_deref(), Some("12.6V"));
+    }
+
+    #[test]
+    fn find_ecus_still_fails_when_the_setup_fails() {
+        let pipe = ScriptedPipe::with_chunks("ATE0\r?\r\r>", 6);
+        let candidates = vec![crate::EcuCandidate {
+            request_id: ECU,
+            response_id: ECU_REPLY,
+        }];
+        assert!(matches!(
+            crate::find_ecus(link(pipe), candidates),
+            Err(ScanError::Failed {
+                error: FfiError::Protocol { .. }
+            })
+        ));
     }
 
     #[test]

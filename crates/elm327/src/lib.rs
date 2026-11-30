@@ -29,8 +29,10 @@ const MAX_PENDING: u32 = 10;
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
 
-/// How long one command may take. The first OBD request makes the ELM327 search for
-/// the protocol, which takes seconds, so the service's P2 is not enough.
+/// How long one command may take. On protocol AUTO the first OBD request makes the
+/// ELM327 search for the protocol, which takes seconds, so the service's P2 is not
+/// enough. `initialise` now fixes the protocol, but the wait is kept for an adapter
+/// that is slow to open the bus.
 const DEFAULT_REPLY_WAIT: Duration = Duration::from_secs(8);
 
 /// The byte stream an `Elm327Link` talks over.
@@ -131,10 +133,27 @@ impl<S: ByteStream> Elm327Link<S> {
         self
     }
 
-    /// Echo off, headers on (to learn which ECU answered), spaces on. Each must
-    /// answer `OK`.
+    /// Echo off, headers on (to learn which ECU answered), spaces on, then the addressing
+    /// and the protocol every request here assumes. Each must answer `OK`.
+    ///
+    /// `ATAR` and `ATSH7DF` put back automatic receive filtering and the functional
+    /// request ID. A physical request (`read_data_by_identifier`, `tester_present`) points
+    /// the adapter at one ECU and restores it afterwards, but that restore can fail, and
+    /// another client may have changed the addressing before this one. Setting it here
+    /// means a functional request is never sent on a physical ID or filtered to one
+    /// reply ID left over from an earlier call.
+    ///
+    /// `ATSP6` fixes ISO 15765-4 CAN, 11-bit IDs, 500 kbit/s, so the adapter does not
+    /// search its AUTO protocol list, which would try other buses (and their wake-up or
+    /// initialisation traffic) before CAN. The consequence: a vehicle that is not on
+    /// CAN 11/500 (J1850, ISO 9141, KWP2000, or CAN 29-bit or 250 kbit/s) will not
+    /// answer anything on this path. It is the only protocol the reply parser handles
+    /// anyway (11-bit IDs only). The OpenDIAG firmware keeps no EEPROM, so `ATSP` is not
+    /// stored there (`elm327_at.c`, the `SP`/`TP` case); on another ELM327 it may become
+    /// the stored default.
     pub fn initialise(&mut self) -> Result<(), CoreError> {
-        for command in ["ATE0", "ATH1", "ATS1"] {
+        let functional_header = format!("ATSH{FUNCTIONAL_ID:03X}");
+        for command in ["ATE0", "ATH1", "ATS1", "ATAR", &functional_header, "ATSP6"] {
             let lines = self.command(command)?;
             if !lines.iter().any(|line| line == "OK") {
                 return Err(CoreError::Protocol {
@@ -148,17 +167,28 @@ impl<S: ByteStream> Elm327Link<S> {
     /// Read-only identity queries: `ATI`, `AT@1`, `ATDP`, `ATDPN` and `ATRV`. None of them
     /// changes the adapter's settings or sends anything on the bus. `ATI` must answer;
     /// the others are optional, because clones and older firmware often leave them out.
+    /// An optional query that times out or is refused (`?`) is left as `None` and the
+    /// call goes on; a transport failure (a closed or broken link) still fails it.
     pub fn identify(&mut self) -> Result<AdapterInfo, CoreError> {
         let version = self.query("ATI")?.ok_or(CoreError::Protocol {
             what: "ELM327 did not identify itself",
         })?;
         Ok(AdapterInfo {
             version,
-            device_description: self.query("AT@1")?,
-            protocol: self.query("ATDP")?,
-            protocol_number: self.query("ATDPN")?,
-            battery_volts: self.query("ATRV")?,
+            device_description: self.optional_query("AT@1")?,
+            protocol: self.optional_query("ATDP")?,
+            protocol_number: self.optional_query("ATDPN")?,
+            battery_volts: self.optional_query("ATRV")?,
         })
+    }
+
+    /// `query` for an answer the caller can do without: a timeout becomes `None`. Any
+    /// other error (a transport failure, a dropped byte) is still returned.
+    fn optional_query(&mut self, command: &str) -> Result<Option<String>, CoreError> {
+        match self.query(command) {
+            Err(CoreError::Timeout) => Ok(None),
+            other => other,
+        }
     }
 
     /// The first reply line of one command, or `None` for a missing, `NO DATA` or error reply.
@@ -236,8 +266,8 @@ impl<S: ByteStream> Elm327Link<S> {
     /// at the ECU with `ATSH` and `ATCRA`, and afterwards, on success and on error,
     /// put back with `ATAR` and `ATSH 7DF` so later mode 01 queries behave as before.
     /// If that restore itself fails (a dead pipe, for instance) the failure is reported
-    /// only when the read succeeded, and the adapter may stay pointed at the ECU until
-    /// it is reset.
+    /// only when the read succeeded. A failed restore does not carry over to a later
+    /// request made after `initialise`, which sets `ATAR` and `ATSH 7DF` again.
     pub fn read_data_by_identifier(
         &mut self,
         request_id: u32,
@@ -305,7 +335,7 @@ impl<S: ByteStream> Elm327Link<S> {
         self.set(&format!("ATCRA{response_id:03X}"))?;
         let lines = self.command(&tester_present_request())?;
         for line in &lines {
-            if line == "NO DATA" {
+            if line == "NO DATA" || is_bus_init(line) {
                 continue;
             }
             if let Some(error) = adapter_error(line) {
@@ -360,7 +390,7 @@ fn scan_did_reply(
     // A first frame in progress: total length, bytes so far, next sequence number.
     let mut partial: Option<(usize, Vec<u8>, u8)> = None;
     for line in lines {
-        if line == "NO DATA" {
+        if line == "NO DATA" || is_bus_init(line) {
             continue;
         }
         if let Some(error) = adapter_error(line) {
@@ -461,6 +491,16 @@ fn scan_did_reply(
     Ok(None)
 }
 
+/// The adapter's progress report on a slow bus initialisation, `BUS INIT: ...OK` or
+/// `BUS INIT: ...ERROR` (`elm327_at.c` prints it before the reply on a non-CAN protocol).
+/// It is not data from an ECU, so the request loops skip it rather than parse it as a
+/// header line. A failed init is skipped too: the OpenDIAG firmware sends nothing after
+/// it, so the reply reads as silence, not as a failed call. An error line that does
+/// follow (`?`, `UNABLE TO CONNECT`) still fails the call.
+fn is_bus_init(line: &str) -> bool {
+    line.starts_with("BUS INIT")
+}
+
 /// The adapter's own error text, such as `?` or `BUS INIT: ...ERROR` or `UNABLE TO CONNECT`.
 /// The ELM327 has no numeric status, so `code` is 0 and the text is the description.
 /// Public because the Android-only mode switch in `opencardev-android` reads the same
@@ -533,7 +573,7 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
 
         let mut replies: Vec<FunctionalReply> = Vec::new();
         for line in lines? {
-            if line == "NO DATA" {
+            if line == "NO DATA" || is_bus_init(&line) {
                 continue;
             }
             if let Some(error) = adapter_error(&line) {
@@ -572,9 +612,26 @@ mod tests {
         chunks: Arc<Mutex<VecDeque<Vec<u8>>>>,
         written: Arc<Mutex<Vec<String>>>,
         dropped: Arc<Mutex<VecDeque<u32>>>,
+        /// With `Some(n)`, every write after the first `n` fails as a closed link.
+        broken_after: Arc<Mutex<Option<usize>>>,
     }
 
     impl ScriptedStream {
+        /// Queues a reply that never comes: the next write releases nothing, so that
+        /// command times out. Queued in order with the scripted text.
+        fn then_silent(self) -> Self {
+            self.replies.lock().unwrap().push_back(Vec::new());
+            self
+        }
+
+        /// Appends scripted replies after the ones already queued.
+        fn then(self, text: &str) -> Self {
+            let more = Self::with_chunks(text, 4);
+            let more = std::mem::take(&mut *more.replies.lock().unwrap());
+            self.replies.lock().unwrap().extend(more);
+            self
+        }
+
         fn with_chunks(text: &str, size: usize) -> Self {
             let stream = Self::default();
             let mut rest = text;
@@ -593,6 +650,13 @@ mod tests {
 
     impl ByteStream for ScriptedStream {
         fn write(&mut self, bytes: &[u8]) -> Result<(), CoreError> {
+            if let Some(limit) = *self.broken_after.lock().unwrap()
+                && self.written.lock().unwrap().len() >= limit
+            {
+                return Err(CoreError::Transport {
+                    reason: TransportReason::Disconnected,
+                });
+            }
             if let Some(reply) = self.replies.lock().unwrap().pop_front() {
                 self.chunks.lock().unwrap().extend(reply);
             }
@@ -616,12 +680,42 @@ mod tests {
 
     // Hand-written ELM327 text in the shape the adapter sends; not captured from a
     // device.
-    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>";
+    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>\
+                         ATAR\rOK\r\r>ATSH7DF\rOK\r\r>ATSP6\rOK\r\r>";
+    /// What `initialise` writes, in order.
+    const SETUP_WRITES: [&str; 6] = [
+        "ATE0\r",
+        "ATH1\r",
+        "ATS1\r",
+        "ATAR\r",
+        "ATSH7DF\r",
+        "ATSP6\r",
+    ];
     const TWO_ECUS: &str =
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
 
     fn link(stream: ScriptedStream) -> Elm327Link<ScriptedStream> {
         Elm327Link::new(stream).with_reply_wait(Duration::from_millis(200))
+    }
+
+    #[test]
+    fn initialise_sets_echo_headers_spaces_addressing_and_protocol_in_order() {
+        let stream = ScriptedStream::with_chunks(SETUP, 5);
+        assert_eq!(link(stream.clone()).initialise(), Ok(()));
+        assert_eq!(*stream.written.lock().unwrap(), SETUP_WRITES);
+    }
+
+    #[test]
+    fn initialise_fails_when_the_protocol_is_refused() {
+        let text = SETUP.replace("ATSP6\rOK", "ATSP6\r?");
+        let stream = ScriptedStream::with_chunks(&text, 5);
+        assert_eq!(
+            link(stream.clone()).initialise(),
+            Err(CoreError::Protocol {
+                what: "ELM327 did not accept a setup command",
+            })
+        );
+        assert_eq!(*stream.written.lock().unwrap(), SETUP_WRITES);
     }
 
     #[test]
@@ -632,10 +726,11 @@ mod tests {
             framer.push(text.as_bytes());
             std::iter::from_fn(|| framer.next_reply()).collect::<Vec<_>>()
         };
-        assert_eq!(whole.len(), 4);
+        assert_eq!(whole.len(), 7);
         assert_eq!(whole[0], vec!["ATE0", "OK"]);
+        assert_eq!(whole[5], vec!["ATSP6", "OK"]);
         assert_eq!(
-            whole[3],
+            whole[6],
             vec![
                 "0100",
                 "SEARCHING...",
@@ -690,6 +785,65 @@ mod tests {
                 what: "ELM327 did not identify itself",
             })
         );
+    }
+
+    #[test]
+    fn an_optional_query_that_times_out_is_left_out_and_identify_succeeds() {
+        let stream = ScriptedStream::with_chunks("ATI\rELM327 v1.5\r\r>", 4)
+            .then_silent()
+            .then("ATDP\rISO 15765-4 (CAN 11/500)\r\r>ATDPN\r6\r\r>ATRV\r12.6V\r\r>");
+        assert_eq!(
+            link(stream.clone()).identify(),
+            Ok(AdapterInfo {
+                version: "ELM327 v1.5".to_owned(),
+                device_description: None,
+                protocol: Some("ISO 15765-4 (CAN 11/500)".to_owned()),
+                protocol_number: Some("6".to_owned()),
+                battery_volts: Some("12.6V".to_owned()),
+            })
+        );
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            ["ATI\r", "AT@1\r", "ATDP\r", "ATDPN\r", "ATRV\r"]
+        );
+    }
+
+    #[test]
+    fn every_optional_query_timing_out_still_identifies_the_adapter() {
+        let stream = ScriptedStream::with_chunks("ATI\rELM327 v1.5\r\r>", 4)
+            .then_silent()
+            .then_silent()
+            .then_silent()
+            .then_silent();
+        assert_eq!(
+            link(stream).identify(),
+            Ok(AdapterInfo {
+                version: "ELM327 v1.5".to_owned(),
+                device_description: None,
+                protocol: None,
+                protocol_number: None,
+                battery_volts: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_broken_link_during_an_optional_query_still_fails_identify() {
+        let stream = ScriptedStream::with_chunks("ATI\rELM327 v1.5\r\r>", 4);
+        // ATI goes out; the link closes before AT@1.
+        *stream.broken_after.lock().unwrap() = Some(1);
+        assert_eq!(
+            link(stream).identify(),
+            Err(CoreError::Transport {
+                reason: TransportReason::Disconnected,
+            })
+        );
+    }
+
+    #[test]
+    fn a_timeout_on_the_required_ati_still_fails_identify() {
+        let stream = ScriptedStream::default().then_silent();
+        assert_eq!(link(stream).identify(), Err(CoreError::Timeout));
     }
 
     #[test]
@@ -923,6 +1077,86 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_bus_init_line_before_the_reply_is_skipped_by_the_did_read() {
+        for progress in ["BUS INIT: ...OK", "BUS INIT: ...ERROR", "BUS INIT: ..."] {
+            let reply = format!(
+                "{progress}\r{}",
+                frames(ECU_REPLY, &[0x62, 0xF1, 0x90, 0x41])
+            );
+            assert_eq!(read(&did_pipe(&reply)), Ok(vec![0x41]), "{progress}");
+        }
+    }
+
+    #[test]
+    fn bus_init_lines_alone_are_no_frames_for_the_did_read() {
+        let lines = [
+            "BUS INIT: ...OK".to_owned(),
+            "BUS INIT: ...ERROR".to_owned(),
+        ];
+        let mut pending = 0;
+        assert_eq!(
+            scan_did_reply(&lines, ECU_REPLY, 0xF190, &mut pending),
+            Ok(None)
+        );
+        assert_eq!(pending, 0);
+        // As with NO DATA, no reply from the ECU is a timeout of the read, not a
+        // protocol error.
+        assert_eq!(
+            read(&did_pipe("BUS INIT: ...ERROR\r")),
+            Err(CoreError::Timeout)
+        );
+    }
+
+    #[test]
+    fn a_bus_init_line_does_not_count_as_a_tester_present_answer_or_error() {
+        let pipe = tester_present_pipe("BUS INIT: ...ERROR\r");
+        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(false));
+    }
+
+    fn functional(text: &str) -> Result<Vec<FunctionalReply>, CoreError> {
+        let responders = [FunctionalResponder {
+            response_id: ECU_REPLY,
+            flow_control_id: ECU,
+        }];
+        link(ScriptedStream::with_chunks(text, 5)).request_functional(
+            FUNCTIONAL_ID,
+            &[0x01, 0x00],
+            &responders,
+            Duration::ZERO,
+        )
+    }
+
+    #[test]
+    fn a_bus_init_line_before_the_reply_is_skipped_by_the_functional_request() {
+        assert_eq!(
+            functional("0100\rSEARCHING...\rBUS INIT: ...OK\r7E8 06 41 00 BE 3E A8 13 \r\r>"),
+            Ok(vec![FunctionalReply {
+                id: ECU_REPLY,
+                payload: Ok(vec![0x41, 0x00, 0xBE, 0x3E, 0xA8, 0x13]),
+            }])
+        );
+    }
+
+    #[test]
+    fn bus_init_lines_alone_are_no_frames_for_the_functional_request() {
+        assert_eq!(
+            functional("0100\rBUS INIT: ...OK\rBUS INIT: ...ERROR\r\r>"),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn an_error_line_after_bus_init_still_fails_the_functional_request() {
+        assert_eq!(
+            functional("0100\rBUS INIT: ...ERROR\rUNABLE TO CONNECT\r\r>"),
+            Err(CoreError::Adapter {
+                code: 0,
+                description: "UNABLE TO CONNECT".to_owned(),
+            })
+        );
     }
 
     #[test]
