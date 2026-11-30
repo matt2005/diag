@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 2, 5 and 8: runs the transport, the ISO-TP link and the CLI against the real Linux J2534
+# Phase 2, 5, 8 and 10: runs the transport, the ISO-TP link and the CLI against the real Linux J2534
 # driver and a loopback peer. Host only; no adapter is touched.
 #
 # Inputs:
@@ -81,8 +81,73 @@ export HOME="$work/home"
 export XDG_STATE_HOME="$work/state"
 export OPENCARDEV_LOOPBACK_PEER="$peer_kind"
 
-# Each test is one connection to the peer, so the firmware peer logs one close per test.
+show_peer_log() {
+    echo "peer log:" >&2
+    cat "$work/peer.log" >&2
+}
+
+# Phase 10 step 3: opendiag_fw::open against this peer, one connection. It runs before any
+# test sends a frame: the firmware peer prints its whole fake bus transmit log at every close,
+# so the log must hold no FIRMWARE_CAN_TX line after this connection. The mock peer never
+# prints FIRMWARE_CAN_TX and does not log a CAN connect or send, so for it the driver's own
+# API trace is the evidence: it is turned on for this run only, in its own state directory.
+trace_state="$work/trace-state"
+mkdir -p "$trace_state"
+sed 's/^Enabled=0$/Enabled=1/' "$work/opendiag.ini" > "$work/opendiag-trace.ini"
+startups_before="$(grep -c "^Startup: AT VIF PASSTHRU$" "$work/peer.log" || true)"
 status=0
+OPENDIAG_DRIVER_CONFIG="$work/opendiag-trace.ini" XDG_STATE_HOME="$trace_state" \
+    cargo test --locked -p opencardev-transports --features driver-loopback --test opendiag_fw_loopback -- --nocapture --test-threads=1 \
+    || status=$?
+if [ "$status" -ne 0 ]; then
+    show_peer_log
+    exit "$status"
+fi
+# One file, read by grep directly: grep -q on a pipe can fail the pipe under pipefail.
+trace="$work/trace.log"
+cat "$trace_state"/opendiag/opendiag-*.log > "$trace" 2>/dev/null || true
+trace_fail() {
+    echo "opendiag_fw_loopback: $1; driver trace:" >&2
+    cat "$trace" >&2
+    show_peer_log
+    exit 1
+}
+# Without these the absence checks below would prove nothing.
+for call in PassThruOpen PassThruReadVersion; do
+    grep -q " $call " "$trace" || trace_fail "the driver trace has no $call"
+done
+startups_after="$(grep -c "^Startup: AT VIF PASSTHRU$" "$work/peer.log" || true)"
+if [ "$startups_after" -le "$startups_before" ]; then
+    trace_fail "the peer saw no new link startup, so the test did not reach this peer"
+fi
+# No test in this file sends, so no message may reach the driver for either peer.
+if grep -q " PassThruQueueMsgs " "$trace"; then
+    trace_fail "a message was queued to the driver"
+fi
+if [ "$peer_kind" = "mock" ]; then
+    # Unidentified: the connect must be refused before the driver is called (AD-7, D3).
+    if grep -q " PassThruConnect " "$trace"; then
+        trace_fail "the unidentified mock peer reached PassThruConnect"
+    fi
+else
+    if ! grep -q " PassThruConnect " "$trace"; then
+        trace_fail "the identified firmware peer never reached PassThruConnect"
+    fi
+    for _ in $(seq 300); do
+        if grep -q "FIRMWARE_CONNECTION_CLOSED" "$work/peer.log"; then break; fi
+        sleep 0.1
+    done
+    grep -q "FIRMWARE_CONNECTION_CLOSED" "$work/peer.log" \
+        || trace_fail "the firmware peer did not close the step 3 connection"
+fi
+if grep -q "^FIRMWARE_CAN_TX " "$work/peer.log"; then
+    trace_fail "the peer's fake bus transmitted a CAN frame during opendiag_fw_loopback"
+fi
+echo "opendiag_fw_loopback: $peer_kind peer, driver trace and peer log checks passed"
+echo "opendiag_fw_loopback: driver calls traced (BEGIN lines):"
+sed -n 's/.* \(PassThru[A-Za-z]*\) BEGIN.*/\1/p' "$trace" | sort | uniq -c
+
+# Each test is one connection to the peer, so the firmware peer logs one close per test.
 cargo test --locked -p opencardev-transports --features driver-loopback --test driver_loopback -- --nocapture \
     || status=$?
 if [ "$status" -eq 0 ]; then
@@ -107,7 +172,8 @@ fi
 if [ "$peer_kind" = "firmware" ]; then
     for _ in $(seq 300); do
         closed="$(grep -c "FIRMWARE_CONNECTION_CLOSED" "$work/peer.log" || true)"
-        if [ "$closed" -ge 4 ]; then break; fi
+        # At least 4 for the tests after opendiag_fw_loopback, plus its 1.
+        if [ "$closed" -ge 5 ]; then break; fi
         sleep 0.1
     done
     if ! grep -q "^FIRMWARE_CAN_TX 000007e00100$" "$work/peer.log"; then

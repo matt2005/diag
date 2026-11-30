@@ -35,6 +35,11 @@ hardware-readonly = []
 name = "driver_loopback"
 required-features = ["driver-loopback"]
 
+# Phase 10 step 3: opendiag_fw::open against both loopback peers.
+[[test]]
+name = "opendiag_fw_loopback"
+required-features = ["driver-loopback"]
+
 [[test]]
 name = "hardware_readonly"
 required-features = ["hardware-readonly"]

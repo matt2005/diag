@@ -12,6 +12,9 @@
 #   firmware  the same three against the firmware J2534 core with the bus faked by the contract
 #             library; it is identified, so the CLI commands run. The script also checks the
 #             peer's fake bus log for the CAN frames the tests sent.
+# Both runs first run transports opendiag_fw_loopback (Phase 10 step 3): the firmware peer is
+# identified at wire 3 with the full profile; the mock peer gets the empty set and its raw CAN
+# connect is refused. The driver's API trace and the peer log must show no frame queued or sent.
 # Neither run shows electrical timing, programming compatibility, or real ECU behaviour.
 #
 # Inputs:
