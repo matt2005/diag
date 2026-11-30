@@ -1,6 +1,8 @@
 # Phase 11: Android app plan
 
-Plan only, written 2026-11-22. Nothing here is built unless section 2 says so. Pins are in the architecture spine (Stack section) and in OD-2, OD-7 and OD-8 of `docs/plan-opencardev-diag.md`.
+Plan written 2026-11-22; status corrected 2026-11-30. Sections 2 and 5 carry the status of what is built.
+
+Current state (2026-11-30): milestones 1 to 5 are done on the host or the emulator, and milestone 5 is partial (no DTC list; the only Compose test file covers the simulated scan). Milestone 6 is built and checked on the bench with no vehicle; its check on a named vehicle has not been run, and no ECU reply has been recorded. The terminal is read-only (commit 744afc8): it sends only the AT queries ATI, AT@1, ATRV, ATDP and ATDPN, and OBD services 01, 02, 03, 07, 09 and 0A. Phase 11 change (committed in 8f0f23c and 391b0fb): the adapter initialise step sends ATE0, ATH1, ATS1, ATAR and ATSH7DF, so it resets the addressing; it keeps the protocol on AUTO and verifies the protocol the adapter found with ATDPN. The Android gate passes on simulated evidence only; nothing has run on a device or an adapter since these changes. Pins are in the architecture spine (Stack section) and in OD-2, OD-7 and OD-8 of `docs/plan-opencardev-diag.md`.
 
 ## 1. Goal and scope
 
@@ -15,13 +17,13 @@ Out of scope:
 
 ## 2. What already exists
 
-- `android/`: one Compose activity, `org.opendiag.app`, showing static text ("No adapter connected", "The native driver is not wired yet."). Pins: Kotlin 2.4.21, Gradle 9.9.2, AGP 9.5.1, Compose BOM 2026.11.01, compileSdk 37.1, build-tools 37.0.0, minSdk 26, targetSdk 37. A debug APK builds in Docker. It has not been run on a device or emulator. The manifest declares no permissions.
-- `docker/android.Dockerfile`: JDK 17, SDK platform 37.1, build-tools 37.0.0, NDK 30.0.16248370, the four Rust Android targets, cargo-ndk 4.1.2. No cargo-ndk build has been run in it.
+- `android/`: one Compose activity, `org.opendiag.app`, with the core version, a live adapter header, the scan screen, and sections for read data identifier, find ECUs, J2534 read and the read-only terminal. Pins: Kotlin 2.4.21, Gradle 9.9.2, AGP 9.5.1, Compose BOM 2026.11.01, compileSdk 37.1, build-tools 37.0.0, minSdk 26, targetSdk 37. A debug APK builds in Docker. It has run on the LDPlayer emulator and on a Pixel 8 Pro (see section 5). The manifest declares no permissions, only an optional `usb.host` feature.
+- `docker/android.Dockerfile`: JDK 17, SDK platform 37.1, build-tools 37.0.0, NDK 30.0.16248370, the four Rust Android targets, cargo-ndk 4.1.2. The cargo-ndk build has run in it (milestone 1).
 - `crates/ffi/src/lib.rs`: exports `core_version()`, the mirrored error types (`FfiError`, `TransportReason`, `RefusalReason`), and `functional_current_data`, which reads one PID from every responding ECU and returns one record per ECU. `functional_current_data` is a plain Rust function, not a UniFFI export: UniFFI cannot export the `&mut dyn` link it takes, so no handle or transport interface exists yet. Five tests, scripted only.
 - `crates/services/src/obd.rs`: supported PIDs, `current_data`, `functional_current_data` (mode 01 to the functional address, one `EcuReply` per answering ECU 0x7E8 to 0x7EF), DTC reads, `vin`, and PID decoders. Rust only, tested on the host with simulated links. Not reachable from Kotlin.
 - `crates/transports/src/` holds only `j2534`. There is no ELM327 transport. Phase 9 is not started and waits on OD-6; only the OpenDIAG USB CDC row of the capability matrix is measured.
 
-Not wired: Kotlin loads no Rust library, no bindings are generated, no `.so` is built, and no byte path exists from Android to the core.
+Wired since this section was written: `crates/android` is built by cargo-ndk, the Kotlin bindings are generated and committed, and a byte path runs from the USB pipe to the core (milestones 1 to 6 below).
 
 ## 3. The Rust-to-Kotlin boundary
 
@@ -75,11 +77,11 @@ Each exit condition can be checked without the next milestone.
    Status: build-level only. `MainActivity` calls `core_version()` on the scan worker thread and shows it. The debug APK packages `libopencardev_android.so` and `libopencardev_ffi.so` for arm64-v8a, armeabi-v7a, x86 and x86_64. On 2026-11-22 the APK was installed on the local LDPlayer 14 emulator (`ldconsole installapp`, then `runapp`), and the screen showed `Core version: 0.1.0`. Evidence: emulator only, not a physical device. The screen also ran the simulated scan (hand-written ELM327 text, no adapter); the run returned two ECUs (0x7E8, 0x7E9). The tap that started the scan was not independently confirmed; the same output appeared before and after the tap.
 4. Transport boundary, simulated. The callback trait exists; a Kotlin fake pipe feeds recorded ELM327 text to Rust and a scan returns a PID list. Check: a JVM unit test passes. Simulated evidence only.
    Status: Rust half only, simulated evidence. The `BytePipe` callback trait, the ELM327 framing and `elm327_current_data` exist in `crates/android`, with Rust tests over a scripted pipe carrying hand-written ELM327 text. The Kotlin fake pipe and its JVM test do not exist yet.
-   Kotlin half: `QueuedBytePipe` (fixed capacity in bytes, counts drops, `takeDroppedBytes` reports them) is fed by an injected `ByteSource`; Rust calls run on one `ScanWorker` thread. 17 JVM tests pass in the android image (`testDebugUnitTest`), including hand-written ELM327 text through the pipe into `elm327_current_data` returning the PID list, loaded from a host build of the library. Simulated evidence only; the pipe is not wired to any adapter.
-5. Scan screen over the fake. PIDs, values and DTCs are listed, and each `FfiError` variant is shown by variant, not message text. Check: a Compose test passes.
+   Kotlin half: `QueuedBytePipe` (fixed capacity in bytes, counts drops, `takeDroppedBytes` reports them) is fed by an injected `ByteSource`; Rust calls run on one `ScanWorker` thread. 17 JVM tests passed in the android image at the time (more exist now) (`testDebugUnitTest`), including hand-written ELM327 text through the pipe into `elm327_current_data` returning the PID list, loaded from a host build of the library. Simulated evidence only; the pipe is not wired to any adapter.
+5. Scan screen over the fake. PIDs, values and DTCs are listed, and each `FfiError` variant is shown by variant, not message text. Check: a Compose test passes. Overall status (2026-11-30): partial. PIDs, values and per-ECU results are listed; DTCs are not (no DTC or VIN export exists in `crates/android`), and `ScanScreenTest.kt` is the only androidTest.
    Status: screen built over the simulated pipe; the Compose test is not done. The screen lists supported PIDs, decoded values and per-ECU results, and shows each `FfiError` variant by variant. A Compose UI test needs a device or emulator (or Robolectric, not a dependency), so none was added; JVM tests cover the mapping instead. Simulated evidence only.
    Status (Compose test): `android/app/src/androidTest/.../ScanScreenTest.kt` (3 tests) passed on 2026-11-22 on the LDPlayer 14 emulator, `OK (3 tests)`: core version text, the simulated scan showing the ECU 0x7E8 card with `Supported PIDs` and `PID 05 Coolant temperature`, and the simulated-scan label. Emulator evidence only, not a physical device; it runs over the simulated pipe, not an adapter.
-6. USB serial, read-only. Real permission flow and a CDC pipe. Check, with authorization: identity and supported-PID read from the OpenDIAG adapter on a named vehicle, recorded in the capability matrix.
+6. USB serial, read-only. Real permission flow and a CDC pipe. Overall status (2026-11-30): built and checked on the bench without a vehicle; the named-vehicle check below has not been run and no ECU reply is recorded, so the exit condition is not met. Check, with authorization: identity and supported-PID read from the OpenDIAG adapter on a named vehicle, recorded in the capability matrix.
    Status: dependency added, build-only. `usb-serial-for-android` 3.11.0 (released 2026-07-18; 3.12.0 from 2026-11-10 is under two weeks old) is pinned in `android/gradle/libs.versions.toml` and wired into `app/build.gradle.kts`, resolved from JitPack. No USB code yet; no device touched.
    Status (code): code written, build-only, not run on a phone. `UsbSerialPipe`, a permission and detach connector, and a "Scan over USB" button (read-only: ATE0, ATH1, ATS1 and mode 01 only) exist, with JVM tests over fake ports. Adapter IDs 0x1209:0xD1A6 come from `opendiag-firmware/main/usb_cdc.c` lines 53-54 (read from source, not seen enumerating). It opens the first CDC port only (115200 8N1 and DTR, conventional: the firmware ignores line coding). No device, adapter or vehicle touched.
    Status (USB on the Pixel 8 Pro, 2026-11-22, bench adapter, no vehicle): permission granted and the port opens. DTR alone gets no reply: the firmware counts the port as open only while DTR and RTS are both set (`opendiag-firmware` `main/usb_cdc.c` lines 139-140), so the app now sets both. With that, the adapter answered `SEARCHING...` then `?`; the parser rejected `?` as "not a header line", so Rust now reports adapter error text as an adapter error. A read-only "Test adapter" button (ATI, AT@1, ATDP, ATDPN, ATRV) was added to check the adapter alone, separate from the bus. Evidence: real adapter on a bench; not yet run on the phone after these changes.
@@ -92,7 +94,7 @@ Each exit condition can be checked without the next milestone.
 
 In the Docker image (linux/amd64, no device):
 
-- The existing `tools/docker/test.sh` gate (fmt, clippy, 381 tests after the FFI change on 2026-11-22).
+- The existing `tools/docker/test.sh` gate (fmt, clippy, 381 tests after the FFI change on 2026-11-22; 726 since 23d259a).
 - The cargo-ndk build and a check that the APK contains the four ABIs.
 - Gradle `assembleDebug` and JVM unit tests with fake pipes.
 
@@ -109,15 +111,23 @@ Decided by the user on 2026-11-22 unless marked open.
 - OD-A3, minSdk and targetSdk. minSdk 26 is settled (OD-2). **Decided: targetSdk 37 is approved for development.** The release value is still open until Play's target-API requirement is checked, which has not been done.
 - OD-A4, test devices. **Decided: LDPlayer, installed locally, as the emulator.** It can run milestone 3 (the screen shows `0.1.0`) and the simulated checks. It is not a substitute for milestones 6 and 7. A Windows emulator does not normally pass a real USB or Bluetooth adapter through to the guest, so the USB and BLE checks still need a real phone with USB OTG and BLE, which has not been chosen. This passthrough is expected, not verified on this machine.
 - OD-A5, crate placement. **Decided: a new `crates/android` crate**, with the ELM327 framing in it. This is what was built.
-- OD-A6, USB serial library, and acceptance of a third-party dependency. **Decided: usb-serial-for-android, a third-party dependency, accepted.** It is not yet added to the Gradle build; that happens with milestone 6.
+- OD-A6, USB serial library, and acceptance of a third-party dependency. **Decided: usb-serial-for-android, a third-party dependency, accepted.** It is added to the Gradle build (3.11.0, milestone 6).
 - OD-A7, threading and queue ownership. **Decided: as recommended.** One dedicated worker thread, a fixed-capacity queue owned by the Kotlin transport, and drops reported to Rust as `Transport` errors. This is what was built.
+
+Decided by the user on 2026-11-30 (Phase 11 review, see `plans/2026-11-29-phase-11-review.md`):
+
+- Terminal (C1, H1). **Decided: a read-only allow-list.** Committed in `744afc8`.
+- H3, clearing DTR and RTS on close. **Decided: yes,** before the next J2534 bench run.
+- H4, the milestone claim and the stale docs. **Decided: update the docs.** This file, `android-bench-checklist.md` and `android/README.md` are corrected to the present state.
+- M7 with H2, what `initialise` sends. **Decided: match the desktop.** Addressing is set with `ATAR` and `ATSH7DF`. The protocol stays on AUTO and is verified with `ATDPN`. An earlier version sent `ATSP6` (committed in `1e26f5c`); it was replaced in `8f0f23c`, because it stores a setting and differs from Phase 9 D4.
+- Which items block Phase 11 closing. **Open.** Not yet ruled on.
 
 ## 8. Risks and what is not verified
 
 - AGP 9.5.1 documents API 37 as its maximum while the project uses compileSdk 37.1. It built; it has not run on a device, and later changes could break the pairing.
 - Google Play policy for diagnostic apps and Bluetooth or USB permissions: not checked. Do not assume the app can be listed.
-- The NDK build is set up for linux/amd64 only. No cargo-ndk build has run, and an ARM host is untested.
+- The NDK build is set up for linux/amd64 only. The cargo-ndk build has run on linux/amd64; an ARM host is untested.
 - BLE behaviour varies by phone and adapter (MTU, write type, notification chunking). None of it is verified.
 - The functional OBD read is tested on a simulated bus only. It does not handle response pending (`7F 01 78`).
-- The library must match its generated bindings. `core_version()` exists for that check and is not used yet.
-- No write path exists in the app and none is planned in this phase.
+- The library must match its generated bindings. `core_version()` exists for that check; the activity shows it, but nothing compares it with the bindings.
+- The app has no vehicle write path and none is planned in this phase. The terminal is read-only (744afc8): a fixed allow-list of AT queries and OBD services, everything else refused before anything is written. The adapter initialise step sends ATE0, ATH1, ATS1, ATAR and ATSH7DF. These change the adapter's echo, headers, spacing and addressing, and are not vehicle writes. The protocol stays on AUTO, as on the desktop transport (Phase 9 D4). The app then reads the protocol the adapter found with ATDPN and refuses anything other than 6 (ISO 15765-4 CAN 11-bit 500 kbit/s) or A6, so a vehicle on another protocol is refused rather than read. The protocol is not set with ATSP or ATTP, because either would store a setting or force a protocol.

@@ -250,7 +250,7 @@ again on Linux USB CDC (step 7); a 10 s receive-only raw CAN run at 500 kbit/s s
 The 313 mV matches the Phase 3 reading and is not a vehicle battery reading. Zero frames is expected with no vehicle and
 is not evidence that the CAN path works. Logs are under `build/docker/phase10-bench/` and
 `build/docker/phase10-linux-bench/`. Not verified: any vehicle or ECU result, CAN receive on hardware, the electrical
-accuracy of the 313 mV reading, and the Windows i686 build of the transports test. BLE (10-B) is deferred (D8) and
+accuracy of the 313 mV reading, and the running of the i686 test binaries. The i686 build of the transports test now compiles and clippy passes on i686, in Docker (b75c241, `build/docker/i686-after.log`); the test binaries were compiled, not run. BLE (10-B) is deferred (D8) and
 untested on hardware.
 
 Usage: the driver's data port is USB interface 00, the first CDC port, which carries protocol traffic. The CLI reads
@@ -261,7 +261,7 @@ Usage: the driver's data port is USB interface 00, the first CDC port, which car
 
 Kotlin and Compose. BLE, USB host, and classic Bluetooth transports pass whole frames across the FFI (AD-3).
 
-Status (2026-11-22): milestones 1 to 6 done on the host or on hardware, with the evidence labelled in the detailed plan. On the Pixel 8 Pro with an OpenDIAG adapter and no vehicle: USB permission, attach and detach, the adapter identity queries, and the scan reaching the adapter all work. The adapter answers `?` because nothing is on its bus, so no ECU replies have been seen yet. Milestone 7 (BLE) is parked. Not yet verified: ECU replies over the bus, and the 16 KB page-size warning. JNA and AndroidX still fail the 16 KB check; that blocks a release, not development. Nine local commits from `e291c7c` to `8638cc5` on `feat/initial-workspace`, not pushed.
+Status (2026-11-22, corrected 2026-11-30): milestones 1 to 5 done on the host or the emulator, with the evidence labelled in the detailed plan; milestone 5 is partial (the screen lists supported PIDs, decoded values and per-ECU results but no DTCs, and its one Compose test file covers only the simulated scan). Milestone 6 is built and checked on the bench without a vehicle; the vehicle check it needs has not been run. On the Pixel 8 Pro with an OpenDIAG adapter and no vehicle: USB permission, attach and detach, the adapter identity queries, and the scan reaching the adapter all work. The adapter answers `?` because nothing is on its bus, so no ECU replies have been seen yet. Milestone 7 (BLE) is parked. Not yet verified: ECU replies over the bus, and the 16 KB page-size warning. JNA and AndroidX still fail the 16 KB check; that blocks a release, not development. Nine local commits from `e291c7c` to `8638cc5` on `feat/initial-workspace`, not pushed.
 
 Detailed plan: [phase-11-android.md](phase-11-android.md).
 

@@ -1,6 +1,6 @@
 # Android bench and vehicle checklist
 
-**Status:** host and simulated evidence only. Nothing in this checklist has been run on a device, an adapter or a vehicle. Treat each step as untested until its result is recorded on this page with the device and the bus used.
+**Status:** the Test adapter and Scan over USB steps have run on a Pixel 8 Pro with the bench adapter and no vehicle (see `phase-11-android.md`, milestone 6). No step has run on a vehicle, and the other steps are untested. Treat each step as untested until its result is recorded on this page with the device and the bus used.
 
 ## What the app can do
 
@@ -39,7 +39,7 @@ After the reflash, with authorization:
 
 ## Not built yet
 
-- **Find ECUs** (TesterPresent to a list of candidate IDs): not in the app. The CLI's `scan` command does this.
+- **Find ECUs** (TesterPresent to a list of candidate IDs): now in the app (`FindEcusSection.kt`, `elm327_find_ecus`), but not run on any adapter or vehicle. The CLI's `scan` command does the same.
 - **J2534 writes**: deliberately absent. They need preflight wiring and a separate authorization.
 
 ## Record of each run
