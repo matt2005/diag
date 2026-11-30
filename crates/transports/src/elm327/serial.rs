@@ -74,7 +74,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use opencardev_core::{CoreError, TransportReason};
-use opencardev_elm327::{ByteStream, ReplyFramer};
+use opencardev_elm327::{ByteStream, NOT_ELM327, ReplyFramer};
 use serialport::{DataBits, ErrorKind as PortKind, FlowControl, Parity, SerialPort, StopBits};
 
 use super::command::{Command, squash};
@@ -95,7 +95,6 @@ pub const DEFAULT_SETTLE: Duration = Duration::from_millis(800);
 const IDENTITY_PREFIX: &str = "ELM327";
 
 const NO_ANSWER: &str = "the port did not answer ATI with a prompt; not an ELM327 protocol port";
-const NOT_ELM327: &str = "the port did not identify as an ELM327";
 const NO_PORT: &str = "no OpenDIAG port (USB 1209:D1A6) was found; connect it or name the port";
 
 const BLANK_NAME: CoreError = CoreError::InvalidArgument {

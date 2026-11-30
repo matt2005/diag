@@ -23,7 +23,7 @@ use opencardev_core::{CoreError, TransportReason};
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder};
 
 /// The 11-bit functional request ID an ELM327 uses by default.
-const FUNCTIONAL_ID: u32 = 0x7DF;
+pub const FUNCTIONAL_ID: u32 = 0x7DF;
 
 /// ReadDataByIdentifier. The only service this module sends to a single ECU; the request
 /// is built from this constant alone, so no caller can pick another service byte.
@@ -120,13 +120,6 @@ impl ReplyFramer {
                 .collect(),
         )
     }
-}
-
-fn compact(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase()
 }
 
 /// What this link knows about the adapter's transmit header and receive filter.
@@ -360,10 +353,10 @@ impl<S: ByteStream> Elm327Link<S> {
                 self.framer.push(&bytes);
             }
             if let Some(lines) = self.framer.next_reply() {
-                let echo = compact(command);
+                let echo = squash(command);
                 return Ok(lines
                     .into_iter()
-                    .filter(|line| compact(line) != echo && !line.starts_with("SEARCHING"))
+                    .filter(|line| squash(line) != echo && !is_searching(line))
                     .collect());
             }
         }
@@ -381,7 +374,7 @@ impl<S: ByteStream> Elm327Link<S> {
         }
         if !lines.iter().any(|line| line == "OK") {
             return Err(CoreError::Protocol {
-                what: "ELM327 did not accept an addressing command",
+                what: "ELM327 did not answer OK to a setting",
             });
         }
         Ok(())
@@ -824,8 +817,13 @@ fn scan_did_reply(
 /// header line. A failed init is skipped too: the OpenDIAG firmware sends nothing after
 /// it, so the reply reads as silence, not as a failed call. An error line that does
 /// follow (`?`, `UNABLE TO CONNECT`) still fails the call.
-fn is_bus_init(line: &str) -> bool {
+pub fn is_bus_init(line: &str) -> bool {
     line.starts_with("BUS INIT")
+}
+
+/// `SEARCHING...`, which AUTO sends before the reply to its first bus request.
+pub fn is_searching(line: &str) -> bool {
+    line.starts_with("SEARCHING")
 }
 
 /// Whether any line of a reply is an ECU frame, from any CAN ID.
@@ -833,13 +831,9 @@ fn has_frames(lines: &[String]) -> bool {
     lines.iter().any(|line| parse_frame_line(line).is_ok())
 }
 
-// The protocol check below mirrors `crates/transports/src/elm327/reply.rs`, which is
-// crate-private there; `opencardev-transports` depends on this crate, not the reverse.
-// Keep the two in step.
-
 /// What an `ATDPN` reply says about the bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProtocolCheck {
+pub enum ProtocolCheck {
     /// AUTO has not searched yet, so the number says nothing about the bus.
     NotYetDetected,
     /// ISO 15765-4 CAN 11/500.
@@ -853,14 +847,14 @@ enum ProtocolCheck {
 /// evidence after a successful exchange. Before one, every answer (and no answer) is
 /// "not yet detected", never a mismatch. After one, only 6 (with or without the `A`)
 /// is accepted; `0`, another protocol, `?` or no answer is a mismatch.
-fn check_protocol_number(reply: Option<&str>, after_success: bool) -> ProtocolCheck {
+pub fn check_protocol_number(reply: Option<&str>, after_success: bool) -> ProtocolCheck {
     if !after_success {
         return ProtocolCheck::NotYetDetected;
     }
     let Some(reply) = reply else {
         return ProtocolCheck::Mismatch;
     };
-    let number = compact(reply);
+    let number = squash(reply);
     let digits = number.strip_prefix('A').unwrap_or(number.as_str());
     if digits == "6" {
         ProtocolCheck::Verified
@@ -874,9 +868,9 @@ fn check_protocol_number(reply: Option<&str>, after_success: bool) -> ProtocolCh
 /// found a protocol) is "not yet detected". Any other answer is read as after a
 /// successful exchange: 6 is verified, and another protocol, `?` or no answer is a
 /// mismatch, so a bus on the wrong protocol is not taken for silence.
-fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck {
+pub fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck {
     if let Some(reply) = reply
-        && matches!(compact(reply).as_str(), "0" | "A0")
+        && matches!(squash(reply).as_str(), "0" | "A0")
     {
         return ProtocolCheck::NotYetDetected;
     }
@@ -893,7 +887,9 @@ pub fn adapter_error(line: &str) -> Option<CoreError> {
         || line.starts_with("UNABLE")
         || line.starts_with("BUS BUSY")
         || line == "BUFFER FULL"
-        || line == "STOPPED";
+        || line == "STOPPED"
+        || line == "ACT ALERT"
+        || line == "LV RESET";
     is_error.then(|| CoreError::Adapter {
         code: 0,
         description: line.to_owned(),
@@ -1174,6 +1170,83 @@ mod tests {
             check_protocol_number(Some("7"), false),
             ProtocolCheck::NotYetDetected
         );
+    }
+
+    // Moved here from the desktop transport's `reply.rs`, which no longer has its own copy.
+
+    /// SIMULATED: hand-written reply lines.
+    #[test]
+    fn protocol_number_before_a_successful_exchange_is_not_yet_detected() {
+        for reply in [Some("0"), Some("A0"), None, Some("A6"), Some("A7")] {
+            assert_eq!(
+                check_protocol_number(reply, false),
+                ProtocolCheck::NotYetDetected,
+                "{reply:?}"
+            );
+        }
+    }
+
+    /// SIMULATED: hand-written reply lines.
+    #[test]
+    fn protocol_number_after_a_successful_exchange_accepts_only_6() {
+        for reply in ["6", "A6", "a6", " A6 "] {
+            assert_eq!(
+                check_protocol_number(Some(reply), true),
+                ProtocolCheck::Verified,
+                "{reply}"
+            );
+        }
+        for reply in ["A7", "7", "3", "?", "0", "A0", "A", "AA6", "16"] {
+            assert_eq!(
+                check_protocol_number(Some(reply), true),
+                ProtocolCheck::Mismatch,
+                "{reply}"
+            );
+        }
+        assert_eq!(check_protocol_number(None, true), ProtocolCheck::Mismatch);
+    }
+
+    /// SIMULATED: hand-written reply lines. After `NO DATA`, `0` and `A0` are not yet
+    /// detected, 6 is verified, and any other number, `?` or no answer is a mismatch.
+    #[test]
+    fn protocol_number_after_no_data_accepts_6_and_waits_on_0() {
+        for reply in ["0", "A0", "a0", " A0 "] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::NotYetDetected,
+                "{reply}"
+            );
+        }
+        for reply in ["6", "A6", " a6 "] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::Verified,
+                "{reply}"
+            );
+        }
+        for reply in ["A2", "2", "A7", "3", "?", "A", "00", "AA0"] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::Mismatch,
+                "{reply}"
+            );
+        }
+        assert_eq!(
+            check_protocol_number_after_no_data(None),
+            ProtocolCheck::Mismatch
+        );
+    }
+
+    /// SIMULATED: hand-written reply lines.
+    #[test]
+    fn searching_and_bus_init_lines_are_recognised_by_prefix() {
+        assert!(is_searching("SEARCHING..."));
+        assert!(is_searching("SEARCHING"));
+        assert!(!is_searching("7E8 06 41 00 BE 3E A8 13"));
+        assert!(!is_searching("BUS INIT: ...OK"));
+        assert!(is_bus_init("BUS INIT: ...OK"));
+        assert!(is_bus_init("BUS INIT: ...ERROR"));
+        assert!(!is_bus_init("SEARCHING..."));
     }
 
     const ONE_ECU: &str = "0100\r7E8 06 41 00 BE 3E A8 13 \r\r>";
@@ -1493,6 +1566,18 @@ mod tests {
             parse_ecu_line("7E8 06 41 00"),
             Ok((0x7E8, Err(CoreError::Protocol { .. })))
         ));
+    }
+
+    #[test]
+    fn act_alert_and_lv_reset_are_adapter_errors_and_other_unknown_lines_are_not() {
+        for line in ["ACT ALERT", "LV RESET"] {
+            assert!(matches!(
+                adapter_error(line),
+                Some(CoreError::Adapter { code: 0, description }) if description == line
+            ));
+        }
+        assert!(adapter_error("SOMETHING ELSE").is_none());
+        assert!(adapter_error("SEARCHING...").is_none());
     }
 
     // The ReadDataByIdentifier frames below are hand-built, not captured from a device.

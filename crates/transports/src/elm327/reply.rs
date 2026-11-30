@@ -9,9 +9,9 @@
 //! the transport hands out whole messages.
 
 use opencardev_core::CoreError;
-use opencardev_elm327::adapter_error;
+use opencardev_elm327::{adapter_error, is_bus_init, is_searching};
 
-use super::command::{is_hex, squash};
+use super::command::is_hex;
 
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
@@ -21,30 +21,6 @@ const MAX_STANDARD_ID: u32 = 0x7FF;
 /// adapter means by `?` after a search is not established, so this does not say that
 /// no ECU is connected. A `?` without a search before it stays an `Adapter` error.
 pub const NO_ECU_REPLY: &str = "the adapter searched and sent ? with no ECU reply";
-
-/// `SEARCHING...`, which AUTO sends before the reply to its first bus request.
-pub(crate) fn is_searching(line: &str) -> bool {
-    line.starts_with("SEARCHING")
-}
-
-/// An adapter status line that ends the exchange with an error, or `None` for any
-/// other line. `SEARCHING...` is not one: it comes before a reply and is removed with
-/// the echo. The shared `adapter_error` predates `ACT ALERT` and `LV RESET`; they are
-/// added here rather than there, so Android behaviour does not change in this step.
-pub(crate) fn status_error(line: &str) -> Option<CoreError> {
-    adapter_error(line).or_else(|| {
-        matches!(line, "ACT ALERT" | "LV RESET").then(|| CoreError::Adapter {
-            code: 0,
-            description: line.to_owned(),
-        })
-    })
-}
-
-/// Progress text such as `BUS INIT: ...OK`. Not data and not an error; skipped. A
-/// failed init (`BUS INIT: ...ERROR`) is caught by `status_error` first.
-fn is_informational(line: &str) -> bool {
-    line.starts_with("BUS INIT")
-}
 
 fn not_a_header_line() -> CoreError {
     CoreError::Protocol {
@@ -102,10 +78,10 @@ pub(crate) fn assemble(lines: &[String]) -> Result<Vec<(u32, Vec<u8>)>, CoreErro
     let mut partials: Vec<Partial> = Vec::new();
     let mut messages = Vec::new();
     for line in lines {
-        if line == "NO DATA" || (is_informational(line) && status_error(line).is_none()) {
+        if line == "NO DATA" || (is_bus_init(line) && adapter_error(line).is_none()) {
             continue;
         }
-        if let Some(error) = status_error(line) {
+        if let Some(error) = adapter_error(line) {
             return Err(error);
         }
         let (id, bytes) = parse_header_line(line)?;
@@ -203,53 +179,6 @@ pub(crate) fn request_messages(lines: &[String]) -> Result<Vec<(u32, Vec<u8>)>, 
     assemble(&rest)
 }
 
-/// What an `ATDPN` reply says about the bus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProtocolCheck {
-    /// AUTO has not searched yet, so the number says nothing about the bus.
-    NotYetDetected,
-    /// ISO 15765-4 CAN 11/500.
-    Verified,
-    /// Any other answer after a successful exchange.
-    Mismatch,
-}
-
-/// Classifies an `ATDPN` reply. On AUTO the adapter answers `0` or `A0` until a
-/// search has succeeded, and then `A` plus the protocol it found, so a number is only
-/// evidence after a successful exchange. Before one, every answer (and no answer) is
-/// "not yet detected", never a mismatch. After one, only 6 (with or without the `A`)
-/// is accepted; `0`, another protocol, `?` or no answer is a mismatch.
-pub(crate) fn check_protocol_number(reply: Option<&str>, after_success: bool) -> ProtocolCheck {
-    if !after_success {
-        return ProtocolCheck::NotYetDetected;
-    }
-    let Some(reply) = reply else {
-        return ProtocolCheck::Mismatch;
-    };
-    let number = squash(reply);
-    let digits = number.strip_prefix('A').unwrap_or(number.as_str());
-    if digits == "6" {
-        ProtocolCheck::Verified
-    } else {
-        ProtocolCheck::Mismatch
-    }
-}
-
-/// Classifies an `ATDPN` reply read after a bus request answered only `NO DATA`.
-/// Whether AUTO's search succeeded is then not known, so `0` or `A0` (AUTO has not
-/// found a protocol) is "not yet detected", as before any exchange. Any other answer
-/// is read as after a successful exchange: 6 is verified, and another protocol, `?`
-/// or no answer is a mismatch, so a bus on the wrong protocol is not taken for
-/// silence.
-pub(crate) fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck {
-    if let Some(reply) = reply
-        && matches!(squash(reply).as_str(), "0" | "A0")
-    {
-        return ProtocolCheck::NotYetDetected;
-    }
-    check_protocol_number(reply, true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,75 +189,12 @@ mod tests {
 
     /// SIMULATED: hand-written reply lines.
     #[test]
-    fn protocol_number_before_a_successful_exchange_is_not_yet_detected() {
-        for reply in [Some("0"), Some("A0"), None, Some("A6"), Some("A7")] {
-            assert_eq!(
-                check_protocol_number(reply, false),
-                ProtocolCheck::NotYetDetected,
-                "{reply:?}"
-            );
-        }
-    }
-
-    /// SIMULATED: hand-written reply lines.
-    #[test]
-    fn protocol_number_after_a_successful_exchange_accepts_only_6() {
-        for reply in ["6", "A6", "a6", " A6 "] {
-            assert_eq!(
-                check_protocol_number(Some(reply), true),
-                ProtocolCheck::Verified,
-                "{reply}"
-            );
-        }
-        for reply in ["A7", "7", "3", "?", "0", "A0", "A", "AA6", "16"] {
-            assert_eq!(
-                check_protocol_number(Some(reply), true),
-                ProtocolCheck::Mismatch,
-                "{reply}"
-            );
-        }
-        assert_eq!(check_protocol_number(None, true), ProtocolCheck::Mismatch);
-    }
-
-    /// SIMULATED: hand-written reply lines. After `NO DATA`, `0` and `A0` are not yet
-    /// detected, 6 is verified, and any other number, `?` or no answer is a mismatch.
-    #[test]
-    fn protocol_number_after_no_data_accepts_6_and_waits_on_0() {
-        for reply in ["0", "A0", "a0", " A0 "] {
-            assert_eq!(
-                check_protocol_number_after_no_data(Some(reply)),
-                ProtocolCheck::NotYetDetected,
-                "{reply}"
-            );
-        }
-        for reply in ["6", "A6", " a6 "] {
-            assert_eq!(
-                check_protocol_number_after_no_data(Some(reply)),
-                ProtocolCheck::Verified,
-                "{reply}"
-            );
-        }
-        for reply in ["A2", "2", "A7", "3", "?", "A", "00", "AA0"] {
-            assert_eq!(
-                check_protocol_number_after_no_data(Some(reply)),
-                ProtocolCheck::Mismatch,
-                "{reply}"
-            );
-        }
-        assert_eq!(
-            check_protocol_number_after_no_data(None),
-            ProtocolCheck::Mismatch
-        );
-    }
-
-    /// SIMULATED: hand-written reply lines.
-    #[test]
-    fn act_alert_and_lv_reset_are_status_errors_and_bus_init_ok_is_not() {
-        assert!(status_error("ACT ALERT").is_some());
-        assert!(status_error("LV RESET").is_some());
-        assert!(status_error("BUS INIT: ...OK").is_none());
-        assert!(status_error("BUS INIT: ...ERROR").is_some());
-        assert!(status_error("SEARCHING...").is_none());
+    fn act_alert_and_lv_reset_are_adapter_errors_and_bus_init_ok_is_not() {
+        assert!(adapter_error("ACT ALERT").is_some());
+        assert!(adapter_error("LV RESET").is_some());
+        assert!(adapter_error("BUS INIT: ...OK").is_none());
+        assert!(adapter_error("BUS INIT: ...ERROR").is_some());
+        assert!(adapter_error("SEARCHING...").is_none());
     }
 
     /// SIMULATED: hand-written reply lines.

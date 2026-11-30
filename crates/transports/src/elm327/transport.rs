@@ -55,18 +55,15 @@ use std::time::{Duration, Instant};
 use opencardev_core::{
     Bus, CanIdWidth, Capabilities, CoreError, Frame, Transport, TransportReason,
 };
-use opencardev_elm327::{AdapterInfo, ByteStream, ReplyFramer};
+use opencardev_elm327::{
+    AdapterInfo, ByteStream, FUNCTIONAL_ID, ProtocolCheck, ReplyFramer, adapter_error,
+    check_protocol_number, check_protocol_number_after_no_data, is_searching,
+};
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder};
 
 use super::command::{BusRequest, Command, Header, MAX_REQUEST_BYTES, squash};
 use super::profile::elm327_capabilities;
-use super::reply::{
-    ProtocolCheck, check_protocol_number, check_protocol_number_after_no_data, is_searching,
-    request_messages, status_error,
-};
-
-/// The 11-bit functional request ID, the ELM327's default header.
-const FUNCTIONAL_ID: u32 = 0x7DF;
+use super::reply::request_messages;
 
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
@@ -207,7 +204,7 @@ impl<S: ByteStream> Elm327Transport<S> {
     /// As `raw_query`, with `NO DATA` and adapter status lines read as no answer.
     fn query(&mut self, command: &Command) -> Result<Option<String>, CoreError> {
         let reply = self.raw_query(command)?;
-        Ok(reply.filter(|line| line != "NO DATA" && status_error(line).is_none()))
+        Ok(reply.filter(|line| line != "NO DATA" && adapter_error(line).is_none()))
     }
 
     /// Sends one adapter setting and requires `OK`.
@@ -215,7 +212,7 @@ impl<S: ByteStream> Elm327Transport<S> {
         let wait = self.timing.reply_wait;
         let lines = self.exec(command, wait)?;
         // Names the setting that was refused, so a bare `?` on screen says which one.
-        if let Some(line) = lines.iter().find(|line| status_error(line).is_some()) {
+        if let Some(line) = lines.iter().find(|line| adapter_error(line).is_some()) {
             return Err(CoreError::Adapter {
                 code: 0,
                 description: format!("{line} after {}", command.encode()),
