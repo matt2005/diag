@@ -87,6 +87,40 @@ impl TerminalCommand {
     }
 }
 
+/// How much care a caller owes the user before sending a command that is already on
+/// the allow-list. It ranks accepted commands only; it never decides what is accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Caution {
+    /// No effect on the ECU: the command only reads adapter state or standard data.
+    None,
+    /// May change ECU state or session, or reads data whose meaning is not known to us.
+    /// The caller should confirm before sending.
+    Warn,
+    /// Do not send without explicit user confirmation. No accepted command is at this
+    /// level today; it is reserved so a later list entry cannot be sent silently.
+    Alert,
+}
+
+/// The [`Caution`] of a command that [`check_terminal_command`] accepted.
+///
+/// Taking a [`TerminalCommand`] means a refused command has no tier: such a value
+/// cannot be built, so nothing refused can be made to look allowed.
+///
+/// | Command | Caution |
+/// |---|---|
+/// | AT queries, OBD 0x01, 0x02, 0x03, 0x07, 0x09, 0x0A, UDS 0x19 | `None` |
+/// | UDS 0x22 (manufacturer DIDs of unknown meaning), tester present 0x3E 00 (keeps a non-default session alive) | `Warn` |
+pub fn caution_of(command: &TerminalCommand) -> Caution {
+    if !command.is_request() {
+        return Caution::None;
+    }
+    // `text` is the request as upper-case hex, so the service byte is its first pair.
+    match command.text().get(..2) {
+        Some("22" | "3E") => Caution::Warn,
+        _ => Caution::None,
+    }
+}
+
 /// Checks what a user typed against the allow-list. `Err` is the sentence to show, and
 /// means nothing may be written.
 pub fn check_terminal_command(command: &str) -> Result<TerminalCommand, String> {
@@ -329,6 +363,81 @@ mod tests {
             "",
         ] {
             assert!(check_terminal_command(refused).is_err(), "{refused}");
+        }
+    }
+
+    /// SIMULATED: pure functions, no stream.
+    #[test]
+    fn caution_none_for_reads_with_no_effect_on_the_ecu() {
+        for text in [
+            "ATI", "AT@1", "ATRV", "ATDP", "ATDPN", "0100", "020C00", "03", "07", "0902", "0A",
+            "1901FF", "1902FF", "190A",
+        ] {
+            assert_eq!(caution_of(&accepted(text)), Caution::None, "{text}");
+        }
+    }
+
+    /// SIMULATED: pure functions, no stream.
+    #[test]
+    fn caution_warn_for_read_by_identifier() {
+        for text in ["22F190", "22 F1 90 F1 91"] {
+            assert_eq!(caution_of(&accepted(text)), Caution::Warn, "{text}");
+        }
+    }
+
+    /// SIMULATED: pure functions, no stream.
+    #[test]
+    fn caution_warn_for_tester_present() {
+        assert_eq!(caution_of(&accepted("3E00")), Caution::Warn);
+        assert_eq!(caution_of(&accepted("3e 00")), Caution::Warn);
+    }
+
+    /// SIMULATED: pure functions, no stream. Nothing accepted today is at Alert.
+    #[test]
+    fn caution_alert_is_not_assigned_to_any_accepted_command() {
+        for text in [
+            "ATI", "AT@1", "ATRV", "ATDP", "ATDPN", "0100", "020C00", "03", "07", "0902", "0A",
+            "22F190", "1901FF", "190A", "3E00",
+        ] {
+            assert_ne!(caution_of(&accepted(text)), Caution::Alert, "{text}");
+        }
+    }
+
+    /// SIMULATED: pure functions, no stream. Classifying must not change what is
+    /// accepted: the same inputs give the same results as the tests above expect.
+    #[test]
+    fn caution_of_does_not_change_what_is_accepted() {
+        for ok in ["ATI", "AT@1", "0100", "22F190", "1901FF", "3E00"] {
+            let first = check_terminal_command(ok);
+            if let Ok(command) = &first {
+                let _ = caution_of(command);
+            }
+            assert!(first.is_ok(), "{ok}");
+            assert_eq!(check_terminal_command(ok), first, "{ok}");
+        }
+        for refused in ["04", "1001", "3E01", "ATZ", "AT PROGV 6 00002EE0", "22", ""] {
+            assert!(check_terminal_command(refused).is_err(), "{refused}");
+        }
+        assert!(is_read_only(&[0x22, 0xF1, 0x90]));
+        assert!(is_read_only(&[0x3E, 0x00]));
+        assert!(!is_read_only(&[0x3E, 0x01]));
+        assert!(!is_read_only(&[0x10, 0x03]));
+        assert!(is_read_only_at_query("ATDPN"));
+        assert!(!is_read_only_at_query("ATZ"));
+    }
+
+    /// SIMULATED: pure functions, no stream.
+    #[test]
+    fn equivalent_spellings_have_the_same_caution() {
+        for (a, b, tier) in [
+            ("at @1", "AT@1", Caution::None),
+            ("  at   dpn ", "ATDPN", Caution::None),
+            ("22 f1 90", "22F190", Caution::Warn),
+            ("3e 00", "3E00", Caution::Warn),
+            ("01 0c", "010C", Caution::None),
+        ] {
+            assert_eq!(caution_of(&accepted(a)), tier, "{a}");
+            assert_eq!(caution_of(&accepted(b)), tier, "{b}");
         }
     }
 

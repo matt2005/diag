@@ -13,8 +13,8 @@
 mod allow_list;
 
 pub use allow_list::{
-    MAX_COMMAND_LENGTH, MAX_REQUEST_BYTES, TerminalCommand, check_terminal_command, is_read_only,
-    is_read_only_at_query, squash,
+    Caution, MAX_COMMAND_LENGTH, MAX_REQUEST_BYTES, TerminalCommand, caution_of,
+    check_terminal_command, is_read_only, is_read_only_at_query, squash,
 };
 
 use std::time::{Duration, Instant};
