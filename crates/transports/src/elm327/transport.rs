@@ -56,8 +56,9 @@ use opencardev_core::{
     Bus, CanIdWidth, Capabilities, CoreError, Frame, Transport, TransportReason,
 };
 use opencardev_elm327::{
-    AdapterInfo, ByteStream, FUNCTIONAL_ID, ProtocolCheck, ReplyFramer, adapter_error,
-    check_protocol_number, check_protocol_number_after_no_data, is_searching,
+    AdapterInfo, ByteStream, FUNCTIONAL_ID, ProtocolCheck, ReplyFramer, check_identity_answer,
+    check_protocol_number, check_protocol_number_after_no_data, check_set_reply, is_searching,
+    optional_answer, query_answer,
 };
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder};
 
@@ -70,9 +71,6 @@ const MAX_STANDARD_ID: u32 = 0x7FF;
 
 /// Bytes of CAN ID in front of each message, as in the J2534 ISO 15765 layout.
 const ID_BYTES: usize = 4;
-
-/// What `ATI` must start with before any setup command is written.
-const IDENTITY_PREFIX: &str = "ELM327";
 
 /// The longest any one reply may be waited for, whatever the caller asks.
 const MAX_REPLY_WAIT: Duration = Duration::from_secs(60);
@@ -176,20 +174,17 @@ impl<S: ByteStream> Elm327Transport<S> {
         let version = self.check_identity()?;
         Ok(AdapterInfo {
             version,
-            device_description: self.query(&Command::DeviceDescription)?,
-            protocol: self.query(&Command::DescribeProtocol)?,
-            protocol_number: self.query(&Command::DescribeProtocolNumber)?,
-            battery_volts: self.query(&Command::ReadVoltage)?,
+            device_description: optional_answer(self.query(&Command::DeviceDescription))?,
+            protocol: optional_answer(self.query(&Command::DescribeProtocol))?,
+            protocol_number: optional_answer(self.query(&Command::DescribeProtocolNumber))?,
+            battery_volts: optional_answer(self.query(&Command::ReadVoltage))?,
         })
     }
 
     fn check_identity(&mut self) -> Result<String, CoreError> {
-        match self.query(&Command::Identify)? {
-            Some(version) if version.starts_with(IDENTITY_PREFIX) => Ok(version),
-            _ => Err(CoreError::Protocol {
-                what: "the port did not identify as an ELM327",
-            }),
-        }
+        let answer = self.query(&Command::Identify)?;
+        check_identity_answer(answer.as_deref())?;
+        Ok(answer.unwrap_or_default())
     }
 
     /// The first reply line that is not `OK`, as sent.
@@ -203,27 +198,14 @@ impl<S: ByteStream> Elm327Transport<S> {
 
     /// As `raw_query`, with `NO DATA` and adapter status lines read as no answer.
     fn query(&mut self, command: &Command) -> Result<Option<String>, CoreError> {
-        let reply = self.raw_query(command)?;
-        Ok(reply.filter(|line| line != "NO DATA" && adapter_error(line).is_none()))
+        Ok(query_answer(self.raw_query(command)?))
     }
 
     /// Sends one adapter setting and requires `OK`.
     fn set(&mut self, command: &Command) -> Result<(), CoreError> {
         let wait = self.timing.reply_wait;
         let lines = self.exec(command, wait)?;
-        // Names the setting that was refused, so a bare `?` on screen says which one.
-        if let Some(line) = lines.iter().find(|line| adapter_error(line).is_some()) {
-            return Err(CoreError::Adapter {
-                code: 0,
-                description: format!("{line} after {}", command.encode()),
-            });
-        }
-        if !lines.iter().any(|line| line == "OK") {
-            return Err(CoreError::Protocol {
-                what: "ELM327 did not answer OK to a setting",
-            });
-        }
-        Ok(())
+        check_set_reply(&lines, &command.encode())
     }
 
     /// Writes one command and returns its reply lines, without the echo and
@@ -1405,6 +1387,99 @@ mod tests {
             after_connect(&stream),
             vec!["ATSH7E0\r", "22F190\r", "\r", "22F190\r", "ATDPN\r"]
         );
+    }
+
+    const IDENTIFY_ATI: &str = "ELM327 v2.3\r\r>";
+    const PROMPT_ONLY: &str = "\r\r>";
+
+    /// SIMULATED. An optional query that times out is `None`, not an error. The timeout
+    /// marks the link desynced, so the next query is preceded by a bare CR.
+    #[test]
+    fn identify_leaves_out_an_optional_query_that_times_out() {
+        let stream = adapter()
+            .then(IDENTIFY_ATI)
+            .then("")
+            .then(PROMPT_ONLY)
+            .then("ISO 15765-4 (CAN 11/500)\r\r>")
+            .then(A6)
+            .then("12.6V\r\r>");
+        let mut transport = connected(&stream);
+        let info = transport.identify().expect("identify");
+        assert_eq!(info.version, "ELM327 v2.3");
+        assert_eq!(info.device_description, None);
+        assert_eq!(info.protocol.as_deref(), Some("ISO 15765-4 (CAN 11/500)"));
+        assert_eq!(info.protocol_number.as_deref(), Some("A6"));
+        assert_eq!(info.battery_volts.as_deref(), Some("12.6V"));
+        assert_eq!(
+            after_connect(&stream),
+            vec!["ATI\r", "AT@1\r", "\r", "ATDP\r", "ATDPN\r", "ATRV\r"]
+        );
+    }
+
+    /// SIMULATED. Every optional query silent, a prompt after each bare CR: all `None`.
+    #[test]
+    fn identify_with_every_optional_query_silent_returns_four_nones() {
+        let stream = adapter()
+            .then(IDENTIFY_ATI)
+            .then("")
+            .then(PROMPT_ONLY)
+            .then("")
+            .then(PROMPT_ONLY)
+            .then("")
+            .then(PROMPT_ONLY)
+            .then("");
+        let mut transport = connected(&stream);
+        let info = transport.identify().expect("identify");
+        assert_eq!(info.version, "ELM327 v2.3");
+        assert_eq!(info.device_description, None);
+        assert_eq!(info.protocol, None);
+        assert_eq!(info.protocol_number, None);
+        assert_eq!(info.battery_volts, None);
+        assert_eq!(
+            after_connect(&stream),
+            vec![
+                "ATI\r", "AT@1\r", "\r", "ATDP\r", "\r", "ATDPN\r", "\r", "ATRV\r"
+            ]
+        );
+    }
+
+    /// SIMULATED. A silent `AT@1` followed by a drain that finds no prompt is a dead
+    /// link: `identify` still fails, by name, and writes nothing after the CR.
+    #[test]
+    fn identify_fails_when_the_drain_after_a_silent_query_finds_no_prompt() {
+        let stream = adapter().then(IDENTIFY_ATI).then("").then("");
+        let mut transport = connected(&stream);
+        assert_eq!(
+            transport.identify(),
+            Err(CoreError::Protocol {
+                what: "ELM327 did not resynchronise after a timeout or lost bytes",
+            })
+        );
+        assert_eq!(after_connect(&stream), vec!["ATI\r", "AT@1\r", "\r"]);
+    }
+
+    /// SIMULATED. Only a timeout is rescued: a stream failure on an optional query
+    /// still fails `identify`, and nothing more is written.
+    #[test]
+    fn identify_still_fails_on_a_stream_error_in_an_optional_query() {
+        let disconnected = CoreError::Transport {
+            reason: TransportReason::Disconnected,
+        };
+        let stream = adapter().then(IDENTIFY_ATI);
+        // Writes 0-3 are the connect, 4 is ATI, 5 is AT@1.
+        stream.fail_write_at(5, disconnected.clone());
+        let mut transport = connected(&stream);
+        assert_eq!(transport.identify(), Err(disconnected));
+        assert_eq!(after_connect(&stream), vec!["ATI\r", "AT@1\r"]);
+    }
+
+    /// SIMULATED. A silent `ATI` is still a timeout from `identify`, with `ATI` alone sent.
+    #[test]
+    fn identify_with_a_silent_ati_times_out() {
+        let stream = adapter().then("");
+        let mut transport = connected(&stream);
+        assert_eq!(transport.identify(), Err(CoreError::Timeout));
+        assert_eq!(after_connect(&stream), vec!["ATI\r"]);
     }
 
     /// SIMULATED. Rule 4: dropped bytes fail the exchange and the next call drains first.

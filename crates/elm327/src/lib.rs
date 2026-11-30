@@ -252,9 +252,7 @@ impl<S: ByteStream> Elm327Link<S> {
     fn verify_identity(&mut self) -> Result<&str, CoreError> {
         if self.identity.is_none() {
             let version = self.query("ATI")?.ok_or(NO_IDENTITY)?;
-            if !version.starts_with("ELM327") {
-                return Err(CoreError::Protocol { what: NOT_ELM327 });
-            }
+            check_identity_answer(Some(&version))?;
             self.identity = Some(version);
         }
         self.identity.as_deref().ok_or(NO_IDENTITY)
@@ -263,16 +261,12 @@ impl<S: ByteStream> Elm327Link<S> {
     /// `query` for an answer the caller can do without: a timeout becomes `None`. Any
     /// other error (a transport failure, a dropped byte) is still returned.
     fn optional_query(&mut self, command: &str) -> Result<Option<String>, CoreError> {
-        match self.query(command) {
-            Err(CoreError::Timeout) => Ok(None),
-            other => other,
-        }
+        optional_answer(self.query(command))
     }
 
     /// The first reply line of one command, or `None` for a missing, `NO DATA` or error reply.
     fn query(&mut self, command: &str) -> Result<Option<String>, CoreError> {
-        let reply = self.raw_query(command)?;
-        Ok(reply.filter(|line| line != "NO DATA" && adapter_error(line).is_none()))
+        Ok(query_answer(self.raw_query(command)?))
     }
 
     /// The first reply line of one command other than `OK`, as the adapter sent it
@@ -365,19 +359,7 @@ impl<S: ByteStream> Elm327Link<S> {
     /// Sends one adapter setting and requires `OK`.
     fn set(&mut self, command: &str) -> Result<(), CoreError> {
         let lines = self.command(command)?;
-        // Names the setting that was refused, so a bare `?` on screen says which one.
-        if let Some(line) = lines.iter().find(|line| adapter_error(line).is_some()) {
-            return Err(CoreError::Adapter {
-                code: 0,
-                description: format!("{line} after {command}"),
-            });
-        }
-        if !lines.iter().any(|line| line == "OK") {
-            return Err(CoreError::Protocol {
-                what: "ELM327 did not answer OK to a setting",
-            });
-        }
-        Ok(())
+        check_set_reply(&lines, command)
     }
 
     /// The one way a request reaches the bus. The DID read, TesterPresent and the
@@ -875,6 +857,54 @@ pub fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck
         return ProtocolCheck::NotYetDetected;
     }
     check_protocol_number(reply, true)
+}
+
+/// What `ATI` must start with before any setup command is written.
+const IDENTITY_PREFIX: &str = "ELM327";
+
+/// The rule for a query the caller can do without: a timeout becomes `None`. Any other
+/// error (a transport failure, a dropped byte, an adapter error) is returned unchanged.
+/// Shared by this link and the desktop transport so both treat a missing answer alike.
+pub fn optional_answer(
+    result: Result<Option<String>, CoreError>,
+) -> Result<Option<String>, CoreError> {
+    match result {
+        Err(CoreError::Timeout) => Ok(None),
+        other => other,
+    }
+}
+
+/// The first reply line of a query read as an answer: `NO DATA` and adapter error lines
+/// (`?`, `CAN ERROR`, `ACT ALERT`, ...) are no answer.
+pub fn query_answer(reply: Option<String>) -> Option<String> {
+    reply.filter(|line| line != "NO DATA" && adapter_error(line).is_none())
+}
+
+/// The reply to an adapter setting: an error line is returned as `Adapter` naming the
+/// command that drew it, and a reply with no `OK` is a `Protocol` error.
+pub fn check_set_reply(lines: &[String], command: &str) -> Result<(), CoreError> {
+    // Names the setting that was refused, so a bare `?` on screen says which one.
+    if let Some(line) = lines.iter().find(|line| adapter_error(line).is_some()) {
+        return Err(CoreError::Adapter {
+            code: 0,
+            description: format!("{line} after {command}"),
+        });
+    }
+    if !lines.iter().any(|line| line == "OK") {
+        return Err(CoreError::Protocol {
+            what: "ELM327 did not answer OK to a setting",
+        });
+    }
+    Ok(())
+}
+
+/// The `ATI` identity rule: the answer must start with `ELM327`, case-sensitively. A
+/// missing answer or any other text is refused with `NOT_ELM327`.
+pub fn check_identity_answer(answer: Option<&str>) -> Result<(), CoreError> {
+    match answer {
+        Some(version) if version.starts_with(IDENTITY_PREFIX) => Ok(()),
+        _ => Err(CoreError::Protocol { what: NOT_ELM327 }),
+    }
 }
 
 /// The adapter's own error text, such as `?` or `BUS INIT: ...ERROR` or `UNABLE TO CONNECT`.
@@ -1457,6 +1487,77 @@ mod tests {
         assert_eq!(framer.next_reply(), None);
         framer.push(b" BE 3E A8 13\r\r>");
         assert_eq!(framer.next_reply().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn optional_answer_turns_only_a_timeout_into_none() {
+        assert_eq!(optional_answer(Err(CoreError::Timeout)), Ok(None));
+        assert_eq!(
+            optional_answer(Ok(Some("12.6V".to_owned()))),
+            Ok(Some("12.6V".to_owned()))
+        );
+        assert_eq!(optional_answer(Ok(None)), Ok(None));
+        for error in [
+            CoreError::Transport {
+                reason: TransportReason::Disconnected,
+            },
+            CoreError::Protocol { what: "x" },
+            CoreError::Adapter {
+                code: 0,
+                description: "?".to_owned(),
+            },
+        ] {
+            assert_eq!(optional_answer(Err(error.clone())), Err(error));
+        }
+    }
+
+    #[test]
+    fn query_answer_drops_no_data_and_adapter_error_lines() {
+        for line in ["NO DATA", "?", "CAN ERROR", "ACT ALERT"] {
+            assert_eq!(query_answer(Some(line.to_owned())), None, "{line}");
+        }
+        assert_eq!(query_answer(None), None);
+        assert_eq!(
+            query_answer(Some("12.6V".to_owned())),
+            Some("12.6V".to_owned())
+        );
+    }
+
+    #[test]
+    fn check_set_reply_requires_ok_and_names_the_refused_command() {
+        let lines = |text: &[&str]| text.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+        assert_eq!(check_set_reply(&lines(&["OK"]), "ATE0"), Ok(()));
+        assert_eq!(
+            check_set_reply(&lines(&["?"]), "ATH1"),
+            Err(CoreError::Adapter {
+                code: 0,
+                description: "? after ATH1".to_owned(),
+            })
+        );
+        assert_eq!(
+            check_set_reply(&lines(&["OK", "?"]), "ATS1"),
+            Err(CoreError::Adapter {
+                code: 0,
+                description: "? after ATS1".to_owned(),
+            })
+        );
+        for reply in [lines(&[]), lines(&["12.6V"])] {
+            assert_eq!(
+                check_set_reply(&reply, "ATE0"),
+                Err(CoreError::Protocol {
+                    what: "ELM327 did not answer OK to a setting",
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn check_identity_answer_requires_elm327_case_sensitively() {
+        assert_eq!(check_identity_answer(Some("ELM327 v2.3")), Ok(()));
+        let refused = Err(CoreError::Protocol { what: NOT_ELM327 });
+        for answer in [Some("elm327"), Some("OBDLink MX"), Some(""), None] {
+            assert_eq!(check_identity_answer(answer), refused, "{answer:?}");
+        }
     }
 
     #[test]
