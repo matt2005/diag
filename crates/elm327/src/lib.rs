@@ -29,10 +29,8 @@ const MAX_PENDING: u32 = 10;
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
 
-/// How long one command may take. On protocol AUTO the first OBD request makes the
-/// ELM327 search for the protocol, which takes seconds, so the service's P2 is not
-/// enough. `initialise` now fixes the protocol, but the wait is kept for an adapter
-/// that is slow to open the bus.
+/// How long one command may take. The first OBD request makes the ELM327 search for
+/// the protocol, which takes seconds, so the service's P2 is not enough.
 const DEFAULT_REPLY_WAIT: Duration = Duration::from_secs(8);
 
 /// The byte stream an `Elm327Link` talks over.
@@ -116,6 +114,11 @@ pub struct Elm327Link<S: ByteStream> {
     stream: S,
     framer: ReplyFramer,
     reply_wait: Duration,
+    /// `ATDPN` has answered 6 once on this link; it is not read again.
+    protocol_verified: bool,
+    /// `ATDPN` named another protocol. Every later bus request on this link fails with
+    /// this error before anything is written.
+    protocol_refused: Option<CoreError>,
 }
 
 impl<S: ByteStream> Elm327Link<S> {
@@ -124,6 +127,8 @@ impl<S: ByteStream> Elm327Link<S> {
             stream,
             framer: ReplyFramer::default(),
             reply_wait: DEFAULT_REPLY_WAIT,
+            protocol_verified: false,
+            protocol_refused: None,
         }
     }
 
@@ -134,7 +139,7 @@ impl<S: ByteStream> Elm327Link<S> {
     }
 
     /// Echo off, headers on (to learn which ECU answered), spaces on, then the addressing
-    /// and the protocol every request here assumes. Each must answer `OK`.
+    /// every request here assumes. Each must answer `OK`.
     ///
     /// `ATAR` and `ATSH7DF` put back automatic receive filtering and the functional
     /// request ID. A physical request (`read_data_by_identifier`, `tester_present`) points
@@ -143,17 +148,13 @@ impl<S: ByteStream> Elm327Link<S> {
     /// means a functional request is never sent on a physical ID or filtered to one
     /// reply ID left over from an earlier call.
     ///
-    /// `ATSP6` fixes ISO 15765-4 CAN, 11-bit IDs, 500 kbit/s, so the adapter does not
-    /// search its AUTO protocol list, which would try other buses (and their wake-up or
-    /// initialisation traffic) before CAN. The consequence: a vehicle that is not on
-    /// CAN 11/500 (J1850, ISO 9141, KWP2000, or CAN 29-bit or 250 kbit/s) will not
-    /// answer anything on this path. It is the only protocol the reply parser handles
-    /// anyway (11-bit IDs only). The OpenDIAG firmware keeps no EEPROM, so `ATSP` is not
-    /// stored there (`elm327_at.c`, the `SP`/`TP` case); on another ELM327 it may become
-    /// the stored default.
+    /// The protocol is not set: as in the desktop transport (D4), the adapter stays on
+    /// its AUTO setting, and no `ATSP` or `ATTP` is sent. What AUTO found is checked
+    /// instead with `ATDPN` after a bus request (`verify_protocol`), and anything but
+    /// ISO 15765-4 CAN 11/500 is refused.
     pub fn initialise(&mut self) -> Result<(), CoreError> {
         let functional_header = format!("ATSH{FUNCTIONAL_ID:03X}");
-        for command in ["ATE0", "ATH1", "ATS1", "ATAR", &functional_header, "ATSP6"] {
+        for command in ["ATE0", "ATH1", "ATS1", "ATAR", &functional_header] {
             let lines = self.command(command)?;
             if !lines.iter().any(|line| line == "OK") {
                 return Err(CoreError::Protocol {
@@ -193,8 +194,62 @@ impl<S: ByteStream> Elm327Link<S> {
 
     /// The first reply line of one command, or `None` for a missing, `NO DATA` or error reply.
     fn query(&mut self, command: &str) -> Result<Option<String>, CoreError> {
-        let reply = self.command(command)?.into_iter().find(|line| line != "OK");
+        let reply = self.raw_query(command)?;
         Ok(reply.filter(|line| line != "NO DATA" && adapter_error(line).is_none()))
+    }
+
+    /// The first reply line of one command other than `OK`, as the adapter sent it
+    /// (`?` included), or `None` when there is none.
+    fn raw_query(&mut self, command: &str) -> Result<Option<String>, CoreError> {
+        Ok(self.command(command)?.into_iter().find(|line| line != "OK"))
+    }
+
+    /// Fails with the stored refusal once `verify_protocol` has refused the protocol, so
+    /// nothing more is written for a bus on the wrong protocol.
+    fn check_protocol_not_refused(&self) -> Result<(), CoreError> {
+        match &self.protocol_refused {
+            Some(error) => Err(error.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// The `ATDPN` check, the Android twin of the desktop transport's `verify_protocol`
+    /// (`crates/transports/src/elm327/transport.rs`). It runs after every completed bus
+    /// request until 6 has been read once. `brought_data` says whether the reply held
+    /// any ECU frame. After ECU data anything but 6 refuses; after `NO DATA`, `0` or `A0`
+    /// (AUTO has not found a protocol yet) is not an error and is checked again on the
+    /// next request. A refusal covers that reply and every later request on this link,
+    /// and names the protocol AUTO reached in the adapter's own `ATDP` words.
+    fn verify_protocol(&mut self, brought_data: bool) -> Result<(), CoreError> {
+        if self.protocol_verified {
+            return Ok(());
+        }
+        let number = self.raw_query("ATDPN")?;
+        let check = if brought_data {
+            check_protocol_number(number.as_deref(), true)
+        } else {
+            check_protocol_number_after_no_data(number.as_deref())
+        };
+        match check {
+            ProtocolCheck::Verified => {
+                self.protocol_verified = true;
+                Ok(())
+            }
+            ProtocolCheck::NotYetDetected => Ok(()),
+            ProtocolCheck::Mismatch => {
+                let described = self.raw_query("ATDP").ok().flatten();
+                let error = CoreError::Adapter {
+                    code: 0,
+                    description: format!(
+                        "ELM327 protocol {} ({}) is not ISO 15765-4 CAN 11/500 (6); refused",
+                        number.as_deref().unwrap_or("not reported"),
+                        described.as_deref().unwrap_or("ATDP not reported"),
+                    ),
+                };
+                self.protocol_refused = Some(error.clone());
+                Err(error)
+            }
+        }
     }
 
     /// Sends one command and returns the reply lines, without the echo of the command
@@ -275,6 +330,8 @@ impl<S: ByteStream> Elm327Link<S> {
         did: u16,
     ) -> Result<Vec<u8>, CoreError> {
         check_standard_ids(request_id, response_id)?;
+        // A refused protocol writes nothing, not even the restore.
+        self.check_protocol_not_refused()?;
         let result = self.read_did_exchange(request_id, response_id, did);
         let restored = self
             .set("ATAR")
@@ -300,15 +357,30 @@ impl<S: ByteStream> Elm327Link<S> {
             .collect();
         let mut lines = self.command(&request)?;
         let mut pending = 0;
-        loop {
-            match scan_did_reply(&lines, response_id, did, &mut pending)? {
-                Some(data) => return Ok(data),
+        let mut brought_data = false;
+        let outcome = loop {
+            brought_data |= has_frames(&lines);
+            match scan_did_reply(&lines, response_id, did, &mut pending) {
+                Ok(Some(data)) => break Ok(data),
                 // Response-pending: the final reply is still to come.
-                None if pending > 0 => lines = self.read_reply("")?,
+                Ok(None) if pending > 0 => lines = self.read_reply("")?,
                 // Nothing from the ECU, or only other IDs.
-                None => return Err(CoreError::Timeout),
+                Ok(None) => break Err(CoreError::Timeout),
+                // A reply that could not be read (an adapter error line, a malformed
+                // frame) is not a completed exchange, as on the desktop, so the
+                // protocol is not checked.
+                Err(error @ (CoreError::Adapter { .. } | CoreError::Protocol { .. })) => {
+                    return Err(error);
+                }
+                // A negative response, or too many response-pending replies: the
+                // exchange came off the bus.
+                Err(error) => break Err(error),
             }
-        }
+        };
+        // Only once the exchange is over, so `ATDPN` never cuts into a response-pending
+        // wait. A refusal covers the reply.
+        self.verify_protocol(brought_data)?;
+        outcome
     }
 
     /// Sends TesterPresent (0x3E 0x00) to the ECU at `request_id` and reports whether
@@ -317,6 +389,8 @@ impl<S: ByteStream> Elm327Link<S> {
     /// is the only service sent. The adapter is restored as in `read_data_by_identifier`.
     pub fn tester_present(&mut self, request_id: u32, response_id: u32) -> Result<bool, CoreError> {
         check_standard_ids(request_id, response_id)?;
+        // A refused protocol writes nothing, not even the restore.
+        self.check_protocol_not_refused()?;
         let result = self.tester_present_exchange(request_id, response_id);
         let restored = self
             .set("ATAR")
@@ -334,6 +408,7 @@ impl<S: ByteStream> Elm327Link<S> {
         self.set(&format!("ATSH{request_id:03X}"))?;
         self.set(&format!("ATCRA{response_id:03X}"))?;
         let lines = self.command(&tester_present_request())?;
+        let mut answered = false;
         for line in &lines {
             if line == "NO DATA" || is_bus_init(line) {
                 continue;
@@ -344,10 +419,11 @@ impl<S: ByteStream> Elm327Link<S> {
             if let Ok((id, _)) = parse_frame_line(line)
                 && id == response_id
             {
-                return Ok(true);
+                answered = true;
             }
         }
-        Ok(false)
+        self.verify_protocol(has_frames(&lines))?;
+        Ok(answered)
     }
 }
 
@@ -501,6 +577,61 @@ fn is_bus_init(line: &str) -> bool {
     line.starts_with("BUS INIT")
 }
 
+/// Whether any line of a reply is an ECU frame, from any CAN ID.
+fn has_frames(lines: &[String]) -> bool {
+    lines.iter().any(|line| parse_frame_line(line).is_ok())
+}
+
+// The protocol check below mirrors `crates/transports/src/elm327/reply.rs`, which is
+// crate-private there; `opencardev-transports` depends on this crate, not the reverse.
+// Keep the two in step.
+
+/// What an `ATDPN` reply says about the bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProtocolCheck {
+    /// AUTO has not searched yet, so the number says nothing about the bus.
+    NotYetDetected,
+    /// ISO 15765-4 CAN 11/500.
+    Verified,
+    /// Any other answer after a successful exchange.
+    Mismatch,
+}
+
+/// Classifies an `ATDPN` reply. On AUTO the adapter answers `0` or `A0` until a
+/// search has succeeded, and then `A` plus the protocol it found, so a number is only
+/// evidence after a successful exchange. Before one, every answer (and no answer) is
+/// "not yet detected", never a mismatch. After one, only 6 (with or without the `A`)
+/// is accepted; `0`, another protocol, `?` or no answer is a mismatch.
+fn check_protocol_number(reply: Option<&str>, after_success: bool) -> ProtocolCheck {
+    if !after_success {
+        return ProtocolCheck::NotYetDetected;
+    }
+    let Some(reply) = reply else {
+        return ProtocolCheck::Mismatch;
+    };
+    let number = compact(reply);
+    let digits = number.strip_prefix('A').unwrap_or(number.as_str());
+    if digits == "6" {
+        ProtocolCheck::Verified
+    } else {
+        ProtocolCheck::Mismatch
+    }
+}
+
+/// Classifies an `ATDPN` reply read after a bus request answered only `NO DATA`.
+/// Whether AUTO's search succeeded is then not known, so `0` or `A0` (AUTO has not
+/// found a protocol) is "not yet detected". Any other answer is read as after a
+/// successful exchange: 6 is verified, and another protocol, `?` or no answer is a
+/// mismatch, so a bus on the wrong protocol is not taken for silence.
+fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck {
+    if let Some(reply) = reply
+        && matches!(compact(reply).as_str(), "0" | "A0")
+    {
+        return ProtocolCheck::NotYetDetected;
+    }
+    check_protocol_number(reply, true)
+}
+
 /// The adapter's own error text, such as `?` or `BUS INIT: ...ERROR` or `UNABLE TO CONNECT`.
 /// The ELM327 has no numeric status, so `code` is 0 and the text is the description.
 /// Public because the Android-only mode switch in `opencardev-android` reads the same
@@ -564,6 +695,7 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
                 capability: "ELM327 functional ID other than 0x7DF",
             });
         }
+        self.check_protocol_not_refused()?;
         let request: String = payload.iter().map(|b| format!("{b:02X}")).collect();
         // The caller's timeout is a floor on the wait, never a cut of the search time.
         let saved = self.reply_wait;
@@ -572,6 +704,7 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
         self.reply_wait = saved;
 
         let mut replies: Vec<FunctionalReply> = Vec::new();
+        let mut brought_data = false;
         for line in lines? {
             if line == "NO DATA" || is_bus_init(&line) {
                 continue;
@@ -580,6 +713,7 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
                 return Err(error);
             }
             let (id, payload) = parse_ecu_line(&line)?;
+            brought_data = true;
             // Ignore other IDs and later frames of an ECU already answered.
             if responders.iter().any(|r| r.response_id == id)
                 && !replies.iter().any(|reply| reply.id == id)
@@ -587,6 +721,8 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
                 replies.push(FunctionalReply { id, payload });
             }
         }
+        // Also after `NO DATA`, so a bus on another protocol is not read as silence.
+        self.verify_protocol(brought_data)?;
         Ok(replies)
     }
 }
@@ -614,9 +750,19 @@ mod tests {
         dropped: Arc<Mutex<VecDeque<u32>>>,
         /// With `Some(n)`, every write after the first `n` fails as a closed link.
         broken_after: Arc<Mutex<Option<usize>>>,
+        /// With `Some(n)`, `ATDPN` is answered `n` out of turn, without using up a
+        /// scripted reply, so tests about something else need not script the protocol
+        /// check. `None` leaves `ATDPN` to the script like any other command.
+        dpn: Arc<Mutex<Option<String>>>,
     }
 
     impl ScriptedStream {
+        /// Answers every `ATDPN` with `number` (see `dpn`).
+        fn with_dpn(self, number: &str) -> Self {
+            *self.dpn.lock().unwrap() = Some(number.to_owned());
+            self
+        }
+
         /// Queues a reply that never comes: the next write releases nothing, so that
         /// command times out. Queued in order with the scripted text.
         fn then_silent(self) -> Self {
@@ -657,7 +803,13 @@ mod tests {
                     reason: TransportReason::Disconnected,
                 });
             }
-            if let Some(reply) = self.replies.lock().unwrap().pop_front() {
+            let dpn = self.dpn.lock().unwrap().clone();
+            if let Some(number) = dpn.filter(|_| bytes == b"ATDPN\r") {
+                self.chunks
+                    .lock()
+                    .unwrap()
+                    .push_back(format!("{number}\r\r>").into_bytes());
+            } else if let Some(reply) = self.replies.lock().unwrap().pop_front() {
                 self.chunks.lock().unwrap().extend(reply);
             }
             self.written
@@ -680,17 +832,9 @@ mod tests {
 
     // Hand-written ELM327 text in the shape the adapter sends; not captured from a
     // device.
-    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>\
-                         ATAR\rOK\r\r>ATSH7DF\rOK\r\r>ATSP6\rOK\r\r>";
-    /// What `initialise` writes, in order.
-    const SETUP_WRITES: [&str; 6] = [
-        "ATE0\r",
-        "ATH1\r",
-        "ATS1\r",
-        "ATAR\r",
-        "ATSH7DF\r",
-        "ATSP6\r",
-    ];
+    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>ATAR\rOK\r\r>ATSH7DF\rOK\r\r>";
+    /// What `initialise` writes, in order. No `ATSP` or `ATTP`: the adapter stays on AUTO.
+    const SETUP_WRITES: [&str; 5] = ["ATE0\r", "ATH1\r", "ATS1\r", "ATAR\r", "ATSH7DF\r"];
     const TWO_ECUS: &str =
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
 
@@ -699,15 +843,15 @@ mod tests {
     }
 
     #[test]
-    fn initialise_sets_echo_headers_spaces_addressing_and_protocol_in_order() {
+    fn initialise_sets_echo_headers_spaces_and_addressing_in_order_and_no_protocol() {
         let stream = ScriptedStream::with_chunks(SETUP, 5);
         assert_eq!(link(stream.clone()).initialise(), Ok(()));
         assert_eq!(*stream.written.lock().unwrap(), SETUP_WRITES);
     }
 
     #[test]
-    fn initialise_fails_when_the_protocol_is_refused() {
-        let text = SETUP.replace("ATSP6\rOK", "ATSP6\r?");
+    fn initialise_fails_when_the_functional_header_is_refused() {
+        let text = SETUP.replace("ATSH7DF\rOK", "ATSH7DF\r?");
         let stream = ScriptedStream::with_chunks(&text, 5);
         assert_eq!(
             link(stream.clone()).initialise(),
@@ -718,6 +862,182 @@ mod tests {
         assert_eq!(*stream.written.lock().unwrap(), SETUP_WRITES);
     }
 
+    // The ATDPN protocol check, as the desktop transport does it.
+
+    #[test]
+    fn protocol_numbers_are_classified_as_on_the_desktop() {
+        for reply in ["6", "A6", "a6", " A 6 "] {
+            assert_eq!(
+                check_protocol_number(Some(reply), true),
+                ProtocolCheck::Verified,
+                "{reply}"
+            );
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::Verified,
+                "{reply}"
+            );
+        }
+        for reply in ["0", "A0"] {
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::NotYetDetected,
+                "{reply}"
+            );
+            // After ECU data, AUTO must have found something: 0 is not 6.
+            assert_eq!(
+                check_protocol_number(Some(reply), true),
+                ProtocolCheck::Mismatch,
+                "{reply}"
+            );
+        }
+        for reply in ["7", "A7", "1", "A3", "?", "60"] {
+            assert_eq!(
+                check_protocol_number(Some(reply), true),
+                ProtocolCheck::Mismatch,
+                "{reply}"
+            );
+            assert_eq!(
+                check_protocol_number_after_no_data(Some(reply)),
+                ProtocolCheck::Mismatch,
+                "{reply}"
+            );
+        }
+        assert_eq!(
+            check_protocol_number_after_no_data(None),
+            ProtocolCheck::Mismatch
+        );
+        assert_eq!(
+            check_protocol_number(Some("7"), false),
+            ProtocolCheck::NotYetDetected
+        );
+    }
+
+    const ONE_ECU: &str = "0100\r7E8 06 41 00 BE 3E A8 13 \r\r>";
+
+    fn obd_responder() -> [FunctionalResponder; 1] {
+        [FunctionalResponder {
+            response_id: 0x7E8,
+            flow_control_id: 0x7E0,
+        }]
+    }
+
+    fn mode_01(link: &mut Elm327Link<ScriptedStream>) -> Result<Vec<FunctionalReply>, CoreError> {
+        link.request_functional(
+            FUNCTIONAL_ID,
+            &[0x01, 0x00],
+            &obd_responder(),
+            Duration::ZERO,
+        )
+    }
+
+    #[test]
+    fn protocol_6_and_a6_are_accepted_and_checked_only_once() {
+        for number in ["6", "A6"] {
+            let stream =
+                ScriptedStream::with_chunks(&format!("{ONE_ECU}ATDPN\r{number}\r\r>{ONE_ECU}"), 5);
+            let mut link = link(stream.clone());
+            assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1), "{number}");
+            assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1), "{number}");
+            assert_eq!(
+                *stream.written.lock().unwrap(),
+                ["0100\r", "ATDPN\r", "0100\r"],
+                "{number}"
+            );
+        }
+    }
+
+    #[test]
+    fn protocol_0_after_no_data_is_not_yet_detected_and_is_checked_again() {
+        let stream = ScriptedStream::with_chunks(
+            &format!("0100\rNO DATA\r\r>ATDPN\rA0\r\r>{ONE_ECU}ATDPN\rA6\r\r>{ONE_ECU}"),
+            5,
+        );
+        let mut link = link(stream.clone());
+        assert_eq!(mode_01(&mut link), Ok(vec![]));
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            ["0100\r", "ATDPN\r", "0100\r", "ATDPN\r", "0100\r"]
+        );
+    }
+
+    #[test]
+    fn another_protocol_is_refused_by_name_and_stays_refused() {
+        let stream = ScriptedStream::with_chunks(
+            &format!("{ONE_ECU}ATDPN\rA3\r\r>ATDP\rAUTO, ISO 9141-2\r\r>"),
+            5,
+        );
+        let mut link = link(stream.clone());
+        let refused = CoreError::Adapter {
+            code: 0,
+            description: "ELM327 protocol A3 (AUTO, ISO 9141-2) is not ISO 15765-4 CAN 11/500 \
+                          (6); refused"
+                .to_owned(),
+        };
+        assert_eq!(mode_01(&mut link), Err(refused.clone()));
+        // Later requests on this link fail the same way and write nothing.
+        assert_eq!(mode_01(&mut link), Err(refused.clone()));
+        assert_eq!(
+            link.read_data_by_identifier(0x7E0, 0x7E8, 0xF190),
+            Err(refused.clone())
+        );
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            ["0100\r", "ATDPN\r", "ATDP\r"]
+        );
+    }
+
+    #[test]
+    fn another_protocol_after_no_data_is_refused_not_read_as_silence() {
+        let stream = ScriptedStream::with_chunks(
+            "0100\rNO DATA\r\r>ATDPN\r7\r\r>ATDP\rISO 15765-4 (CAN 29/500)\r\r>",
+            5,
+        );
+        assert!(matches!(
+            mode_01(&mut link(stream)),
+            Err(CoreError::Adapter { description, .. })
+                if description.starts_with("ELM327 protocol 7 (ISO 15765-4 (CAN 29/500))")
+        ));
+    }
+
+    #[test]
+    fn an_adapter_error_reply_is_not_followed_by_the_protocol_check() {
+        let stream = ScriptedStream::with_chunks("0100\rUNABLE TO CONNECT\r\r>", 5);
+        assert!(matches!(
+            mode_01(&mut link(stream.clone())),
+            Err(CoreError::Adapter { .. })
+        ));
+        assert_eq!(*stream.written.lock().unwrap(), ["0100\r"]);
+    }
+
+    #[test]
+    fn a_did_read_checks_the_protocol_after_its_reply_and_a_refusal_covers_it() {
+        let stream = ScriptedStream::with_chunks(
+            &format!(
+                "{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>ATDPN\rA8\r\r>\
+                 ATDP\rISO 15765-4 (CAN 11/250)\r\r>{RESTORED}"
+            ),
+            6,
+        );
+        assert!(matches!(
+            read(&stream),
+            Err(CoreError::Adapter { description, .. }) if description.starts_with("ELM327 protocol A8")
+        ));
+        // The restore still runs after the refusal.
+        assert_eq!(stream.written.lock().unwrap().last().unwrap(), RESTORE[1]);
+    }
+
+    #[test]
+    fn a_tester_present_checks_the_protocol_once_per_link() {
+        let stream = tester_present_pipe("NO DATA").with_dpn("A6");
+        let mut link = link(stream.clone());
+        assert_eq!(link.tester_present(ECU, ECU_REPLY), Ok(false));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(written.iter().filter(|w| *w == "ATDPN\r").count(), 1);
+    }
+
     #[test]
     fn framer_yields_the_same_replies_at_every_split_point() {
         let text = format!("{SETUP}{TWO_ECUS}");
@@ -726,11 +1046,11 @@ mod tests {
             framer.push(text.as_bytes());
             std::iter::from_fn(|| framer.next_reply()).collect::<Vec<_>>()
         };
-        assert_eq!(whole.len(), 7);
+        assert_eq!(whole.len(), 6);
         assert_eq!(whole[0], vec!["ATE0", "OK"]);
-        assert_eq!(whole[5], vec!["ATSP6", "OK"]);
+        assert_eq!(whole[4], vec!["ATSH7DF", "OK"]);
         assert_eq!(
-            whole[6],
+            whole[5],
             vec![
                 "0100",
                 "SEARCHING...",
@@ -905,10 +1225,12 @@ mod tests {
     /// (lines, no prompt), then the restore.
     fn did_pipe(reply: &str) -> ScriptedStream {
         ScriptedStream::with_chunks(&format!("{ADDRESSING}22F190\r{reply}\r>{RESTORED}"), 6)
+            .with_dpn("6")
     }
 
     fn tester_present_pipe(reply: &str) -> ScriptedStream {
         ScriptedStream::with_chunks(&format!("{ADDRESSING}3E00\r{reply}\r>{RESTORED}"), 6)
+            .with_dpn("6")
     }
 
     #[test]
@@ -941,7 +1263,14 @@ mod tests {
         let _ = link(pipe.clone()).tester_present(ECU, ECU_REPLY);
         assert_eq!(
             *pipe.written.lock().unwrap(),
-            vec!["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", RESTORE[0], RESTORE[1]]
+            vec![
+                "ATSH7E0\r",
+                "ATCRA7E8\r",
+                "3E00\r",
+                "ATDPN\r",
+                RESTORE[0],
+                RESTORE[1]
+            ]
         );
     }
 
@@ -1121,7 +1450,7 @@ mod tests {
             response_id: ECU_REPLY,
             flow_control_id: ECU,
         }];
-        link(ScriptedStream::with_chunks(text, 5)).request_functional(
+        link(ScriptedStream::with_chunks(text, 5).with_dpn("6")).request_functional(
             FUNCTIONAL_ID,
             &[0x01, 0x00],
             &responders,

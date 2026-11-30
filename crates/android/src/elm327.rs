@@ -188,19 +188,13 @@ mod tests {
 
     // Hand-written ELM327 text in the shape the adapter sends; not captured from a
     // device.
-    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>\
-                         ATAR\rOK\r\r>ATSH7DF\rOK\r\r>ATSP6\rOK\r\r>";
-    /// What `initialise` writes, in order.
-    const SETUP_WRITES: [&str; 6] = [
-        "ATE0\r",
-        "ATH1\r",
-        "ATS1\r",
-        "ATAR\r",
-        "ATSH7DF\r",
-        "ATSP6\r",
-    ];
+    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>ATAR\rOK\r\r>ATSH7DF\rOK\r\r>";
+    /// What `initialise` writes, in order. No `ATSP` or `ATTP`: the adapter stays on AUTO.
+    const SETUP_WRITES: [&str; 5] = ["ATE0\r", "ATH1\r", "ATS1\r", "ATAR\r", "ATSH7DF\r"];
     const TWO_ECUS: &str =
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
+    /// The protocol check after the first completed bus request: AUTO found CAN 11/500.
+    const DPN_A6: &str = "ATDPN\rA6\r\r>";
 
     /// The functional request ID an ELM327 uses by default (private in the framing crate).
     const FUNCTIONAL_ID: u32 = 0x7DF;
@@ -216,7 +210,7 @@ mod tests {
 
     #[test]
     fn supported_pid_bitmap_from_two_ecus_split_at_odd_boundaries() {
-        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{TWO_ECUS}"), 7);
+        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{TWO_ECUS}{DPN_A6}"), 7);
         let readings = crate::elm327_current_data(pipe.clone(), 0x00).expect("scan");
         assert_eq!(
             readings,
@@ -236,13 +230,13 @@ mod tests {
             ]
         );
         let mut expected = SETUP_WRITES.to_vec();
-        expected.push("0100\r");
+        expected.extend(["0100\r", "ATDPN\r"]);
         assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
     #[test]
     fn mode_01_reply_is_returned_as_data_and_a_refusal_stays_per_ecu() {
-        let text = format!("{SETUP}010C\r7E8 04 41 0C 1A F8 \r7E9 03 7F 01 12 \r\r>");
+        let text = format!("{SETUP}010C\r7E8 04 41 0C 1A F8 \r7E9 03 7F 01 12 \r\r>{DPN_A6}");
         let pipe = ScriptedPipe::with_chunks(&text, 5);
         let readings = crate::elm327_current_data(pipe, 0x0C).expect("scan");
         assert_eq!(readings.len(), 2);
@@ -265,9 +259,33 @@ mod tests {
 
     #[test]
     fn no_data_is_a_silent_bus() {
-        let pipe =
-            ScriptedPipe::with_chunks(&format!("{SETUP}0100\rSEARCHING...\rNO DATA\r\r>"), 4);
+        // AUTO found nothing yet (A0): not a protocol error, the bus is just silent.
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}0100\rSEARCHING...\rNO DATA\r\r>ATDPN\rA0\r\r>"),
+            4,
+        );
         assert_eq!(crate::elm327_current_data(pipe, 0x00), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_bus_on_another_protocol_is_refused_through_the_export() {
+        // CAN 29/500 replies whose lines still parse (hand-written), so the check, not
+        // the parser, is what refuses them.
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{TWO_ECUS}ATDPN\rA7\r\r>ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>"),
+            6,
+        );
+        assert_eq!(
+            crate::elm327_current_data(pipe, 0x00),
+            Err(ScanError::Failed {
+                error: FfiError::Adapter {
+                    code: 0,
+                    description: "ELM327 protocol A7 (AUTO, ISO 15765-4 (CAN 29/500)) is not \
+                                  ISO 15765-4 CAN 11/500 (6); refused"
+                        .to_owned(),
+                },
+            })
+        );
     }
 
     #[test]
@@ -334,7 +352,7 @@ mod tests {
     #[test]
     fn only_the_setup_headers_request_and_restore_are_written_in_order() {
         let pipe = ScriptedPipe::with_chunks(
-            &format!("{SETUP}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>{RESTORED}"),
+            &format!("{SETUP}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>{DPN_A6}{RESTORED}"),
             6,
         );
         assert_eq!(
@@ -342,12 +360,13 @@ mod tests {
             Ok(vec![0x41, 0x42])
         );
         // The adapter adds the length byte, so the wire carries 03 22 F1 90. Only
-        // service 0x22 is ever sent.
+        // service 0x22 is ever sent; ATDPN is a read-only query of the adapter.
         let mut expected = SETUP_WRITES.to_vec();
         expected.extend([
             "ATSH7E0\r",
             "ATCRA7E8\r",
             "22F190\r",
+            "ATDPN\r",
             RESTORE[0],
             RESTORE[1],
         ]);
@@ -375,7 +394,7 @@ mod tests {
         push_replies(
             &pipe,
             &format!(
-                "{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{RESTORED}"
+                "{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{DPN_A6}{RESTORED}"
             ),
         );
         let candidates = vec![
@@ -409,7 +428,57 @@ mod tests {
         // The restore still ran after the timeout, and candidate 2 was addressed afresh.
         let mut expected = SETUP_WRITES.to_vec();
         expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", RESTORE[0], RESTORE[1]]);
-        expected.extend(["ATSH7E1\r", "ATCRA7E9\r", "3E00\r", RESTORE[0], RESTORE[1]]);
+        // Candidate 1's exchange never completed, so the protocol is checked after
+        // candidate 2's.
+        expected.extend([
+            "ATSH7E1\r",
+            "ATCRA7E9\r",
+            "3E00\r",
+            "ATDPN\r",
+            RESTORE[0],
+            RESTORE[1],
+        ]);
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn find_ecus_records_a_refused_protocol_against_every_candidate_and_writes_no_more() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!(
+                "{SETUP}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>ATDPN\rA7\r\r>\
+                 ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>{RESTORED}"
+            ),
+            6,
+        );
+        let candidates = vec![
+            crate::EcuCandidate {
+                request_id: ECU,
+                response_id: ECU_REPLY,
+            },
+            crate::EcuCandidate {
+                request_id: 0x7E1,
+                response_id: 0x7E9,
+            },
+        ];
+        let answers = crate::find_ecus(link(pipe.clone()), candidates).expect("answers");
+        let refused = Some(FfiError::Adapter {
+            code: 0,
+            description: "ELM327 protocol A7 (AUTO, ISO 15765-4 (CAN 29/500)) is not \
+                          ISO 15765-4 CAN 11/500 (6); refused"
+                .to_owned(),
+        });
+        assert_eq!(answers.len(), 2);
+        assert!(answers.iter().all(|a| !a.answered && a.failure == refused));
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.extend([
+            "ATSH7E0\r",
+            "ATCRA7E8\r",
+            "3E00\r",
+            "ATDPN\r",
+            "ATDP\r",
+            RESTORE[0],
+            RESTORE[1],
+        ]);
         assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
@@ -442,7 +511,7 @@ mod tests {
     #[test]
     fn a_negative_response_reaches_ffi_as_the_code() {
         let pipe = ScriptedPipe::with_chunks(
-            &format!("{SETUP}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>{RESTORED}"),
+            &format!("{SETUP}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>{DPN_A6}{RESTORED}"),
             6,
         );
         assert_eq!(
