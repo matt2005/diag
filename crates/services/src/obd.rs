@@ -24,7 +24,9 @@
 use opencardev_core::CoreError;
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder, MessageLink};
 
-use crate::exchange::{NEGATIVE_RESPONSE, Timing, exchange, receive_response};
+use crate::exchange::{
+    Classified, RESPONSE_PENDING, Timing, classify_reply, exchange, receive_response,
+};
 
 const MODE_CURRENT_DATA: u8 = 0x01;
 const MODE_FREEZE_FRAME: u8 = 0x02;
@@ -219,10 +221,16 @@ pub fn functional_current_data(
 
 /// Checks one mode 01 reply for `pid` and returns the data after the echo.
 fn check_current_data(reply: &[u8], pid: u8) -> Result<Vec<u8>, CoreError> {
-    match reply {
-        [NEGATIVE_RESPONSE, MODE_CURRENT_DATA, code, ..] => Err(CoreError::NegativeResponse {
+    // The shared classification names `7F 01 code`. Response pending is not waited for
+    // here (see `functional_current_data`), so it is that ECU's NegativeResponse.
+    match classify_reply(MODE_CURRENT_DATA, reply) {
+        Classified::Negative(code) => Err(CoreError::NegativeResponse {
             service: MODE_CURRENT_DATA,
-            code: *code,
+            code,
+        }),
+        Classified::Pending => Err(CoreError::NegativeResponse {
+            service: MODE_CURRENT_DATA,
+            code: RESPONSE_PENDING,
         }),
         _ => check_echo(reply, MODE_CURRENT_DATA, &[pid]).map(<[u8]>::to_vec),
     }

@@ -13,6 +13,8 @@ use opencardev_link::MessageLink;
 
 /// The first byte of a negative response.
 pub const NEGATIVE_RESPONSE: u8 = 0x7F;
+/// TesterPresent. UDS and KWP2000 share the identifier.
+pub const SID_TESTER_PRESENT: u8 = 0x3E;
 /// The negative response code that asks the tester to keep waiting.
 pub const RESPONSE_PENDING: u8 = 0x78;
 

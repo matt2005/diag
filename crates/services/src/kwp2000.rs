@@ -35,8 +35,8 @@ pub const SID_READ_DTC_BY_STATUS: u8 = 0x18;
 pub const SID_READ_ECU_IDENTIFICATION: u8 = 0x1A;
 /// ReadDataByLocalIdentifier.
 pub const SID_READ_DATA_BY_LOCAL_ID: u8 = 0x21;
-/// TesterPresent.
-pub const SID_TESTER_PRESENT: u8 = 0x3E;
+/// TesterPresent, defined once in `exchange` and kept at this path for callers.
+pub use crate::exchange::SID_TESTER_PRESENT;
 
 /// Added to a request's service identifier to make the positive response identifier.
 const POSITIVE_OFFSET: u8 = 0x40;

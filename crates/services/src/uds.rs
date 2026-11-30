@@ -18,7 +18,7 @@ use std::time::Duration;
 use opencardev_core::CoreError;
 use opencardev_link::MessageLink;
 
-use crate::exchange::{Timing, exchange};
+use crate::exchange::{Classified, Timing, classify_reply, exchange};
 
 /// Diagnostic Session Control.
 pub const SID_DIAGNOSTIC_SESSION_CONTROL: u8 = 0x10;
@@ -26,8 +26,8 @@ pub const SID_DIAGNOSTIC_SESSION_CONTROL: u8 = 0x10;
 pub const SID_READ_DTC_INFORMATION: u8 = 0x19;
 /// Read Data By Identifier.
 pub const SID_READ_DATA_BY_IDENTIFIER: u8 = 0x22;
-/// Tester Present.
-pub const SID_TESTER_PRESENT: u8 = 0x3E;
+/// Tester Present, defined once in `exchange` and kept at this path for callers.
+pub use crate::exchange::SID_TESTER_PRESENT;
 
 /// The `reportDTCByStatusMask` subfunction of Read DTC Information.
 const SUBFUNCTION_REPORT_DTC_BY_STATUS_MASK: u8 = 0x02;
@@ -91,7 +91,7 @@ fn request(service: u8, parameters: &[u8]) -> Vec<u8> {
 /// Checks the positive service byte and returns the bytes after it.
 fn body_of(reply: &[u8], service: u8) -> Result<&[u8], CoreError> {
     match reply.split_first() {
-        Some((&first, body)) if first == service.wrapping_add(0x40) => Ok(body),
+        Some((_, body)) if classify_reply(service, reply) == Classified::Positive => Ok(body),
         _ => Err(CoreError::Protocol {
             what: "positive response has the wrong service byte",
         }),
