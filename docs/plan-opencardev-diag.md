@@ -1,6 +1,6 @@
 # OpenCarDev-Diag plan
 
-Status as of 2026-11-22 (Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
+Status as of 2026-11-30 (Phase 10 updated 2026-11-30: Phase 10-A is done, recorded in `154bee4`; BLE, 10-B, is deferred. Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
 (`docs/architecture-opencardev-diag/architecture-opencardev-diag.md`). The reasoning behind each decision is in
 its memlog. Firmware and driver concerns are in `docs/j2534-review-notes.md`. This plan replaces the status
 sections that the spine previously carried.
