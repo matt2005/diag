@@ -6,8 +6,11 @@
 //! compiled only with the `driver-loopback` feature, so the normal workspace test run
 //! does not need a driver.
 //!
-//! The two peers answer differently, and the test checks each one for what it does:
-//! - `mock`: the driver's mock peer loops a queued frame back as received.
+//! The device is opened through `opendiag_fw::open`, the only route to the OpenDIAG
+//! profile (D3). The two peers answer differently, and the test checks each one for
+//! what it does:
+//! - `mock`: the driver's mock peer reports no wire revision, so it is unidentified and
+//!   every bus is refused before connect. Its frame loop-back is no longer reached.
 //! - `firmware`: the firmware core, with the bus faked. It accepts the frame and does
 //!   not echo it while echo is off (the default). With echo requested (OD-15) it
 //!   returns the frame as an echo. The echo test does not run against the mock
@@ -16,8 +19,9 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use opencardev_core::{Bus, CanIdWidth, Transport};
-use opencardev_transports::j2534::{J2534Transport, Library, opendiag_capabilities};
+use opencardev_core::{Bus, CanIdWidth, CoreError, Transport};
+use opencardev_transports::j2534::Library;
+use opencardev_transports::opendiag_fw;
 
 /// The peer serves one connection at a time and the firmware core is process-global,
 /// so the tests must not overlap.
@@ -34,18 +38,35 @@ fn raw_can_send_and_receive_through_the_driver() {
     let peer = std::env::var("OPENCARDEV_LOOPBACK_PEER").unwrap_or_else(|_| "mock".to_string());
 
     let library = Library::load(driver_path()).expect("load the driver library");
-    let mut transport = J2534Transport::open(library, "OpenDIAG", opendiag_capabilities())
-        .expect("open the device through the driver");
-
-    let version = transport
-        .read_version()
-        .expect("read the driver and firmware version");
-    assert!(!version.api.is_empty());
+    // The identity path is the only route to the OpenDIAG profile (D3).
+    let (mut transport, identification) =
+        opendiag_fw::open(library, "OpenDIAG").expect("open the device through the driver");
+    assert!(!identification.version.api.is_empty());
 
     let bus = Bus::RawCan {
         id_width: CanIdWidth::Bits11,
         bitrate_bps: 500_000,
     };
+    if peer == "mock" {
+        // The mock peer's firmware text carries no wire revision, so it is
+        // unidentified and gets the empty set: the connect is refused before it
+        // reaches the driver (AD-7, D3).
+        assert!(
+            !identification.is_identified(),
+            "{:?}",
+            identification.version
+        );
+        assert!(matches!(
+            transport.connect(&bus),
+            Err(CoreError::Unsupported { .. })
+        ));
+        return;
+    }
+    assert!(
+        identification.is_identified(),
+        "{:?}",
+        identification.identity
+    );
     transport
         .connect(&bus)
         .expect("connect raw CAN at 500 kbit/s");
@@ -58,11 +79,6 @@ fn raw_can_send_and_receive_through_the_driver() {
         .receive(Duration::from_millis(1000))
         .expect("receive");
     match peer.as_str() {
-        "mock" => {
-            let received = received.expect("the mock peer returns the frame");
-            assert_eq!(received.bytes, frame);
-            assert!(!received.echo);
-        }
         "firmware" => assert!(
             received.is_none(),
             "the firmware core must not echo a frame while echo is off"
@@ -84,8 +100,13 @@ fn raw_can_echo_comes_back_flagged_through_the_driver() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
 
     let library = Library::load(driver_path()).expect("load the driver library");
-    let mut transport = J2534Transport::open(library, "OpenDIAG", opendiag_capabilities())
-        .expect("open the device through the driver");
+    let (mut transport, identification) =
+        opendiag_fw::open(library, "OpenDIAG").expect("open the device through the driver");
+    assert!(
+        identification.is_identified(),
+        "{:?}",
+        identification.identity
+    );
     transport.set_echo(true);
     transport
         .connect(&Bus::RawCan {

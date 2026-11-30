@@ -14,8 +14,9 @@ mod library;
 mod profile;
 mod transport;
 
+// Crate-visible so the `opendiag_fw` tests drive the same fake.
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 pub use api::{Api, ConnectRequest, Iso15765Descriptor, RawMessage, Version};
 pub use constants::{Status, status_name};

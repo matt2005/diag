@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use opencardev_services::exchange::Timing;
 use opencardev_transports::elm327::{self, Elm327Transport, SerialStream};
-use opencardev_transports::j2534::{J2534Transport, Library, opendiag_capabilities};
+use opencardev_transports::j2534::{J2534Transport, Library};
 
 use args::{Command, DriverArgs, Elm327Args, USAGE};
 use confirm::Confirm;
@@ -78,15 +78,16 @@ fn run(command: Command) -> Result<(), Failure> {
 }
 
 /// Loads the library and opens the device. This is the only place a driver DLL is loaded.
+///
+/// The transport starts with the empty capability set, so `scan` and `read-did` are
+/// refused before any connect for every driver (AD-7, D3). Phase 10 step 2 routes this
+/// through `opendiag_fw::open`, which declares the OpenDIAG profile only for an
+/// identified adapter. `voltage` needs no capability.
 fn open_transport(driver: &DriverArgs) -> Result<J2534Transport<Library>, Failure> {
     let library = Library::load(&driver.driver).map_err(|error| {
         Failure::Operation(format!("cannot load driver {}: {error}", driver.driver))
     })?;
-    Ok(J2534Transport::open(
-        library,
-        &driver.device,
-        opendiag_capabilities(),
-    )?)
+    Ok(J2534Transport::open(library, &driver.device)?)
 }
 
 /// Chooses and opens the serial port, and requires `ATI` to answer `ELM327` before the

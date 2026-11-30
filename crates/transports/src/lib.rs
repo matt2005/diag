@@ -9,3 +9,4 @@
 
 pub mod elm327;
 pub mod j2534;
+pub mod opendiag_fw;

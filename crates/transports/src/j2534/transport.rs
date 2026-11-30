@@ -82,11 +82,14 @@ pub struct J2534Transport<A: Api> {
 impl<A: Api> J2534Transport<A> {
     /// Opens the device named `device_name`. The designation `J2534-1:` is added
     /// for you. An empty name selects the default device (§7.3.3).
-    pub fn open(
-        mut api: A,
-        device_name: &str,
-        capabilities: Capabilities,
-    ) -> Result<Self, CoreError> {
+    ///
+    /// The transport starts with the empty capability set, so every bus is refused
+    /// before connect (AD-7, D3). The caller cannot supply a set: a driver is not
+    /// trusted to honour a profile because a frontend chose it. Only the identity
+    /// path in [`crate::opendiag_fw`] replaces the set, after it has read the
+    /// adapter's version. Reading the version and the pin 16 voltage need no
+    /// capability, so they work on any driver.
+    pub fn open(mut api: A, device_name: &str) -> Result<Self, CoreError> {
         let name = format!("J2534-1:{device_name}");
         let device = api
             .open(&name)
@@ -94,7 +97,7 @@ impl<A: Api> J2534Transport<A> {
         Ok(Self {
             api,
             device,
-            capabilities,
+            capabilities: Capabilities::most_restrictive(),
             connection: None,
             clock: Clock::default(),
             echo: false,
@@ -107,6 +110,43 @@ impl<A: Api> J2534Transport<A> {
     /// before any API call (AD-7).
     pub fn set_echo(&mut self, enabled: bool) {
         self.echo = enabled;
+    }
+
+    /// Replaces the declared capabilities.
+    ///
+    /// Crate-private, and [`Self::open`] takes no set, so a frontend cannot hand a
+    /// transport a profile (AD-7): only the identity path in [`crate::opendiag_fw`]
+    /// calls this outside tests, after it has read the adapter's version. Refused
+    /// while a bus is connected, because the
+    /// open channel was checked against the old set; swapping the set under it
+    /// would leave a bus running that the new set may not declare.
+    pub(crate) fn declare(&mut self, capabilities: Capabilities) -> Result<(), CoreError> {
+        self.refuse_declare_while_connected()?;
+        self.capabilities = capabilities;
+        Ok(())
+    }
+
+    /// The refusal [`Self::declare`] gives while a bus is connected, without the
+    /// change, so the identity path can refuse before it reads anything.
+    pub(crate) fn refuse_declare_while_connected(&self) -> Result<(), CoreError> {
+        if self.connection.is_some() {
+            return Err(CoreError::Unsupported {
+                capability: "a capability change while a bus is connected",
+            });
+        }
+        Ok(())
+    }
+
+    /// The API, so tests outside this module can see the calls a fake recorded.
+    #[cfg(test)]
+    pub(crate) fn api(&self) -> &A {
+        &self.api
+    }
+
+    /// The API, so tests outside this module can change what a fake returns.
+    #[cfg(test)]
+    pub(crate) fn api_mut(&mut self) -> &mut A {
+        &mut self.api
     }
 
     pub fn read_version(&mut self) -> Result<Version, CoreError> {
@@ -608,8 +648,15 @@ mod tests {
     use crate::j2534::opendiag_capabilities;
     use crate::j2534::testing::{Call, FakeApi};
 
+    /// Opens the fake and declares the OpenDIAG profile through the crate-private
+    /// `declare`, as the identity path would. These tests check the transport
+    /// against the profile, not the identity gate, which `opendiag_fw` tests.
     fn open(api: FakeApi) -> J2534Transport<FakeApi> {
-        J2534Transport::open(api, "", opendiag_capabilities()).expect("open")
+        let mut transport = J2534Transport::open(api, "").expect("open");
+        transport
+            .declare(opendiag_capabilities())
+            .expect("declare before any bus is connected");
+        transport
     }
 
     fn raw_can(id_width: CanIdWidth, bitrate_bps: u32) -> Bus {
@@ -1491,6 +1538,59 @@ mod tests {
         transport.disconnect();
         let tail = &transport.api.calls[transport.api.calls.len() - 2..];
         assert_eq!(tail, [Call::LogicalDisconnect(2), Call::Disconnect(1)]);
+    }
+
+    /// SIMULATED: in-memory fake API. The public `open` takes no capability set and
+    /// starts with the empty one, so a frontend that opens any driver directly gets
+    /// every bus refused before any API call (AD-7, D3).
+    #[test]
+    fn open_starts_with_the_empty_set_and_refuses_every_bus() {
+        let mut transport = J2534Transport::open(FakeApi::default(), "").expect("open");
+
+        assert_eq!(transport.capabilities(), &Capabilities::most_restrictive());
+        assert!(matches!(
+            transport.connect(&raw_can(CanIdWidth::Bits11, 500_000)),
+            Err(CoreError::Unsupported { .. })
+        ));
+        assert!(transport.api.hardware_calls().is_empty());
+    }
+
+    /// SIMULATED: in-memory fake API. A connected bus keeps the set it was checked
+    /// against; the change is accepted again once the bus is released.
+    #[test]
+    fn declare_is_refused_while_a_bus_is_connected() {
+        let mut transport = open(FakeApi::default());
+        transport
+            .connect(&raw_can(CanIdWidth::Bits11, 500_000))
+            .expect("connect");
+
+        assert_eq!(
+            transport.declare(Capabilities::most_restrictive()),
+            Err(CoreError::Unsupported {
+                capability: "a capability change while a bus is connected",
+            })
+        );
+        assert_eq!(transport.capabilities(), &opendiag_capabilities());
+
+        transport.disconnect();
+        assert_eq!(transport.declare(Capabilities::most_restrictive()), Ok(()));
+        assert_eq!(transport.capabilities(), &Capabilities::most_restrictive());
+    }
+
+    /// SIMULATED: in-memory fake API. After the empty set is declared, every bus is
+    /// refused before any API call (AD-7).
+    #[test]
+    fn declaring_the_empty_set_refuses_every_bus_before_any_api_call() {
+        let mut transport = open(FakeApi::default());
+        transport
+            .declare(Capabilities::most_restrictive())
+            .expect("declare");
+
+        assert!(matches!(
+            transport.connect(&raw_can(CanIdWidth::Bits11, 500_000)),
+            Err(CoreError::Unsupported { .. })
+        ));
+        assert!(transport.api.hardware_calls().is_empty());
     }
 
     #[test]

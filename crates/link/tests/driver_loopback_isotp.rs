@@ -2,26 +2,23 @@
 //! the link, over the raw CAN transport. Host only; no adapter is touched.
 //!
 //! `tools/docker/driver-loopback.sh` starts the peer and sets `OPENCARDEV_LOOPBACK_PEER`.
-//! The peers answer differently, and the test checks each one for what it does:
-//! - `mock`: the driver's mock peer loops the frame back, so the 12-byte frame (the CAN
-//!   ID, then the 8-byte ISO-TP frame) comes back unchanged.
+//! The device is opened through `opendiag_fw::open`, the only route to the OpenDIAG
+//! profile (D3). The peers answer differently, and the test checks each one for what it
+//! does:
+//! - `mock`: the driver's mock peer reports no wire revision, so it is unidentified and
+//!   the raw CAN connect is refused. Its frame loop-back is no longer reached.
 //! - `firmware`: the firmware core accepts the frame and does not echo it.
-
+//!
 //! Multi-frame: the firmware peer answers a first frame with a flow-control frame, staged
 //! on its fake CAN bus (`contract_stage_response`), so the link can finish the send. The
 //! mock peer only loops frames back, so the multi-frame test skips on it.
 
 use std::time::Duration;
 
-use opencardev_core::{Bus, CanIdWidth, IsoTpAddressing, Transport};
+use opencardev_core::{Bus, CanIdWidth, CoreError, IsoTpAddressing, Transport};
 use opencardev_link::IsoTpLink;
-use opencardev_transports::j2534::{J2534Transport, Library, opendiag_capabilities};
-
-/// The frame the link sends for the payload `3E 00`: CAN ID 0x7E0, then the single
-/// frame `02 3E 00` padded with zeros.
-const EXPECTED_ON_THE_WIRE: [u8; 12] = [
-    0x00, 0x00, 0x07, 0xE0, 0x02, 0x3E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
+use opencardev_transports::j2534::Library;
+use opencardev_transports::opendiag_fw;
 
 #[test]
 fn iso_tp_single_frame_through_the_driver() {
@@ -30,12 +27,31 @@ fn iso_tp_single_frame_through_the_driver() {
         .expect("OPENCARDEV_J2534_DRIVER must name libopendiag.so");
 
     let library = Library::load(path).expect("load the driver library");
-    let mut transport = J2534Transport::open(library, "OpenDIAG", opendiag_capabilities())
-        .expect("open the device through the driver");
+    let (mut transport, identification) =
+        opendiag_fw::open(library, "OpenDIAG").expect("open the device through the driver");
     let bus = Bus::RawCan {
         id_width: CanIdWidth::Bits11,
         bitrate_bps: 500_000,
     };
+    if peer == "mock" {
+        // The mock peer is unidentified, so it gets the empty set and the connect is
+        // refused before it reaches the driver (AD-7, D3).
+        assert!(
+            !identification.is_identified(),
+            "{:?}",
+            identification.version
+        );
+        assert!(matches!(
+            transport.connect(&bus),
+            Err(CoreError::Unsupported { .. })
+        ));
+        return;
+    }
+    assert!(
+        identification.is_identified(),
+        "{:?}",
+        identification.identity
+    );
     transport
         .connect(&bus)
         .expect("connect raw CAN at 500 kbit/s");
@@ -55,10 +71,6 @@ fn iso_tp_single_frame_through_the_driver() {
         .receive(Duration::from_millis(1000))
         .expect("receive");
     match peer.as_str() {
-        "mock" => {
-            let frame = received.expect("the mock peer returns the frame");
-            assert_eq!(frame.bytes, EXPECTED_ON_THE_WIRE);
-        }
         "firmware" => assert!(
             received.is_none(),
             "the firmware core must not echo a frame while echo is off"
@@ -82,8 +94,13 @@ fn iso_tp_multi_frame_through_the_driver() {
         .expect("OPENCARDEV_J2534_DRIVER must name libopendiag.so");
 
     let library = Library::load(path).expect("load the driver library");
-    let mut transport = J2534Transport::open(library, "OpenDIAG", opendiag_capabilities())
-        .expect("open the device through the driver");
+    let (mut transport, identification) =
+        opendiag_fw::open(library, "OpenDIAG").expect("open the device through the driver");
+    assert!(
+        identification.is_identified(),
+        "{:?}",
+        identification.identity
+    );
     let bus = Bus::RawCan {
         id_width: CanIdWidth::Bits11,
         bitrate_bps: 500_000,

@@ -10,7 +10,8 @@
 //!   OPENCARDEV_J2534_DRIVER  path to opendiag32.dll (the 05.00 DLL)
 //!   OPENDIAG_DRIVER_CONFIG   the driver config, which must name the adapter's COM port
 
-use opencardev_transports::j2534::{J2534Transport, Library, opendiag_capabilities};
+use opencardev_transports::j2534::{J2534Transport, Library};
+use opencardev_transports::opendiag_fw;
 
 #[test]
 fn open_read_version_battery_voltage_close() {
@@ -22,8 +23,9 @@ fn open_read_version_battery_voltage_close() {
     println!("config: {config}");
 
     let library = Library::load(&path).expect("load the driver DLL");
-    let mut transport = J2534Transport::open(library, "OpenDIAG", opendiag_capabilities())
-        .expect("open the device through the driver");
+    // The empty set is enough: the version and pin 16 reads need no capability.
+    let mut transport =
+        J2534Transport::open(library, "OpenDIAG").expect("open the device through the driver");
 
     let version = transport
         .read_version()
@@ -53,8 +55,16 @@ fn receive_only_raw_can_for_ten_seconds() {
     let path = std::env::var("OPENCARDEV_J2534_DRIVER")
         .expect("OPENCARDEV_J2534_DRIVER must name opendiag32.dll");
     let library = Library::load(&path).expect("load the driver DLL");
-    let mut transport = J2534Transport::open(library, "OpenDIAG", opendiag_capabilities())
-        .expect("open the device through the driver");
+    // The raw CAN connect needs the OpenDIAG profile, which only the identity path
+    // declares (D3). An unidentified adapter fails here, before any connect.
+    let (mut transport, identification) =
+        opendiag_fw::open(library, "OpenDIAG").expect("open the device through the driver");
+    println!("identity: {:?}", identification.identity);
+    assert!(
+        identification.is_identified(),
+        "{:?}",
+        identification.version
+    );
 
     let bus = Bus::RawCan {
         id_width: CanIdWidth::Bits11,

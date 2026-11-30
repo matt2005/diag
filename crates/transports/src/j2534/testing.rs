@@ -75,6 +75,12 @@ pub struct FakeApi {
     pub fast_reply: Vec<u8>,
     pub millivolts: u32,
     pub description: String,
+    /// The strings `read_version` returns. `None` keeps the placeholders
+    /// `fw`, `dll` and `05.00`, which identify no adapter.
+    pub version: Option<Version>,
+    /// When set, `read_version` fails with this status instead of returning
+    /// `version`.
+    pub fail_read_version: Option<Status>,
     /// The descriptor's remote flags for each logical channel, which every
     /// message on that channel must match.
     remote_flags: HashMap<u32, u32>,
@@ -128,11 +134,14 @@ impl Api for FakeApi {
     }
 
     fn read_version(&mut self, _device: u32) -> Result<Version, Status> {
-        Ok(Version {
+        if let Some(status) = self.fail_read_version {
+            return Err(status);
+        }
+        Ok(self.version.clone().unwrap_or_else(|| Version {
             firmware: "fw".to_string(),
             dll: "dll".to_string(),
             api: "05.00".to_string(),
-        })
+        }))
     }
 
     fn connect(&mut self, _device: u32, request: &ConnectRequest) -> Result<u32, Status> {
