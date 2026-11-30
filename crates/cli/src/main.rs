@@ -114,7 +114,11 @@ fn open_elm327(args: &Elm327Args) -> Result<(Elm327Transport<SerialStream>, Stri
     let selection = elm327::select_port(&listed, args.port.as_deref())?;
     let port = elm327::open_elm327_port(&selection, &elm327::SerialSettings::default())?;
     let adapter = format!("{} ({})", port.name, port.version);
-    Ok((Elm327Transport::new(port.stream), adapter))
+    // The open already sent and checked `ATI`; the transport must not send it again.
+    Ok((
+        Elm327Transport::identified(port.stream, port.version),
+        adapter,
+    ))
 }
 
 fn output(error: io::Error) -> Failure {

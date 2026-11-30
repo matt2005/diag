@@ -7,8 +7,9 @@
 //! reply at most: a `send` while any of its messages is still queued is refused, and
 //! a `receive` with nothing queued returns `Ok(None)` once its timeout has passed.
 //!
-//! Connect order (identity first). `ATI` is written first, and its answer must start
-//! with `ELM327` before any setup write. Only then `ATE0`, `ATH1` and `ATS1`, each of
+//! Connect order (identity first). `ATI` is sent once per link, first (at open, or by the first
+//! `connect` or `identify` on a stream built with `new`), and never again on that
+//! link. Its answer must start with `ELM327` before any setup write. Only then `ATE0`, `ATH1` and `ATS1`, each of
 //! which must answer `OK`. A port that is not an ELM327 (the OpenDIAG console port,
 //! say) receives one read-only query and nothing else. The shared
 //! `Elm327Link::initialise` writes the setup first, so it is not used here; the shared
@@ -138,6 +139,12 @@ pub struct Elm327Transport<S: ByteStream> {
     protocol_verified: bool,
     /// The protocol check failed on this connection; every later request gets this.
     protocol_refused: Option<CoreError>,
+    /// The `ATI` answer of this link, once it has passed `check_identity_answer`.
+    /// `ATI` is sent once per link: by the port open (`open_elm327_port`, which hands
+    /// the answer to `identified`) or, for a stream built with `new`, by the first
+    /// `ensure_identity`. Every path that writes setup or a request goes through
+    /// `ensure_identity`, so none can run without this being set.
+    identity: Option<String>,
     /// The origin of `Frame::timestamp_ms`.
     epoch: Instant,
 }
@@ -161,17 +168,31 @@ impl<S: ByteStream> Elm327Transport<S> {
             lost: false,
             protocol_verified: false,
             protocol_refused: None,
+            identity: None,
             epoch: Instant::now(),
         }
     }
 
-    /// Read-only identity queries: `ATI`, then `AT@1`, `ATDP`, `ATDPN` and `ATRV`.
+    /// A transport over a port whose `ATI` was already answered and checked at open
+    /// (`open_elm327_port`), so this link sends no second `ATI`. The answer is checked
+    /// again here without a write; one that fails the check is not trusted, and the
+    /// first `connect` or `identify` then sends `ATI` and checks the reply itself.
+    pub fn identified(stream: S, version: String) -> Self {
+        let mut transport = Self::new(stream);
+        if check_identity_answer(Some(&version)).is_ok() {
+            transport.identity = Some(version);
+        }
+        transport
+    }
+
+    /// Read-only identity queries: `ATI` (sent only if this link has not yet), then
+    /// `AT@1`, `ATDP`, `ATDPN` and `ATRV`.
     /// `ATI` must name an ELM327 before the others are written. The others are
     /// optional and `None` when not answered. `ATDPN` is reported as read: before a
     /// successful exchange `0` or `A0` means AUTO has not searched yet, and it is not
     /// checked here. `ATRV` is the adapter's raw text, not a battery verdict.
     pub fn identify(&mut self) -> Result<AdapterInfo, CoreError> {
-        let version = self.check_identity()?;
+        let version = self.ensure_identity()?;
         Ok(AdapterInfo {
             version,
             device_description: optional_answer(self.query(&Command::DeviceDescription))?,
@@ -181,10 +202,20 @@ impl<S: ByteStream> Elm327Transport<S> {
         })
     }
 
-    fn check_identity(&mut self) -> Result<String, CoreError> {
+    /// The one place `ATI` is sent and checked on this link. Returns the cached answer
+    /// when the link already has one, so `ATI` goes out once per link. A failed check
+    /// caches nothing: the next call sends `ATI` again, and no setup write follows a
+    /// failure because the caller propagates the error. A reconnect over a new stream
+    /// is a new link with its own check.
+    fn ensure_identity(&mut self) -> Result<String, CoreError> {
+        if let Some(version) = &self.identity {
+            return Ok(version.clone());
+        }
         let answer = self.query(&Command::Identify)?;
         check_identity_answer(answer.as_deref())?;
-        Ok(answer.unwrap_or_default())
+        let version = answer.unwrap_or_default();
+        self.identity = Some(version.clone());
+        Ok(version)
     }
 
     /// The first reply line that is not `OK`, as sent.
@@ -468,7 +499,7 @@ impl<S: ByteStream> Transport for Elm327Transport<S> {
                 capability: "ISO-TP extended addressing on ELM327",
             });
         }
-        self.check_identity()?;
+        self.ensure_identity()?;
         for command in [Command::EchoOff, Command::HeadersOn, Command::SpacesOn] {
             self.set(&command)?;
         }
@@ -1332,7 +1363,6 @@ mod tests {
     #[test]
     fn a_late_a6_after_a_no_data_exchange_is_accepted() {
         let stream = adapter()
-            .then("ELM327 v2.3\r\r>")
             .then("OpenDiag\r\r>")
             .then("AUTO\r\r>")
             .then("0\r\r>")
@@ -1389,7 +1419,6 @@ mod tests {
         );
     }
 
-    const IDENTIFY_ATI: &str = "ELM327 v2.3\r\r>";
     const PROMPT_ONLY: &str = "\r\r>";
 
     /// SIMULATED. An optional query that times out is `None`, not an error. The timeout
@@ -1397,7 +1426,6 @@ mod tests {
     #[test]
     fn identify_leaves_out_an_optional_query_that_times_out() {
         let stream = adapter()
-            .then(IDENTIFY_ATI)
             .then("")
             .then(PROMPT_ONLY)
             .then("ISO 15765-4 (CAN 11/500)\r\r>")
@@ -1412,7 +1440,7 @@ mod tests {
         assert_eq!(info.battery_volts.as_deref(), Some("12.6V"));
         assert_eq!(
             after_connect(&stream),
-            vec!["ATI\r", "AT@1\r", "\r", "ATDP\r", "ATDPN\r", "ATRV\r"]
+            vec!["AT@1\r", "\r", "ATDP\r", "ATDPN\r", "ATRV\r"]
         );
     }
 
@@ -1420,7 +1448,6 @@ mod tests {
     #[test]
     fn identify_with_every_optional_query_silent_returns_four_nones() {
         let stream = adapter()
-            .then(IDENTIFY_ATI)
             .then("")
             .then(PROMPT_ONLY)
             .then("")
@@ -1437,9 +1464,7 @@ mod tests {
         assert_eq!(info.battery_volts, None);
         assert_eq!(
             after_connect(&stream),
-            vec![
-                "ATI\r", "AT@1\r", "\r", "ATDP\r", "\r", "ATDPN\r", "\r", "ATRV\r"
-            ]
+            vec!["AT@1\r", "\r", "ATDP\r", "\r", "ATDPN\r", "\r", "ATRV\r"]
         );
     }
 
@@ -1447,7 +1472,7 @@ mod tests {
     /// link: `identify` still fails, by name, and writes nothing after the CR.
     #[test]
     fn identify_fails_when_the_drain_after_a_silent_query_finds_no_prompt() {
-        let stream = adapter().then(IDENTIFY_ATI).then("").then("");
+        let stream = adapter().then("").then("");
         let mut transport = connected(&stream);
         assert_eq!(
             transport.identify(),
@@ -1455,7 +1480,7 @@ mod tests {
                 what: "ELM327 did not resynchronise after a timeout or lost bytes",
             })
         );
-        assert_eq!(after_connect(&stream), vec!["ATI\r", "AT@1\r", "\r"]);
+        assert_eq!(after_connect(&stream), vec!["AT@1\r", "\r"]);
     }
 
     /// SIMULATED. Only a timeout is rescued: a stream failure on an optional query
@@ -1465,21 +1490,77 @@ mod tests {
         let disconnected = CoreError::Transport {
             reason: TransportReason::Disconnected,
         };
-        let stream = adapter().then(IDENTIFY_ATI);
-        // Writes 0-3 are the connect, 4 is ATI, 5 is AT@1.
-        stream.fail_write_at(5, disconnected.clone());
+        let stream = adapter();
+        // Writes 0-3 are the connect (ATI included), 4 is AT@1.
+        stream.fail_write_at(4, disconnected.clone());
         let mut transport = connected(&stream);
         assert_eq!(transport.identify(), Err(disconnected));
-        assert_eq!(after_connect(&stream), vec!["ATI\r", "AT@1\r"]);
+        assert_eq!(after_connect(&stream), vec!["AT@1\r"]);
     }
 
-    /// SIMULATED. A silent `ATI` is still a timeout from `identify`, with `ATI` alone sent.
+    /// SIMULATED. On a link with no `ATI` yet, a silent `ATI` is a timeout from
+    /// `identify`, with `ATI` alone sent. (Old: `identify` after `connect` sent a second
+    /// `ATI` and timed out on it; connect already holds the answer now.)
     #[test]
     fn identify_with_a_silent_ati_times_out() {
-        let stream = adapter().then("");
-        let mut transport = connected(&stream);
+        let stream = ScriptedStream::new().then("");
+        let mut transport = transport(&stream);
         assert_eq!(transport.identify(), Err(CoreError::Timeout));
-        assert_eq!(after_connect(&stream), vec!["ATI\r"]);
+        assert_eq!(stream.written(), vec!["ATI\r"]);
+    }
+
+    /// SIMULATED. `ATI` goes out once per link: connect then identify (twice) writes
+    /// it once, and a port opened with its answer (`identified`) writes none.
+    #[test]
+    fn ati_is_sent_exactly_once_across_open_connect_and_identify() {
+        let mut stream = adapter();
+        for _ in 0..2 {
+            stream = stream
+                .then("ELM\r\r>")
+                .then("AUTO\r\r>")
+                .then("0\r\r>")
+                .then("12.6V\r\r>");
+        }
+        let mut transport = connected(&stream);
+        transport.identify().expect("first identify");
+        transport.identify().expect("second identify");
+        let ati =
+            |stream: &ScriptedStream| stream.written().iter().filter(|w| *w == "ATI\r").count();
+        assert_eq!(ati(&stream), 1);
+        assert_eq!(stream.written()[0], "ATI\r");
+
+        // Open already answered ATI: connect and identify write no ATI at all.
+        let stream = ScriptedStream::new()
+            .then("ATE0\rOK\r\r>")
+            .then(OK)
+            .then(OK)
+            .then("ELM\r\r>")
+            .then("AUTO\r\r>")
+            .then("0\r\r>")
+            .then("12.6V\r\r>");
+        let mut transport = Elm327Transport::identified(stream.clone(), "ELM327 v2.3".to_owned());
+        transport.connect(&iso_tp(0x7E8, 0x7E0)).expect("connect");
+        assert_eq!(
+            transport.identify().map(|i| i.version).ok().as_deref(),
+            Some("ELM327 v2.3")
+        );
+        assert_eq!(ati(&stream), 0);
+        assert_eq!(stream.written()[..3], ["ATE0\r", "ATH1\r", "ATS1\r"]);
+    }
+
+    /// SIMULATED. An open-time answer that is not an ELM327 is not trusted: the link
+    /// sends `ATI`, and a non-ELM327 reply still stops before any setup write.
+    #[test]
+    fn an_identified_port_with_a_bad_answer_is_checked_again_before_setup() {
+        let stream = ScriptedStream::new().then("OBDLink MX\r\r>");
+        let mut transport = Elm327Transport::identified(stream.clone(), "OBDLink MX".to_owned());
+        assert_eq!(
+            transport.connect(&iso_tp(0x7E8, 0x7E0)),
+            Err(CoreError::Protocol {
+                what: "the port did not identify as an ELM327",
+            })
+        );
+        assert_eq!(stream.written(), vec!["ATI\r"]);
     }
 
     /// SIMULATED. Rule 4: dropped bytes fail the exchange and the next call drains first.
