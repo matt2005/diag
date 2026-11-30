@@ -204,15 +204,6 @@ impl<S: ByteStream> Elm327Link<S> {
         Ok(self.command(command)?.into_iter().find(|line| line != "OK"))
     }
 
-    /// Fails with the stored refusal once `verify_protocol` has refused the protocol, so
-    /// nothing more is written for a bus on the wrong protocol.
-    fn check_protocol_not_refused(&self) -> Result<(), CoreError> {
-        match &self.protocol_refused {
-            Some(error) => Err(error.clone()),
-            None => Ok(()),
-        }
-    }
-
     /// The `ATDPN` check, the Android twin of the desktop transport's `verify_protocol`
     /// (`crates/transports/src/elm327/transport.rs`). It runs after every completed bus
     /// request until 6 has been read once. `brought_data` says whether the reply held
@@ -312,6 +303,96 @@ impl<S: ByteStream> Elm327Link<S> {
         Ok(())
     }
 
+    /// The one way a request reaches the bus. The DID read, TesterPresent and the
+    /// functional request each call this with their own `spec`; none of them writes to
+    /// the bus another way, so none can skip the protocol check or the restore. Once,
+    /// in order:
+    ///
+    /// 1. A protocol refused earlier on this link fails the call before anything is
+    ///    written, the addressing and the restore included.
+    /// 2. With `spec.target`, the IDs are checked (11-bit only) and the adapter is
+    ///    pointed at that ECU with `ATSH` and `ATCRA`.
+    /// 3. `request` is written and its reply read, waiting up to `spec.wait`. For a DID
+    ///    read, later replies are read while the last one was response-pending.
+    /// 4. The protocol check (`verify_protocol`), after the whole exchange, so `ATDPN`
+    ///    never cuts into a response-pending wait. After ECU data only 6 passes; after
+    ///    `NO DATA` only, `0` or `A0` is "not yet"; anything else is refused. A reply
+    ///    holding an adapter error line is not a completed exchange (as on the desktop)
+    ///    and is not checked. A refusal covers the reply: it is not parsed.
+    /// 5. The replies are parsed as `spec.reply` says.
+    /// 6. With `spec.target`, `ATAR` and `ATSH 7DF` put the adapter back, on success and
+    ///    on error. A failed restore is reported only when everything before it
+    ///    succeeded.
+    fn exchange(&mut self, request: &str, spec: &ExchangeSpec<'_>) -> Result<Parsed, CoreError> {
+        if let Some((request_id, response_id)) = spec.target {
+            check_standard_ids(request_id, response_id)?;
+        }
+        if let Some(error) = &self.protocol_refused {
+            return Err(error.clone());
+        }
+        let Some((request_id, response_id)) = spec.target else {
+            return self.exchange_on_bus(request, spec);
+        };
+        let result = self
+            .set(&format!("ATSH{request_id:03X}"))
+            .and_then(|()| self.set(&format!("ATCRA{response_id:03X}")))
+            .and_then(|()| self.exchange_on_bus(request, spec));
+        let restored = self
+            .set("ATAR")
+            .and_then(|()| self.set(&format!("ATSH{FUNCTIONAL_ID:03X}")));
+        let parsed = result?;
+        restored?;
+        Ok(parsed)
+    }
+
+    /// Steps 3 to 5 of `exchange`, which is its only caller.
+    fn exchange_on_bus(
+        &mut self,
+        request: &str,
+        spec: &ExchangeSpec<'_>,
+    ) -> Result<Parsed, CoreError> {
+        let saved = self.reply_wait;
+        self.reply_wait = spec.wait;
+        let replies = self.collect_replies(request, spec);
+        self.reply_wait = saved;
+        let replies = replies?;
+        let unreadable = replies
+            .iter()
+            .flatten()
+            .any(|line| !is_bus_init(line) && adapter_error(line).is_some());
+        if !unreadable {
+            self.verify_protocol(replies.iter().any(|lines| has_frames(lines)))?;
+        }
+        spec.reply
+            .parse(&replies, spec.target.map(|(_, response_id)| response_id))
+    }
+
+    /// Writes `request` and reads its reply, then, for a DID read, each later reply while
+    /// the last one was response-pending (`MAX_PENDING` caps them, as in `scan_did_reply`).
+    fn collect_replies(
+        &mut self,
+        request: &str,
+        spec: &ExchangeSpec<'_>,
+    ) -> Result<Vec<Vec<String>>, CoreError> {
+        let mut replies = vec![self.command(request)?];
+        if let (ReplyKind::ReadDid { did }, Some((_, response_id))) = (spec.reply, spec.target) {
+            let mut pending = 0;
+            loop {
+                let before = pending;
+                let last = replies.last().map_or(&[][..], Vec::as_slice);
+                let waiting = matches!(
+                    scan_did_reply(last, response_id, did, &mut pending),
+                    Ok(None)
+                ) && pending > before;
+                if !waiting {
+                    break;
+                }
+                replies.push(self.read_reply("")?);
+            }
+        }
+        Ok(replies)
+    }
+
     /// Reads one data identifier (service 0x22) from the ECU at `request_id` and returns
     /// the data after the DID echo. Read-only: no session, security, write, clear or
     /// reset service is sent.
@@ -319,68 +400,32 @@ impl<S: ByteStream> Elm327Link<S> {
     /// Only 11-bit CAN IDs (0x000 to 0x7FF) are supported for now; anything larger is
     /// refused with `InvalidArgument` before a byte is written. The adapter is pointed
     /// at the ECU with `ATSH` and `ATCRA`, and afterwards, on success and on error,
-    /// put back with `ATAR` and `ATSH 7DF` so later mode 01 queries behave as before.
-    /// If that restore itself fails (a dead pipe, for instance) the failure is reported
-    /// only when the read succeeded. A failed restore does not carry over to a later
-    /// request made after `initialise`, which sets `ATAR` and `ATSH 7DF` again.
+    /// put back with `ATAR` and `ATSH 7DF` so later mode 01 queries behave as before
+    /// (`exchange`). If that restore itself fails (a dead pipe, for instance) the
+    /// failure is reported only when the read succeeded. A failed restore does not carry
+    /// over to a later request made after `initialise`, which sets `ATAR` and `ATSH 7DF`
+    /// again.
     pub fn read_data_by_identifier(
         &mut self,
         request_id: u32,
         response_id: u32,
         did: u16,
     ) -> Result<Vec<u8>, CoreError> {
-        check_standard_ids(request_id, response_id)?;
-        // A refused protocol writes nothing, not even the restore.
-        self.check_protocol_not_refused()?;
-        let result = self.read_did_exchange(request_id, response_id, did);
-        let restored = self
-            .set("ATAR")
-            .and_then(|()| self.set(&format!("ATSH{FUNCTIONAL_ID:03X}")));
-        let data = result?;
-        restored?;
-        Ok(data)
-    }
-
-    fn read_did_exchange(
-        &mut self,
-        request_id: u32,
-        response_id: u32,
-        did: u16,
-    ) -> Result<Vec<u8>, CoreError> {
-        self.set(&format!("ATSH{request_id:03X}"))?;
-        self.set(&format!("ATCRA{response_id:03X}"))?;
         // With ELM327 auto formatting on, the adapter adds the ISO-TP length byte, so
         // the wire carries 03 22 HH LL.
         let request: String = read_did_request(did)
             .iter()
             .map(|b| format!("{b:02X}"))
             .collect();
-        let mut lines = self.command(&request)?;
-        let mut pending = 0;
-        let mut brought_data = false;
-        let outcome = loop {
-            brought_data |= has_frames(&lines);
-            match scan_did_reply(&lines, response_id, did, &mut pending) {
-                Ok(Some(data)) => break Ok(data),
-                // Response-pending: the final reply is still to come.
-                Ok(None) if pending > 0 => lines = self.read_reply("")?,
-                // Nothing from the ECU, or only other IDs.
-                Ok(None) => break Err(CoreError::Timeout),
-                // A reply that could not be read (an adapter error line, a malformed
-                // frame) is not a completed exchange, as on the desktop, so the
-                // protocol is not checked.
-                Err(error @ (CoreError::Adapter { .. } | CoreError::Protocol { .. })) => {
-                    return Err(error);
-                }
-                // A negative response, or too many response-pending replies: the
-                // exchange came off the bus.
-                Err(error) => break Err(error),
-            }
+        let spec = ExchangeSpec {
+            target: Some((request_id, response_id)),
+            reply: ReplyKind::ReadDid { did },
+            wait: self.reply_wait,
         };
-        // Only once the exchange is over, so `ATDPN` never cuts into a response-pending
-        // wait. A refusal covers the reply.
-        self.verify_protocol(brought_data)?;
-        outcome
+        match self.exchange(&request, &spec)? {
+            Parsed::Data(data) => Ok(data),
+            _ => Err(WRONG_PARSE),
+        }
     }
 
     /// Sends TesterPresent (0x3E 0x00) to the ECU at `request_id` and reports whether
@@ -388,43 +433,118 @@ impl<S: ByteStream> Elm327Link<S> {
     /// because an ECU that refuses the request is still there. Read-only: TesterPresent
     /// is the only service sent. The adapter is restored as in `read_data_by_identifier`.
     pub fn tester_present(&mut self, request_id: u32, response_id: u32) -> Result<bool, CoreError> {
-        check_standard_ids(request_id, response_id)?;
-        // A refused protocol writes nothing, not even the restore.
-        self.check_protocol_not_refused()?;
-        let result = self.tester_present_exchange(request_id, response_id);
-        let restored = self
-            .set("ATAR")
-            .and_then(|()| self.set(&format!("ATSH{FUNCTIONAL_ID:03X}")));
-        let answered = result?;
-        restored?;
-        Ok(answered)
+        let spec = ExchangeSpec {
+            target: Some((request_id, response_id)),
+            reply: ReplyKind::Presence,
+            wait: self.reply_wait,
+        };
+        match self.exchange(&tester_present_request(), &spec)? {
+            Parsed::Answered(answered) => Ok(answered),
+            _ => Err(WRONG_PARSE),
+        }
     }
+}
 
-    fn tester_present_exchange(
-        &mut self,
-        request_id: u32,
-        response_id: u32,
-    ) -> Result<bool, CoreError> {
-        self.set(&format!("ATSH{request_id:03X}"))?;
-        self.set(&format!("ATCRA{response_id:03X}"))?;
-        let lines = self.command(&tester_present_request())?;
-        let mut answered = false;
-        for line in &lines {
-            if line == "NO DATA" || is_bus_init(line) {
-                continue;
+/// What differs between the bus requests `Elm327Link::exchange` sends.
+struct ExchangeSpec<'a> {
+    /// The ECU's request and response IDs for a physical request (`ATSH`, `ATCRA`, and
+    /// the restore afterwards), or `None` for a functional request on the 0x7DF header
+    /// `initialise` set.
+    target: Option<(u32, u32)>,
+    /// How the reply is read.
+    reply: ReplyKind<'a>,
+    /// How long the request may take.
+    wait: Duration,
+}
+
+/// How `exchange` reads a reply. Whether a negative response counts as an answer is
+/// part of the kind: for `Presence` it does (the ECU is there); for `ReadDid` it is
+/// the error `NegativeResponse`; for `Functional` it stays in that ECU's payload.
+#[derive(Clone, Copy)]
+enum ReplyKind<'a> {
+    /// ReadDataByIdentifier: ISO-TP messages from the target's response ID, with
+    /// response-pending followed, and the data after the DID echo.
+    ReadDid { did: u16 },
+    /// TesterPresent: whether any frame came from the target's response ID.
+    Presence,
+    /// A functional mode 01 request: one single-frame payload per listed responder.
+    Functional {
+        responders: &'a [FunctionalResponder],
+    },
+}
+
+/// What `exchange` returns; one variant per `ReplyKind`.
+enum Parsed {
+    Data(Vec<u8>),
+    Answered(bool),
+    Replies(Vec<FunctionalReply>),
+}
+
+/// Returned if `exchange` ever answered with a variant its `ReplyKind` does not make.
+/// It cannot happen: each kind's `parse` builds exactly one variant.
+const WRONG_PARSE: CoreError = CoreError::Protocol {
+    what: "ELM327 exchange parsed the reply as another kind",
+};
+
+impl ReplyKind<'_> {
+    /// Reads the replies of one exchange. `response_id` is the target's, for a
+    /// physical request.
+    fn parse(self, replies: &[Vec<String>], response_id: Option<u32>) -> Result<Parsed, CoreError> {
+        // A physical kind without a target has no response ID to match; nothing does.
+        let response_id = response_id.unwrap_or(u32::MAX);
+        match self {
+            Self::ReadDid { did } => {
+                let mut pending = 0;
+                for lines in replies {
+                    if let Some(data) = scan_did_reply(lines, response_id, did, &mut pending)? {
+                        return Ok(Parsed::Data(data));
+                    }
+                }
+                // Nothing from the ECU, or only other IDs.
+                Err(CoreError::Timeout)
             }
-            if let Some(error) = adapter_error(line) {
-                return Err(error);
+            Self::Presence => {
+                let mut answered = false;
+                for line in data_lines(replies)? {
+                    if let Ok((id, _)) = parse_frame_line(line)
+                        && id == response_id
+                    {
+                        answered = true;
+                    }
+                }
+                Ok(Parsed::Answered(answered))
             }
-            if let Ok((id, _)) = parse_frame_line(line)
-                && id == response_id
-            {
-                answered = true;
+            Self::Functional { responders } => {
+                let mut found: Vec<FunctionalReply> = Vec::new();
+                for line in data_lines(replies)? {
+                    let (id, payload) = parse_ecu_line(line)?;
+                    // Ignore other IDs and later frames of an ECU already answered.
+                    if responders.iter().any(|r| r.response_id == id)
+                        && !found.iter().any(|reply| reply.id == id)
+                    {
+                        found.push(FunctionalReply { id, payload });
+                    }
+                }
+                Ok(Parsed::Replies(found))
             }
         }
-        self.verify_protocol(has_frames(&lines))?;
-        Ok(answered)
     }
+}
+
+/// The lines of the replies that may hold ECU frames: `NO DATA` and `BUS INIT` are
+/// dropped, and the first adapter error line fails the exchange.
+fn data_lines(replies: &[Vec<String>]) -> Result<Vec<&String>, CoreError> {
+    let mut lines = Vec::new();
+    for line in replies.iter().flatten() {
+        if line == "NO DATA" || is_bus_init(line) {
+            continue;
+        }
+        if let Some(error) = adapter_error(line) {
+            return Err(error);
+        }
+        lines.push(line);
+    }
+    Ok(lines)
 }
 
 /// The TesterPresent request as the ELM327 expects it: the service byte and the
@@ -695,35 +815,20 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
                 capability: "ELM327 functional ID other than 0x7DF",
             });
         }
-        self.check_protocol_not_refused()?;
         let request: String = payload.iter().map(|b| format!("{b:02X}")).collect();
         // The caller's timeout is a floor on the wait, never a cut of the search time.
-        let saved = self.reply_wait;
-        self.reply_wait = saved.max(timeout);
-        let lines = self.command(&request);
-        self.reply_wait = saved;
-
-        let mut replies: Vec<FunctionalReply> = Vec::new();
-        let mut brought_data = false;
-        for line in lines? {
-            if line == "NO DATA" || is_bus_init(&line) {
-                continue;
-            }
-            if let Some(error) = adapter_error(&line) {
-                return Err(error);
-            }
-            let (id, payload) = parse_ecu_line(&line)?;
-            brought_data = true;
-            // Ignore other IDs and later frames of an ECU already answered.
-            if responders.iter().any(|r| r.response_id == id)
-                && !replies.iter().any(|reply| reply.id == id)
-            {
-                replies.push(FunctionalReply { id, payload });
-            }
+        // No target: the request goes to the functional ID `initialise` set. The
+        // protocol is checked in `exchange`, also after `NO DATA`, so a bus on another
+        // protocol is not read as silence.
+        let spec = ExchangeSpec {
+            target: None,
+            reply: ReplyKind::Functional { responders },
+            wait: self.reply_wait.max(timeout),
+        };
+        match self.exchange(&request, &spec)? {
+            Parsed::Replies(replies) => Ok(replies),
+            _ => Err(WRONG_PARSE),
         }
-        // Also after `NO DATA`, so a bus on another protocol is not read as silence.
-        self.verify_protocol(brought_data)?;
-        Ok(replies)
     }
 }
 
@@ -987,6 +1092,39 @@ mod tests {
             *stream.written.lock().unwrap(),
             ["0100\r", "ATDPN\r", "ATDP\r"]
         );
+    }
+
+    /// The base method itself, as any new bus path would call it: the check runs even
+    /// for a spec whose parse would accept the reply (no responders listed), and after
+    /// the refusal nothing else is written, for a functional or a physical spec.
+    #[test]
+    fn the_base_exchange_cannot_skip_the_check_and_writes_nothing_after_a_refusal() {
+        let stream = ScriptedStream::with_chunks(
+            &format!("{ONE_ECU}ATDPN\rA7\r\r>ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>"),
+            5,
+        );
+        let mut link = link(stream.clone());
+        let wait = Duration::from_millis(200);
+        let functional = ExchangeSpec {
+            target: None,
+            reply: ReplyKind::Functional { responders: &[] },
+            wait,
+        };
+        let refused = |result: Result<Parsed, CoreError>| {
+            matches!(result, Err(CoreError::Adapter { description, .. })
+                if description.starts_with("ELM327 protocol A7 (AUTO, ISO 15765-4 (CAN 29/500))"))
+        };
+        assert!(refused(link.exchange("0100", &functional)));
+        let written_at_refusal = stream.written.lock().unwrap().clone();
+        assert_eq!(written_at_refusal, ["0100\r", "ATDPN\r", "ATDP\r"]);
+        let physical = ExchangeSpec {
+            target: Some((ECU, ECU_REPLY)),
+            reply: ReplyKind::Presence,
+            wait,
+        };
+        assert!(refused(link.exchange("0100", &functional)));
+        assert!(refused(link.exchange("3E00", &physical)));
+        assert_eq!(*stream.written.lock().unwrap(), written_at_refusal);
     }
 
     #[test]
