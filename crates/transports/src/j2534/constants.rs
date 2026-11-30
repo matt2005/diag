@@ -141,7 +141,8 @@ pub const IOCTL_READ_PIN_VOLTAGE: u32 = 0x03;
 pub const IOCTL_FIVE_BAUD_INIT: u32 = 0x04;
 pub const IOCTL_FAST_INIT: u32 = 0x05;
 
-/// ECHO_PHYSICAL_CHANNEL_TX (Table 57; j2534_driver/docs/J2534-05.00-spec.md:406 and
+/// ECHO_PHYSICAL_CHANNEL_TX (SAE J2534-1 05.00, Table 57; the local copy of the spec
+/// draft is not in this repo, and the firmware's j2534_driver/docs/ is gone; see
 /// include/j2534.h:127). The firmware calls it BUS_P_LOOPBACK, 0x31 (main/bus.h:132),
 /// and accepts 0 or 1 only (main/j2534.c:1259-1280). The default is disabled, and
 /// the SAE table lists it for CAN physical channels only.

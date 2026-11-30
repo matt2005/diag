@@ -188,6 +188,10 @@ driver or an adapter.
   (`crates/cli/src/main.rs:52-65,71-80`; `Library::load` of `--driver`, `opendiag_capabilities()`). `voltage` calls
   `battery_voltage_mv` (`commands.rs:24-28`, `transport.rs:107`). `scan` sends TesterPresent and `read-did` sends 0x22
   over `IsoTpLink` on raw CAN (`commands.rs:66,109`). Only read services are sent.
+  Correction (2026-11-30, Phase 10): the line numbers and the `opendiag_capabilities()` call above describe the
+  2026-11-22 tree, where the CLI chose the profile. A frontend does not choose it now. `J2534Transport::open` always
+  starts with the empty set, and the OpenDIAG profile is declared only through `opendiag_fw::open`, after the
+  identity check (Phase 10, D3 and D4).
 - Wired to the user: `args.rs:122-190` parses `adapters`, `voltage`, `scan`, `read-did`; `--yes` is parsed apart from the
   target lists. `adapters` reads the Windows registry and loads no driver (`adapters.rs:68`); on other platforms
   `list` is a separate stub (`adapters.rs:54-59`, content not reviewed).
@@ -235,7 +239,16 @@ Status (2026-11-29): **not done.** Detailed plan: `plans/2026-11-28-phase-9-elm3
 USB CDC and BLE. The firmware speaks two front-ends on its link: ELM327 and J2534 (with a protobuf RPC inside
 `J253` framing, `protocol/j2534.proto`). Blocked on OD-12 (route through the J2534 driver, or speak the firmware's
 RPC directly). Speaking the RPC directly means tracking `J2534_PROTOCOL_REVISION`, which the driver checks for an
-exact match.
+exact match. OD-12 is settled (through the J2534 driver). Detailed plan: `plans/2026-11-29-phase-10-firmware-transport.md`.
+
+Status (2026-11-30): **not done.** Steps 1 to 4 are host-only. Step 1 (identity gate, `opendiag_fw`) is `9e0b588`
+and step 2 (CLI) is `0e6cd79`, both simulated. Step 3 (loopback against the real driver and the firmware peers) is
+emulator evidence, not hardware. Step 4 is these docs. Steps 5 to 7 (bench) are being run and are not yet recorded.
+Phase 10 is not marked done until steps 5 and 6 are recorded. BLE is deferred (10-B).
+
+Usage: the driver's data port is USB interface 00, the first CDC port, which carries protocol traffic. The CLI reads
+`OPENDIAG_DRIVER_CONFIG` only as the driver does: the CLI neither reads nor sets it (D5). `voltage`, `scan` and
+`read-did` refuse any driver that is not identified as OpenDIAG firmware at protobuf wire 3 (D3).
 
 ### Phase 11 — Android app
 
