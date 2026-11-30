@@ -219,9 +219,12 @@ mod tests {
 
     // Hand-written ELM327 text in the shape the adapter sends; not captured from a
     // device.
-    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>ATAR\rOK\r\r>ATSH7DF\rOK\r\r>";
-    /// What `initialise` writes, in order. No `ATSP` or `ATTP`: the adapter stays on AUTO.
-    const SETUP_WRITES: [&str; 5] = ["ATE0\r", "ATH1\r", "ATS1\r", "ATAR\r", "ATSH7DF\r"];
+    const ATI: &str = "ATI\rELM327 v2.3\r\r>";
+    const SETUP: &str =
+        "ATI\rELM327 v2.3\r\r>ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>ATAR\rOK\r\r>ATSH7DF\rOK\r\r>";
+    /// What `initialise` writes, in order: the identity check first. No `ATSP` or
+    /// `ATTP`: the adapter stays on AUTO.
+    const SETUP_WRITES: [&str; 6] = ["ATI\r", "ATE0\r", "ATH1\r", "ATS1\r", "ATAR\r", "ATSH7DF\r"];
     const TWO_ECUS: &str =
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
     /// The protocol check after the first completed bus request: AUTO found CAN 11/500.
@@ -526,17 +529,120 @@ mod tests {
 
     #[test]
     fn find_ecus_still_fails_when_the_setup_fails() {
-        let pipe = ScriptedPipe::with_chunks("ATE0\r?\r\r>", 6);
+        // ATI answers first: without it the call would fail on identity, not on setup.
+        let pipe = ScriptedPipe::with_chunks(&format!("{ATI}ATE0\r?\r\r>"), 6);
         let candidates = vec![crate::EcuCandidate {
             request_id: ECU,
             response_id: ECU_REPLY,
         }];
+        // Was `FfiError::Protocol`: setup goes through `set`, which names the refused
+        // command and reports the adapter's `?` as an adapter error.
         assert!(matches!(
             crate::find_ecus(link(pipe), candidates),
             Err(ScanError::Failed {
-                error: FfiError::Protocol { .. }
+                error: FfiError::Adapter { .. }
             })
         ));
+    }
+
+    #[test]
+    fn adapter_info_refuses_a_port_that_is_not_an_elm327() {
+        // The OpenDIAG console port, or any other device, answers ATI as something else.
+        let pipe = ScriptedPipe::with_chunks("ATI\rSTN1110 v4.0\r\r>", 6);
+        assert_eq!(
+            crate::elm327_adapter_info(pipe.clone()),
+            Err(ScanError::Failed {
+                error: FfiError::Protocol {
+                    what: opencardev_elm327::NOT_ELM327.to_owned()
+                }
+            })
+        );
+        assert_eq!(*pipe.written.lock().unwrap(), ["ATI\r"]);
+    }
+
+    #[test]
+    fn a_read_did_on_a_non_elm327_port_writes_only_ati() {
+        let pipe = ScriptedPipe::with_chunks("ATI\rSTN1110 v4.0\r\r>", 6);
+        assert_eq!(
+            crate::elm327_read_did(pipe.clone(), ECU, ECU_REPLY, 0xF190),
+            Err(ScanError::Failed {
+                error: FfiError::Protocol {
+                    what: opencardev_elm327::NOT_ELM327.to_owned()
+                }
+            })
+        );
+        assert_eq!(*pipe.written.lock().unwrap(), ["ATI\r"]);
+    }
+
+    fn candidates() -> Vec<crate::EcuCandidate> {
+        vec![
+            crate::EcuCandidate {
+                request_id: ECU,
+                response_id: ECU_REPLY,
+            },
+            crate::EcuCandidate {
+                request_id: 0x7E1,
+                response_id: 0x7E9,
+            },
+        ]
+    }
+
+    #[test]
+    fn find_ecus_checks_the_next_candidate_after_a_failed_restore() {
+        // Candidate 1 answers, then its ATAR is refused; candidate 2 sets its own
+        // addressing and is still checked.
+        let pipe = ScriptedPipe::with_chunks(
+            &format!(
+                "{SETUP}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>{DPN_A6}ATAR\r?\r\r>\
+                 ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{RESTORED}"
+            ),
+            6,
+        );
+        let answers = crate::find_ecus(link(pipe.clone()), candidates()).expect("answers");
+        assert_eq!(
+            answers,
+            vec![
+                crate::EcuAnswer {
+                    request_id: ECU,
+                    response_id: ECU_REPLY,
+                    answered: false,
+                    failure: Some(FfiError::Adapter {
+                        code: 0,
+                        description: "? after ATAR".to_owned(),
+                    }),
+                },
+                crate::EcuAnswer {
+                    request_id: 0x7E1,
+                    response_id: 0x7E9,
+                    answered: true,
+                    failure: None,
+                },
+            ]
+        );
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", "ATDPN\r", "ATAR\r"]);
+        expected.extend(["ATSH7E1\r", "ATCRA7E9\r", "3E00\r", RESTORE[0], RESTORE[1]]);
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn find_ecus_over_a_pipe_that_fails_every_restore_reports_each_candidate_and_never_sends_mode_01()
+     {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!(
+                "{SETUP}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>{DPN_A6}ATAR\r?\r\r>\
+                 ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>ATAR\r?\r\r>"
+            ),
+            6,
+        );
+        let answers = crate::find_ecus(link(pipe.clone()), candidates()).expect("answers");
+        let refused = Some(FfiError::Adapter {
+            code: 0,
+            description: "? after ATAR".to_owned(),
+        });
+        assert_eq!(answers.len(), 2);
+        assert!(answers.iter().all(|a| !a.answered && a.failure == refused));
+        assert!(!pipe.written.lock().unwrap().iter().any(|w| w == "0100\r"));
     }
 
     #[test]
@@ -572,5 +678,109 @@ mod tests {
             ));
             assert!(pipe.written.lock().unwrap().is_empty());
         }
+    }
+
+    // The terminal export: one shared allow-list, then the shared link.
+
+    #[test]
+    fn a_refused_terminal_command_writes_nothing() {
+        for command in [
+            "04",
+            "1001",
+            "1003",
+            "10 02",
+            "1101",
+            "2EF19001",
+            "3E01",
+            "ATZ",
+            "ATSH7E0",
+            "ATE0",
+            "AT PROGV 6 00002EE0",
+            "AT VIF PASSTHRU",
+            "ATI 1",
+            "010",
+            "",
+            "0100 0100 0100 0100",
+        ] {
+            let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{TWO_ECUS}"), 5);
+            let result = crate::elm327_terminal_command(pipe.clone(), command.to_owned());
+            assert!(
+                matches!(
+                    result,
+                    Err(ScanError::Failed {
+                        error: FfiError::InvalidArgument { .. }
+                    })
+                ),
+                "{command:?}"
+            );
+            assert!(pipe.written.lock().unwrap().is_empty(), "{command:?}");
+            assert!(
+                crate::elm327_terminal_refusal(command.to_owned()).is_some(),
+                "{command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_refusal_sentence_is_the_one_the_export_fails_with() {
+        let sentence = crate::elm327_terminal_refusal("04".to_owned()).expect("refused");
+        let pipe = ScriptedPipe::with_chunks("", 5);
+        assert_eq!(
+            crate::elm327_terminal_command(pipe, "04".to_owned()),
+            Err(ScanError::Failed {
+                error: FfiError::InvalidArgument { what: sentence }
+            })
+        );
+        assert_eq!(crate::elm327_terminal_refusal("0100".to_owned()), None);
+    }
+
+    #[test]
+    fn an_allowed_terminal_request_passes_identity_and_protocol_checks_and_shows_the_reply() {
+        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{TWO_ECUS}{DPN_A6}"), 7);
+        assert_eq!(
+            crate::elm327_terminal_command(pipe.clone(), "01 00".to_owned()),
+            Ok("7E8 06 41 00 BE 3E A8 13\n7E9 06 41 00 98 18 00 01".to_owned())
+        );
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.extend(["0100\r", "ATDPN\r"]);
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn an_allowed_terminal_query_checks_identity_first_and_shows_the_reply() {
+        let pipe = ScriptedPipe::with_chunks(&format!("{ATI}ATRV\r12.6V\r\r>"), 6);
+        assert_eq!(
+            crate::elm327_terminal_command(pipe.clone(), "AT RV".to_owned()),
+            Ok("12.6V".to_owned())
+        );
+        assert_eq!(*pipe.written.lock().unwrap(), ["ATI\r", "ATRV\r"]);
+    }
+
+    #[test]
+    fn a_terminal_command_on_a_non_elm327_port_writes_only_ati() {
+        let pipe = ScriptedPipe::with_chunks("ATI\rSTN1110 v4.0\r\r>", 6);
+        assert_eq!(
+            crate::elm327_terminal_command(pipe.clone(), "0100".to_owned()),
+            Err(ScanError::Failed {
+                error: FfiError::Protocol {
+                    what: opencardev_elm327::NOT_ELM327.to_owned()
+                }
+            })
+        );
+        assert_eq!(*pipe.written.lock().unwrap(), ["ATI\r"]);
+    }
+
+    #[test]
+    fn a_terminal_request_on_another_protocol_is_refused_through_the_export() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{TWO_ECUS}ATDPN\rA7\r\r>ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>"),
+            6,
+        );
+        assert!(matches!(
+            crate::elm327_terminal_command(pipe, "0100".to_owned()),
+            Err(ScanError::Failed {
+                error: FfiError::Adapter { .. }
+            })
+        ));
     }
 }

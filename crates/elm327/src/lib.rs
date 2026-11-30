@@ -3,8 +3,19 @@
 //! ReadDataByIdentifier (0x22) to one ECU. Only what those reads need; this is not the
 //! AT command set.
 //!
+//! Every request first passes the `ATI` identity check (the answer must start with
+//! `ELM327`) and the echo, headers and spaces setup, and the link tracks the transmit
+//! header it has set, so no caller has to remember to do either.
+//!
 //! The crate is platform-free (AD-1): it knows nothing of Android, UniFFI, serial ports or
 //! USB. The caller supplies the bytes through `ByteStream`.
+
+mod allow_list;
+
+pub use allow_list::{
+    MAX_COMMAND_LENGTH, MAX_REQUEST_BYTES, TerminalCommand, check_terminal_command, is_read_only,
+    is_read_only_at_query, squash,
+};
 
 use std::time::{Duration, Instant};
 
@@ -25,6 +36,15 @@ const RESPONSE_PENDING: u8 = 0x78;
 
 /// Response-pending replies accepted before a read times out (as `Timing::default`).
 const MAX_PENDING: u32 = 10;
+
+/// The refusal for a port whose `ATI` answer does not start with `ELM327`. The same text
+/// the desktop transport uses, so one wording covers both.
+pub const NOT_ELM327: &str = "the port did not identify as an ELM327";
+
+/// `ATI` gave no usable answer (`?`, `NO DATA`, nothing but the echo).
+const NO_IDENTITY: CoreError = CoreError::Protocol {
+    what: "ELM327 did not identify itself",
+};
 
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
@@ -109,6 +129,20 @@ fn compact(text: &str) -> String {
         .to_ascii_uppercase()
 }
 
+/// What this link knows about the adapter's transmit header and receive filter.
+///
+/// The link owns its stream, so this is only ever changed by the link's own commands.
+/// It is set to `Unknown` before an `ATSH`, `ATCRA` or `ATAR` is attempted, because a
+/// write the stream reports as failed may still have reached the adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeaderState {
+    /// Not known to be the functional header: a fresh link, or an addressing command
+    /// was attempted and the restore has not completed since.
+    Unknown,
+    /// `ATAR` and `ATSH7DF` both answered `OK` since the last addressing command.
+    Functional,
+}
+
 /// An ELM327 adapter behind a byte stream.
 pub struct Elm327Link<S: ByteStream> {
     stream: S,
@@ -119,6 +153,13 @@ pub struct Elm327Link<S: ByteStream> {
     /// `ATDPN` named another protocol. Every later bus request on this link fails with
     /// this error before anything is written.
     protocol_refused: Option<CoreError>,
+    /// `ATE0`, `ATH1` and `ATS1` have all answered `OK` on this link. The reply parsing
+    /// needs headers on and echo off, so no request reaches the bus before this.
+    setup_done: bool,
+    header: HeaderState,
+    /// The `ATI` answer that passed `verify_identity`. The link owns its stream, so the
+    /// answer cannot change under it and is read once. A failed `ATI` is not stored.
+    identity: Option<String>,
 }
 
 impl<S: ByteStream> Elm327Link<S> {
@@ -129,6 +170,9 @@ impl<S: ByteStream> Elm327Link<S> {
             reply_wait: DEFAULT_REPLY_WAIT,
             protocol_verified: false,
             protocol_refused: None,
+            setup_done: false,
+            header: HeaderState::Unknown,
+            identity: None,
         }
     }
 
@@ -138,42 +182,65 @@ impl<S: ByteStream> Elm327Link<S> {
         self
     }
 
-    /// Echo off, headers on (to learn which ECU answered), spaces on, then the addressing
-    /// every request here assumes. Each must answer `OK`.
+    /// The `ATI` identity check, then echo off, headers on (to learn which ECU answered)
+    /// and spaces on (`ensure_setup`), then the addressing every functional request
+    /// assumes (`restore_functional`). Each setting must answer `OK`. A port that does
+    /// not identify as an ELM327 is refused with `ATI` the only byte sent.
     ///
     /// `ATAR` and `ATSH7DF` put back automatic receive filtering and the functional
-    /// request ID. A physical request (`read_data_by_identifier`, `tester_present`) points
-    /// the adapter at one ECU and restores it afterwards, but that restore can fail, and
-    /// another client may have changed the addressing before this one. Setting it here
-    /// means a functional request is never sent on a physical ID or filtered to one
-    /// reply ID left over from an earlier call.
+    /// request ID. Another client may have changed the addressing before this one, so
+    /// this always sends them, even on a link that believes it is already functional.
+    /// The bus paths do not depend on it: every request runs the same setup itself, and
+    /// a functional request sets the header first unless this link has confirmed it.
+    /// A failure part way leaves the header unknown and keeps what succeeded; a later
+    /// request resumes at the first stage that failed.
     ///
     /// The protocol is not set: as in the desktop transport (D4), the adapter stays on
     /// its AUTO setting, and no `ATSP` or `ATTP` is sent. What AUTO found is checked
     /// instead with `ATDPN` after a bus request (`verify_protocol`), and anything but
     /// ISO 15765-4 CAN 11/500 is refused.
     pub fn initialise(&mut self) -> Result<(), CoreError> {
-        let functional_header = format!("ATSH{FUNCTIONAL_ID:03X}");
-        for command in ["ATE0", "ATH1", "ATS1", "ATAR", &functional_header] {
-            let lines = self.command(command)?;
-            if !lines.iter().any(|line| line == "OK") {
-                return Err(CoreError::Protocol {
-                    what: "ELM327 did not accept a setup command",
-                });
+        self.ensure_setup()?;
+        self.restore_functional()
+    }
+
+    /// The identity check, then echo off, headers on, spaces on, once per link.
+    /// `exchange` parses with headers on and echo off, so a link that has not run this
+    /// must not reach the bus, and nothing is written to a port that is not an ELM327
+    /// beyond the `ATI`. A failure leaves `setup_done` false and the next call starts
+    /// again at `ATE0` (the identity, once passed, is kept).
+    fn ensure_setup(&mut self) -> Result<(), CoreError> {
+        self.verify_identity()?;
+        if !self.setup_done {
+            for command in ["ATE0", "ATH1", "ATS1"] {
+                self.set(command)?;
             }
+            self.setup_done = true;
         }
         Ok(())
     }
 
-    /// Read-only identity queries: `ATI`, `AT@1`, `ATDP`, `ATDPN` and `ATRV`. None of them
-    /// changes the adapter's settings or sends anything on the bus. `ATI` must answer;
-    /// the others are optional, because clones and older firmware often leave them out.
-    /// An optional query that times out or is refused (`?`) is left as `None` and the
-    /// call goes on; a transport failure (a closed or broken link) still fails it.
+    /// Puts the adapter back on automatic receive filtering and the functional request
+    /// ID. The only code that sends `ATAR` and `ATSH7DF`. The state is `Unknown` until
+    /// both have answered `OK`, so a failure here is not forgotten: the next functional
+    /// request tries again.
+    fn restore_functional(&mut self) -> Result<(), CoreError> {
+        self.header = HeaderState::Unknown;
+        self.set("ATAR")?;
+        self.set(&format!("ATSH{FUNCTIONAL_ID:03X}"))?;
+        self.header = HeaderState::Functional;
+        Ok(())
+    }
+
+    /// The `ATI` answer is the identity check (`verify_identity`): an answer that does not
+    /// start with `ELM327` is refused with `NOT_ELM327`, and a missing or refused one
+    /// with "did not identify itself". `AT@1`, `ATDP`, `ATDPN` and `ATRV` are read-only
+    /// queries too and optional, because clones and older firmware often leave them out.
+    /// None of them changes the adapter's settings or sends anything on the bus. An
+    /// optional query that times out or is refused (`?`) is left as `None` and the call
+    /// goes on; a transport failure (a closed or broken link) still fails it.
     pub fn identify(&mut self) -> Result<AdapterInfo, CoreError> {
-        let version = self.query("ATI")?.ok_or(CoreError::Protocol {
-            what: "ELM327 did not identify itself",
-        })?;
+        let version = self.verify_identity()?.to_owned();
         Ok(AdapterInfo {
             version,
             device_description: self.optional_query("AT@1")?,
@@ -181,6 +248,23 @@ impl<S: ByteStream> Elm327Link<S> {
             protocol_number: self.optional_query("ATDPN")?,
             battery_volts: self.optional_query("ATRV")?,
         })
+    }
+
+    /// Reads `ATI` once per link and requires the first reply line that is not the echo
+    /// and not `OK` to start with `ELM327`, case-sensitively, as the desktop transport
+    /// does, so a clone refused there is refused here. Every entry point that writes to
+    /// the adapter (`ensure_setup`, which `initialise` and `exchange` call, and
+    /// `identify`) goes through this, so none can send more than `ATI` to another device.
+    /// A refusal or a failure is not cached: the next call sends `ATI` again.
+    fn verify_identity(&mut self) -> Result<&str, CoreError> {
+        if self.identity.is_none() {
+            let version = self.query("ATI")?.ok_or(NO_IDENTITY)?;
+            if !version.starts_with("ELM327") {
+                return Err(CoreError::Protocol { what: NOT_ELM327 });
+            }
+            self.identity = Some(version);
+        }
+        self.identity.as_deref().ok_or(NO_IDENTITY)
     }
 
     /// `query` for an answer the caller can do without: a timeout becomes `None`. Any
@@ -308,10 +392,13 @@ impl<S: ByteStream> Elm327Link<S> {
     /// the bus another way, so none can skip the protocol check or the restore. Once,
     /// in order:
     ///
-    /// 1. A protocol refused earlier on this link fails the call before anything is
-    ///    written, the addressing and the restore included.
-    /// 2. With `spec.target`, the IDs are checked (11-bit only) and the adapter is
-    ///    pointed at that ECU with `ATSH` and `ATCRA`.
+    /// 1. The IDs are checked (11-bit only), and a protocol refused earlier on this link
+    ///    fails the call. Both happen before anything is written.
+    /// 2. `ensure_setup`: the `ATI` identity check, then echo off, headers on, spaces on.
+    ///    A port that is not an ELM327 is refused with `ATI` the only byte sent. Then, with `spec.target`, the adapter is pointed at that ECU
+    ///    with `ATSH` and `ATCRA`; without one, the functional header is set first unless
+    ///    this link has confirmed it (`restore_functional`), and the call fails with that
+    ///    error, sending nothing on the bus, if it cannot be set.
     /// 3. `request` is written and its reply read, waiting up to `spec.wait`. For a DID
     ///    read, later replies are read while the last one was response-pending.
     /// 4. The protocol check (`verify_protocol`), after the whole exchange, so `ATDPN`
@@ -320,9 +407,10 @@ impl<S: ByteStream> Elm327Link<S> {
     ///    holding an adapter error line is not a completed exchange (as on the desktop)
     ///    and is not checked. A refusal covers the reply: it is not parsed.
     /// 5. The replies are parsed as `spec.reply` says.
-    /// 6. With `spec.target`, `ATAR` and `ATSH 7DF` put the adapter back, on success and
+    /// 6. With `spec.target`, `restore_functional` puts the adapter back, on success and
     ///    on error. A failed restore is reported only when everything before it
-    ///    succeeded.
+    ///    succeeded; either way the header stays unknown, and the next functional
+    ///    request retries the restore.
     fn exchange(&mut self, request: &str, spec: &ExchangeSpec<'_>) -> Result<Parsed, CoreError> {
         if let Some((request_id, response_id)) = spec.target {
             check_standard_ids(request_id, response_id)?;
@@ -330,16 +418,21 @@ impl<S: ByteStream> Elm327Link<S> {
         if let Some(error) = &self.protocol_refused {
             return Err(error.clone());
         }
+        self.ensure_setup()?;
         let Some((request_id, response_id)) = spec.target else {
+            if self.header != HeaderState::Functional {
+                self.restore_functional()?;
+            }
             return self.exchange_on_bus(request, spec);
         };
+        // Unknown before the first write: that write may reach the adapter even when
+        // the stream reports it as failed.
+        self.header = HeaderState::Unknown;
         let result = self
             .set(&format!("ATSH{request_id:03X}"))
             .and_then(|()| self.set(&format!("ATCRA{response_id:03X}")))
             .and_then(|()| self.exchange_on_bus(request, spec));
-        let restored = self
-            .set("ATAR")
-            .and_then(|()| self.set(&format!("ATSH{FUNCTIONAL_ID:03X}")));
+        let restored = self.restore_functional();
         let parsed = result?;
         restored?;
         Ok(parsed)
@@ -393,6 +486,37 @@ impl<S: ByteStream> Elm327Link<S> {
         Ok(replies)
     }
 
+    /// Runs one terminal command that `check_terminal_command` allowed, and returns the
+    /// reply lines as the terminal shows them (echo and `SEARCHING...` removed). There is
+    /// no other way to pass text to the adapter from the terminal: `TerminalCommand` can
+    /// only be built by the shared allow-list, so a refused command cannot get here.
+    ///
+    /// An AT query runs after the `ATI` identity check and sends nothing on the bus; an
+    /// `ATI` is answered from that check. A request goes through `exchange` on the
+    /// functional header, so it gets the identity check, the echo, headers and spaces
+    /// setup, the header state and the `ATDPN` protocol check like every other request.
+    pub fn terminal_command(
+        &mut self,
+        command: &TerminalCommand,
+    ) -> Result<Vec<String>, CoreError> {
+        if !command.is_request() {
+            let identity = self.verify_identity()?.to_owned();
+            if command.text() == "ATI" {
+                return Ok(vec![identity]);
+            }
+            return self.command(command.text());
+        }
+        let spec = ExchangeSpec {
+            target: None,
+            reply: ReplyKind::Raw,
+            wait: self.reply_wait,
+        };
+        match self.exchange(command.text(), &spec)? {
+            Parsed::Lines(lines) => Ok(lines),
+            _ => Err(WRONG_PARSE),
+        }
+    }
+
     /// Reads one data identifier (service 0x22) from the ECU at `request_id` and returns
     /// the data after the DID echo. Read-only: no session, security, write, clear or
     /// reset service is sent.
@@ -402,9 +526,10 @@ impl<S: ByteStream> Elm327Link<S> {
     /// at the ECU with `ATSH` and `ATCRA`, and afterwards, on success and on error,
     /// put back with `ATAR` and `ATSH 7DF` so later mode 01 queries behave as before
     /// (`exchange`). If that restore itself fails (a dead pipe, for instance) the
-    /// failure is reported only when the read succeeded. A failed restore does not carry
-    /// over to a later request made after `initialise`, which sets `ATAR` and `ATSH 7DF`
-    /// again.
+    /// failure is reported only when the read succeeded. It is not lost: the header stays
+    /// unknown, and the next functional request tries the restore again, sending nothing
+    /// on the bus if that fails too. A physical request after it still runs, because it
+    /// sets its own addressing.
     pub fn read_data_by_identifier(
         &mut self,
         request_id: u32,
@@ -449,7 +574,7 @@ impl<S: ByteStream> Elm327Link<S> {
 struct ExchangeSpec<'a> {
     /// The ECU's request and response IDs for a physical request (`ATSH`, `ATCRA`, and
     /// the restore afterwards), or `None` for a functional request on the 0x7DF header
-    /// `initialise` set.
+    /// (set by `restore_functional` when this link has not confirmed it).
     target: Option<(u32, u32)>,
     /// How the reply is read.
     reply: ReplyKind<'a>,
@@ -471,6 +596,10 @@ enum ReplyKind<'a> {
     Functional {
         responders: &'a [FunctionalResponder],
     },
+    /// A request the terminal typed, already checked by the allow-list: the reply
+    /// lines as the adapter sent them, not parsed. An adapter error line (`?`) or
+    /// `NO DATA` is text for the user here, not a failed call.
+    Raw,
 }
 
 /// What `exchange` returns; one variant per `ReplyKind`.
@@ -478,6 +607,7 @@ enum Parsed {
     Data(Vec<u8>),
     Answered(bool),
     Replies(Vec<FunctionalReply>),
+    Lines(Vec<String>),
 }
 
 /// Returned if `exchange` ever answered with a variant its `ReplyKind` does not make.
@@ -514,6 +644,7 @@ impl ReplyKind<'_> {
                 }
                 Ok(Parsed::Answered(answered))
             }
+            Self::Raw => Ok(Parsed::Lines(replies.iter().flatten().cloned().collect())),
             Self::Functional { responders } => {
                 let mut found: Vec<FunctionalReply> = Vec::new();
                 for line in data_lines(replies)? {
@@ -817,8 +948,8 @@ impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
         }
         let request: String = payload.iter().map(|b| format!("{b:02X}")).collect();
         // The caller's timeout is a floor on the wait, never a cut of the search time.
-        // No target: the request goes to the functional ID `initialise` set. The
-        // protocol is checked in `exchange`, also after `NO DATA`, so a bus on another
+        // No target: the request goes to the functional ID, which `exchange` sets if
+        // this link has not confirmed it. The protocol is checked in `exchange`, also after `NO DATA`, so a bus on another
         // protocol is not read as silence.
         let spec = ExchangeSpec {
             target: None,
@@ -937,9 +1068,33 @@ mod tests {
 
     // Hand-written ELM327 text in the shape the adapter sends; not captured from a
     // device.
-    const SETUP: &str = "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>ATAR\rOK\r\r>ATSH7DF\rOK\r\r>";
+    macro_rules! ati {
+        () => {
+            "ATI\rELM327 v2.3\r\r>"
+        };
+    }
+    macro_rules! echo_headers_spaces {
+        () => {
+            "ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\rOK\r\r>"
+        };
+    }
+    const ATI: &str = ati!();
+    const ECHO_HEADERS_SPACES: &str = echo_headers_spaces!();
+    /// What `ensure_setup` sends before any request, and the replies to it.
+    const BASE_SETUP: &str = concat!(ati!(), echo_headers_spaces!());
+    const BASE_WRITES: [&str; 4] = ["ATI\r", "ATE0\r", "ATH1\r", "ATS1\r"];
+    const SETUP: &str = concat!(
+        ati!(),
+        echo_headers_spaces!(),
+        "ATAR\rOK\r\r>ATSH7DF\rOK\r\r>"
+    );
     /// What `initialise` writes, in order. No `ATSP` or `ATTP`: the adapter stays on AUTO.
-    const SETUP_WRITES: [&str; 5] = ["ATE0\r", "ATH1\r", "ATS1\r", "ATAR\r", "ATSH7DF\r"];
+    const SETUP_WRITES: [&str; 6] = ["ATI\r", "ATE0\r", "ATH1\r", "ATS1\r", "ATAR\r", "ATSH7DF\r"];
+
+    /// `tail` after the writes in `head`.
+    fn writes(head: &[&str], tail: &[&str]) -> Vec<String> {
+        head.iter().chain(tail).map(|w| (*w).to_owned()).collect()
+    }
     const TWO_ECUS: &str =
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
 
@@ -958,10 +1113,13 @@ mod tests {
     fn initialise_fails_when_the_functional_header_is_refused() {
         let text = SETUP.replace("ATSH7DF\rOK", "ATSH7DF\r?");
         let stream = ScriptedStream::with_chunks(&text, 5);
+        // Was `Protocol { "ELM327 did not accept a setup command" }`: the restore goes
+        // through `set`, which names the refused command.
         assert_eq!(
             link(stream.clone()).initialise(),
-            Err(CoreError::Protocol {
-                what: "ELM327 did not accept a setup command",
+            Err(CoreError::Adapter {
+                code: 0,
+                description: "? after ATSH7DF".to_owned(),
             })
         );
         assert_eq!(*stream.written.lock().unwrap(), SETUP_WRITES);
@@ -1039,14 +1197,16 @@ mod tests {
     #[test]
     fn protocol_6_and_a6_are_accepted_and_checked_only_once() {
         for number in ["6", "A6"] {
-            let stream =
-                ScriptedStream::with_chunks(&format!("{ONE_ECU}ATDPN\r{number}\r\r>{ONE_ECU}"), 5);
+            let stream = ScriptedStream::with_chunks(
+                &format!("{SETUP}{ONE_ECU}ATDPN\r{number}\r\r>{ONE_ECU}"),
+                5,
+            );
             let mut link = link(stream.clone());
             assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1), "{number}");
             assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1), "{number}");
             assert_eq!(
                 *stream.written.lock().unwrap(),
-                ["0100\r", "ATDPN\r", "0100\r"],
+                writes(&SETUP_WRITES, &["0100\r", "ATDPN\r", "0100\r"]),
                 "{number}"
             );
         }
@@ -1055,7 +1215,7 @@ mod tests {
     #[test]
     fn protocol_0_after_no_data_is_not_yet_detected_and_is_checked_again() {
         let stream = ScriptedStream::with_chunks(
-            &format!("0100\rNO DATA\r\r>ATDPN\rA0\r\r>{ONE_ECU}ATDPN\rA6\r\r>{ONE_ECU}"),
+            &format!("{SETUP}0100\rNO DATA\r\r>ATDPN\rA0\r\r>{ONE_ECU}ATDPN\rA6\r\r>{ONE_ECU}"),
             5,
         );
         let mut link = link(stream.clone());
@@ -1064,14 +1224,17 @@ mod tests {
         assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
         assert_eq!(
             *stream.written.lock().unwrap(),
-            ["0100\r", "ATDPN\r", "0100\r", "ATDPN\r", "0100\r"]
+            writes(
+                &SETUP_WRITES,
+                &["0100\r", "ATDPN\r", "0100\r", "ATDPN\r", "0100\r"]
+            )
         );
     }
 
     #[test]
     fn another_protocol_is_refused_by_name_and_stays_refused() {
         let stream = ScriptedStream::with_chunks(
-            &format!("{ONE_ECU}ATDPN\rA3\r\r>ATDP\rAUTO, ISO 9141-2\r\r>"),
+            &format!("{SETUP}{ONE_ECU}ATDPN\rA3\r\r>ATDP\rAUTO, ISO 9141-2\r\r>"),
             5,
         );
         let mut link = link(stream.clone());
@@ -1090,7 +1253,7 @@ mod tests {
         );
         assert_eq!(
             *stream.written.lock().unwrap(),
-            ["0100\r", "ATDPN\r", "ATDP\r"]
+            writes(&SETUP_WRITES, &["0100\r", "ATDPN\r", "ATDP\r"])
         );
     }
 
@@ -1100,7 +1263,7 @@ mod tests {
     #[test]
     fn the_base_exchange_cannot_skip_the_check_and_writes_nothing_after_a_refusal() {
         let stream = ScriptedStream::with_chunks(
-            &format!("{ONE_ECU}ATDPN\rA7\r\r>ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>"),
+            &format!("{SETUP}{ONE_ECU}ATDPN\rA7\r\r>ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>"),
             5,
         );
         let mut link = link(stream.clone());
@@ -1116,7 +1279,10 @@ mod tests {
         };
         assert!(refused(link.exchange("0100", &functional)));
         let written_at_refusal = stream.written.lock().unwrap().clone();
-        assert_eq!(written_at_refusal, ["0100\r", "ATDPN\r", "ATDP\r"]);
+        assert_eq!(
+            written_at_refusal,
+            writes(&SETUP_WRITES, &["0100\r", "ATDPN\r", "ATDP\r"])
+        );
         let physical = ExchangeSpec {
             target: Some((ECU, ECU_REPLY)),
             reply: ReplyKind::Presence,
@@ -1130,7 +1296,7 @@ mod tests {
     #[test]
     fn another_protocol_after_no_data_is_refused_not_read_as_silence() {
         let stream = ScriptedStream::with_chunks(
-            "0100\rNO DATA\r\r>ATDPN\r7\r\r>ATDP\rISO 15765-4 (CAN 29/500)\r\r>",
+            &format!("{SETUP}0100\rNO DATA\r\r>ATDPN\r7\r\r>ATDP\rISO 15765-4 (CAN 29/500)\r\r>"),
             5,
         );
         assert!(matches!(
@@ -1142,19 +1308,23 @@ mod tests {
 
     #[test]
     fn an_adapter_error_reply_is_not_followed_by_the_protocol_check() {
-        let stream = ScriptedStream::with_chunks("0100\rUNABLE TO CONNECT\r\r>", 5);
+        let stream =
+            ScriptedStream::with_chunks(&format!("{SETUP}0100\rUNABLE TO CONNECT\r\r>"), 5);
         assert!(matches!(
             mode_01(&mut link(stream.clone())),
             Err(CoreError::Adapter { .. })
         ));
-        assert_eq!(*stream.written.lock().unwrap(), ["0100\r"]);
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            writes(&SETUP_WRITES, &["0100\r"])
+        );
     }
 
     #[test]
     fn a_did_read_checks_the_protocol_after_its_reply_and_a_refusal_covers_it() {
         let stream = ScriptedStream::with_chunks(
             &format!(
-                "{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>ATDPN\rA8\r\r>\
+                "{BASE_SETUP}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>ATDPN\rA8\r\r>\
                  ATDP\rISO 15765-4 (CAN 11/250)\r\r>{RESTORED}"
             ),
             6,
@@ -1178,7 +1348,7 @@ mod tests {
 
     #[test]
     fn framer_yields_the_same_replies_at_every_split_point() {
-        let text = format!("{SETUP}{TWO_ECUS}");
+        let text = format!("{ECHO_HEADERS_SPACES}{RESTORED}{TWO_ECUS}");
         let whole = {
             let mut framer = ReplyFramer::default();
             framer.push(text.as_bytes());
@@ -1362,13 +1532,19 @@ mod tests {
     /// A stream that answers the addressing commands, then the request with `reply`
     /// (lines, no prompt), then the restore.
     fn did_pipe(reply: &str) -> ScriptedStream {
-        ScriptedStream::with_chunks(&format!("{ADDRESSING}22F190\r{reply}\r>{RESTORED}"), 6)
-            .with_dpn("6")
+        ScriptedStream::with_chunks(
+            &format!("{BASE_SETUP}{ADDRESSING}22F190\r{reply}\r>{RESTORED}"),
+            6,
+        )
+        .with_dpn("6")
     }
 
     fn tester_present_pipe(reply: &str) -> ScriptedStream {
-        ScriptedStream::with_chunks(&format!("{ADDRESSING}3E00\r{reply}\r>{RESTORED}"), 6)
-            .with_dpn("6")
+        ScriptedStream::with_chunks(
+            &format!("{BASE_SETUP}{ADDRESSING}3E00\r{reply}\r>{RESTORED}"),
+            6,
+        )
+        .with_dpn("6")
     }
 
     #[test]
@@ -1401,14 +1577,17 @@ mod tests {
         let _ = link(pipe.clone()).tester_present(ECU, ECU_REPLY);
         assert_eq!(
             *pipe.written.lock().unwrap(),
-            vec![
-                "ATSH7E0\r",
-                "ATCRA7E8\r",
-                "3E00\r",
-                "ATDPN\r",
-                RESTORE[0],
-                RESTORE[1]
-            ]
+            writes(
+                &BASE_WRITES,
+                &[
+                    "ATSH7E0\r",
+                    "ATCRA7E8\r",
+                    "3E00\r",
+                    "ATDPN\r",
+                    RESTORE[0],
+                    RESTORE[1]
+                ]
+            )
         );
     }
 
@@ -1588,7 +1767,8 @@ mod tests {
             response_id: ECU_REPLY,
             flow_control_id: ECU,
         }];
-        link(ScriptedStream::with_chunks(text, 5).with_dpn("6")).request_functional(
+        let text = format!("{SETUP}{text}");
+        link(ScriptedStream::with_chunks(&text, 5).with_dpn("6")).request_functional(
             FUNCTIONAL_ID,
             &[0x01, 0x00],
             &responders,
@@ -1628,7 +1808,8 @@ mod tests {
 
     #[test]
     fn an_adapter_that_refuses_the_addressing_commands_stops_the_read() {
-        let pipe = ScriptedStream::with_chunks(&format!("ATSH7E0\r?\r\r>{RESTORED}"), 6);
+        let pipe =
+            ScriptedStream::with_chunks(&format!("{BASE_SETUP}ATSH7E0\r?\r\r>{RESTORED}"), 6);
         assert_eq!(
             read(&pipe),
             Err(CoreError::Adapter {
@@ -1638,7 +1819,480 @@ mod tests {
         );
         assert_eq!(
             *pipe.written.lock().unwrap(),
-            vec!["ATSH7E0\r", RESTORE[0], RESTORE[1]]
+            writes(&BASE_WRITES, &["ATSH7E0\r", RESTORE[0], RESTORE[1]])
         );
+    }
+
+    // Header ownership: the link records what it did to the transmit header and
+    // receive filter, and finishes or retries the restore itself.
+
+    fn did_reply() -> String {
+        frames(ECU_REPLY, &[0x62, 0xF1, 0x90, 0x41])
+    }
+
+    /// A functional link on 7DF, then a DID read whose restore answers `ATAR` with `?`.
+    /// `then` is scripted after the failed restore.
+    fn link_with_a_failed_restore(then: &str) -> (Elm327Link<ScriptedStream>, ScriptedStream) {
+        let stream = ScriptedStream::with_chunks(
+            &format!(
+                "{BASE_SETUP}{ADDRESSING}22F190\r{}\r>ATAR\r?\r\r>{then}",
+                did_reply()
+            ),
+            6,
+        )
+        .with_dpn("6");
+        (link(stream.clone()), stream)
+    }
+
+    fn adapter_refused(command: &str) -> CoreError {
+        CoreError::Adapter {
+            code: 0,
+            description: format!("? after {command}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_restore_is_retried_before_the_next_functional_request() {
+        let (mut link, stream) = link_with_a_failed_restore(&format!("{RESTORED}{ONE_ECU}"));
+        // The read worked; the restore failure is what the call reports.
+        assert_eq!(
+            link.read_data_by_identifier(ECU, ECU_REPLY, 0xF190),
+            Err(adapter_refused("ATAR"))
+        );
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(
+            written[written.len() - 3..],
+            ["ATAR\r", "ATSH7DF\r", "0100\r"]
+        );
+    }
+
+    #[test]
+    fn a_restore_that_fails_again_refuses_the_request_and_sends_nothing_on_the_bus() {
+        let (mut link, stream) =
+            link_with_a_failed_restore(&format!("ATAR\r?\r\r>{RESTORED}{ONE_ECU}"));
+        let _ = link.read_data_by_identifier(ECU, ECU_REPLY, 0xF190);
+        assert_eq!(mode_01(&mut link), Err(adapter_refused("ATAR")));
+        assert!(!stream.written.lock().unwrap().iter().any(|w| w == "0100\r"));
+        // No permanent latch: once the adapter answers, the link works again.
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(
+            written[written.len() - 3..],
+            ["ATAR\r", "ATSH7DF\r", "0100\r"]
+        );
+    }
+
+    #[test]
+    fn a_failed_read_does_not_hide_a_failed_restore() {
+        let stream = ScriptedStream::with_chunks(
+            &format!(
+                "{BASE_SETUP}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>ATAR\r?\r\r>{RESTORED}{ONE_ECU}"
+            ),
+            6,
+        )
+        .with_dpn("6");
+        let mut link = link(stream.clone());
+        // The read error is the one returned, as before.
+        assert_eq!(
+            link.read_data_by_identifier(ECU, ECU_REPLY, 0xF190),
+            Err(CoreError::NegativeResponse {
+                service: 0x22,
+                code: 0x33
+            })
+        );
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(
+            written[written.len() - 3..],
+            ["ATAR\r", "ATSH7DF\r", "0100\r"]
+        );
+    }
+
+    #[test]
+    fn a_known_functional_header_is_not_set_again() {
+        let stream =
+            ScriptedStream::with_chunks(&format!("{SETUP}{ONE_ECU}{ONE_ECU}"), 5).with_dpn("6");
+        let mut link = link(stream.clone());
+        assert_eq!(link.initialise(), Ok(()));
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(written.iter().filter(|w| *w == "ATSH7DF\r").count(), 1);
+    }
+
+    #[test]
+    fn a_header_write_that_the_stream_reports_as_failed_still_marks_the_header_unknown() {
+        let stream =
+            ScriptedStream::with_chunks(&format!("{SETUP}{ONE_ECU}{RESTORED}{ONE_ECU}"), 5)
+                .with_dpn("6");
+        let mut link = link(stream.clone());
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        // Setup, header, 0100 and ATDPN are written; the link closes before ATSH7E0.
+        let sent = stream.written.lock().unwrap().len();
+        *stream.broken_after.lock().unwrap() = Some(sent);
+        assert!(matches!(
+            link.read_data_by_identifier(ECU, ECU_REPLY, 0xF190),
+            Err(CoreError::Transport { .. })
+        ));
+        // The stream recovers. The link must not trust the old header.
+        *stream.broken_after.lock().unwrap() = None;
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(written[sent..], ["ATAR\r", "ATSH7DF\r", "0100\r"]);
+    }
+
+    #[test]
+    fn a_refused_atcra_marks_unknown_and_the_restore_runs() {
+        let stream = ScriptedStream::with_chunks(
+            &format!(
+                "{SETUP}{ONE_ECU}ATSH7E0\rOK\r\r>ATCRA7E8\r?\r\r>ATAR\r?\r\r>{RESTORED}{ONE_ECU}"
+            ),
+            5,
+        )
+        .with_dpn("6");
+        let mut link = link(stream.clone());
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let sent = stream.written.lock().unwrap().len();
+        // The ATCRA refusal is the error; the restore (also refused here) is not lost.
+        assert_eq!(
+            link.read_data_by_identifier(ECU, ECU_REPLY, 0xF190),
+            Err(adapter_refused("ATCRA7E8"))
+        );
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(
+            written[sent..],
+            [
+                "ATSH7E0\r",
+                "ATCRA7E8\r",
+                "ATAR\r",
+                "ATAR\r",
+                "ATSH7DF\r",
+                "0100\r"
+            ]
+        );
+    }
+
+    #[test]
+    fn initialise_failing_at_atsh7df_leaves_the_header_unknown_and_the_next_request_finishes_setup()
+    {
+        let stream = ScriptedStream::with_chunks(
+            &format!("{BASE_SETUP}ATAR\rOK\r\r>ATSH7DF\r?\r\r>{RESTORED}{ONE_ECU}"),
+            5,
+        )
+        .with_dpn("6");
+        let mut link = link(stream.clone());
+        assert_eq!(link.initialise(), Err(adapter_refused("ATSH7DF")));
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        // ATE0 to ATS1 answered once and are not repeated.
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            writes(&SETUP_WRITES, &["ATAR\r", "ATSH7DF\r", "0100\r", "ATDPN\r"])
+        );
+    }
+
+    #[test]
+    fn a_functional_request_on_a_fresh_link_sets_the_header_without_initialise() {
+        let stream = ScriptedStream::with_chunks(&format!("{SETUP}{ONE_ECU}"), 5).with_dpn("6");
+        assert_eq!(mode_01(&mut link(stream.clone())).map(|r| r.len()), Ok(1));
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            writes(&SETUP_WRITES, &["0100\r", "ATDPN\r"])
+        );
+    }
+
+    #[test]
+    fn a_failed_setup_command_is_retried_by_the_next_request() {
+        let stream = ScriptedStream::with_chunks(
+            &format!(
+                "{ATI}ATE0\rOK\r\r>ATH1\rOK\r\r>ATS1\r?\r\r>\
+                 {ECHO_HEADERS_SPACES}{RESTORED}{ONE_ECU}"
+            ),
+            5,
+        )
+        .with_dpn("6");
+        let mut link = link(stream.clone());
+        assert_eq!(mode_01(&mut link), Err(adapter_refused("ATS1")));
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        // Setup starts again at ATE0 (ATI was answered and is not repeated), and
+        // nothing reached the bus before it passed.
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            writes(
+                &BASE_WRITES,
+                &[
+                    "ATE0\r",
+                    "ATH1\r",
+                    "ATS1\r",
+                    "ATAR\r",
+                    "ATSH7DF\r",
+                    "0100\r",
+                    "ATDPN\r"
+                ]
+            )
+        );
+    }
+
+    // The ATI identity check.
+
+    /// A port that answers `ATI` as something else, and nothing more.
+    const NOT_AN_ELM: &str = "ATI\rSTN1110 v4.0\r\r>";
+
+    fn not_elm327() -> CoreError {
+        CoreError::Protocol { what: NOT_ELM327 }
+    }
+
+    fn physical_spec(wait: Duration) -> ExchangeSpec<'static> {
+        ExchangeSpec {
+            target: Some((ECU, ECU_REPLY)),
+            reply: ReplyKind::Presence,
+            wait,
+        }
+    }
+
+    fn functional_spec(wait: Duration) -> ExchangeSpec<'static> {
+        ExchangeSpec {
+            target: None,
+            reply: ReplyKind::Functional { responders: &[] },
+            wait,
+        }
+    }
+
+    #[test]
+    fn a_non_elm327_ati_answer_refuses_every_entry_point_and_writes_only_ati() {
+        type Call = fn(&mut Elm327Link<ScriptedStream>) -> Result<(), CoreError>;
+        let calls: [(&str, Call); 5] = [
+            ("initialise", |l| l.initialise()),
+            ("identify", |l| l.identify().map(drop)),
+            ("read_data_by_identifier", |l| {
+                l.read_data_by_identifier(ECU, ECU_REPLY, 0xF190).map(drop)
+            }),
+            ("tester_present", |l| {
+                l.tester_present(ECU, ECU_REPLY).map(drop)
+            }),
+            ("request_functional", |l| mode_01(l).map(drop)),
+        ];
+        // Matching is case-sensitive, as on the desktop.
+        for answer in ["STN1110 v4.0", "elm327 v1.5", "Not an ELM327"] {
+            for (name, call) in calls {
+                let stream =
+                    ScriptedStream::with_chunks(&format!("ATI\r{answer}\r\r>"), 5).with_dpn("6");
+                assert_eq!(call(&mut link(stream.clone())), Err(not_elm327()), "{name}");
+                assert_eq!(*stream.written.lock().unwrap(), ["ATI\r"], "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_base_exchange_checks_identity_first_for_either_spec() {
+        let wait = Duration::from_millis(200);
+        for spec in [functional_spec(wait), physical_spec(wait)] {
+            let stream = ScriptedStream::with_chunks(NOT_AN_ELM, 5);
+            let mut link = link(stream.clone());
+            assert!(matches!(
+                link.exchange("0100", &spec),
+                Err(CoreError::Protocol { what: NOT_ELM327 })
+            ));
+            assert_eq!(*stream.written.lock().unwrap(), ["ATI\r"]);
+        }
+    }
+
+    #[test]
+    fn ati_is_sent_once_per_link() {
+        let stream = ScriptedStream::with_chunks(
+            &format!(
+                "{SETUP}AT@1\rNO DATA\r\r>ATDP\rNO DATA\r\r>ATRV\rNO DATA\r\r>\
+                 {ONE_ECU}"
+            ),
+            5,
+        )
+        .with_dpn("6");
+        let mut link = link(stream.clone());
+        assert_eq!(link.initialise(), Ok(()));
+        assert!(link.identify().is_ok());
+        assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(written.iter().filter(|w| *w == "ATI\r").count(), 1);
+    }
+
+    #[test]
+    fn a_failed_ati_is_not_remembered_as_a_refusal_or_an_identity() {
+        let stream = ScriptedStream::with_chunks(&format!("ATI\r?\r\r>{NOT_AN_ELM}{SETUP}"), 5);
+        let mut link = link(stream.clone());
+        assert_eq!(link.initialise(), Err(NO_IDENTITY));
+        assert_eq!(link.initialise(), Err(not_elm327()));
+        assert_eq!(link.initialise(), Ok(()));
+        let written = stream.written.lock().unwrap();
+        assert_eq!(written.iter().filter(|w| *w == "ATI\r").count(), 3);
+    }
+
+    #[test]
+    fn an_ati_that_times_out_or_drops_bytes_or_hits_a_broken_link_writes_nothing_more() {
+        let silent = ScriptedStream::default().then_silent();
+        let dropped = ScriptedStream::with_chunks(ATI, 5);
+        // `command` clears the count once before writing; the read then sees the drop.
+        dropped.dropped.lock().unwrap().extend([0, 1]);
+        let broken = ScriptedStream::with_chunks(ATI, 5);
+        *broken.broken_after.lock().unwrap() = Some(0);
+        for (stream, expected, written_once) in [
+            (silent, CoreError::Timeout, true),
+            (
+                dropped,
+                CoreError::Transport {
+                    reason: TransportReason::Other,
+                },
+                true,
+            ),
+            (
+                broken,
+                CoreError::Transport {
+                    reason: TransportReason::Disconnected,
+                },
+                false,
+            ),
+        ] {
+            let mut link = link(stream.clone());
+            assert_eq!(link.initialise(), Err(expected));
+            // Only ATI went out: no setting and no request follows a failed ATI.
+            let written = stream.written.lock().unwrap().clone();
+            assert_eq!(written, if written_once { vec!["ATI\r"] } else { vec![] });
+        }
+    }
+
+    #[test]
+    fn an_id_or_protocol_refusal_still_writes_nothing_before_identity() {
+        let stream = ScriptedStream::with_chunks(BASE_SETUP, 5);
+        let mut link = link(stream.clone());
+        assert!(matches!(
+            link.tester_present(0x800, ECU_REPLY),
+            Err(CoreError::InvalidArgument { .. })
+        ));
+        link.protocol_refused = Some(CoreError::Adapter {
+            code: 0,
+            description: "refused".to_owned(),
+        });
+        let wait = Duration::from_millis(200);
+        assert!(link.exchange("0100", &functional_spec(wait)).is_err());
+        assert!(link.exchange("3E00", &physical_spec(wait)).is_err());
+        assert!(stream.written.lock().unwrap().is_empty());
+    }
+
+    // The terminal path: `terminal_command` takes only what the shared allow-list passed.
+
+    fn allowed(command: &str) -> TerminalCommand {
+        check_terminal_command(command).expect("on the allow-list")
+    }
+
+    #[test]
+    fn a_terminal_request_runs_the_identity_setup_header_and_protocol_checks_first() {
+        let stream = ScriptedStream::with_chunks(&format!("{SETUP}{TWO_ECUS}"), 5).with_dpn("A6");
+        let mut link = link(stream.clone());
+        // The reply is the lines the adapter sent, without the echo and SEARCHING....
+        assert_eq!(
+            link.terminal_command(&allowed("01 00")),
+            Ok(vec![
+                "7E8 06 41 00 BE 3E A8 13".to_owned(),
+                "7E9 06 41 00 98 18 00 01".to_owned(),
+            ])
+        );
+        assert_eq!(
+            *stream.written.lock().unwrap(),
+            writes(&SETUP_WRITES, &["0100\r", "ATDPN\r"])
+        );
+    }
+
+    #[test]
+    fn every_accepted_request_class_goes_out_as_hex_after_the_checks() {
+        for (typed, wire) in [
+            ("22 F1 90", "22F190"),
+            ("19 02 FF", "1902FF"),
+            ("3E 00", "3E00"),
+            ("02 0C 00", "020C00"),
+            ("03", "03"),
+        ] {
+            let stream =
+                ScriptedStream::with_chunks(&format!("{SETUP}{wire}\r7E8 03 7F 22 31 \r\r>"), 5)
+                    .with_dpn("A6");
+            let mut link = link(stream.clone());
+            assert_eq!(
+                link.terminal_command(&allowed(typed)),
+                Ok(vec!["7E8 03 7F 22 31".to_owned()]),
+                "{typed}"
+            );
+            let wire_write = format!("{wire}\r");
+            assert_eq!(
+                *stream.written.lock().unwrap(),
+                writes(&SETUP_WRITES, &[wire_write.as_str(), "ATDPN\r"]),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_adapter_error_or_no_data_is_shown_not_raised() {
+        for text in ["?", "NO DATA"] {
+            let stream =
+                ScriptedStream::with_chunks(&format!("{SETUP}0100\r{text}\r\r>"), 5).with_dpn("A0");
+            let mut link = link(stream);
+            assert_eq!(
+                link.terminal_command(&allowed("0100")),
+                Ok(vec![text.to_owned()])
+            );
+        }
+    }
+
+    #[test]
+    fn a_terminal_request_on_another_protocol_is_refused_and_the_link_stays_refused() {
+        let stream = ScriptedStream::with_chunks(&format!("{SETUP}{TWO_ECUS}"), 5)
+            .with_dpn("A7")
+            .then("ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>");
+        let mut link = link(stream.clone());
+        assert!(matches!(
+            link.terminal_command(&allowed("0100")),
+            Err(CoreError::Adapter { .. })
+        ));
+        let written = stream.written.lock().unwrap().len();
+        assert!(matches!(
+            link.terminal_command(&allowed("0100")),
+            Err(CoreError::Adapter { .. })
+        ));
+        assert_eq!(stream.written.lock().unwrap().len(), written);
+    }
+
+    #[test]
+    fn a_terminal_request_sets_the_functional_header_when_it_is_not_confirmed() {
+        // A fresh link, no `initialise`: the header is set before the request.
+        let stream = ScriptedStream::with_chunks(&format!("{SETUP}{TWO_ECUS}"), 5).with_dpn("A6");
+        let mut link = link(stream.clone());
+        link.terminal_command(&allowed("0100")).expect("reply");
+        let written = stream.written.lock().unwrap();
+        let at = |w: &str| written.iter().position(|x| x == w).expect(w);
+        assert!(at("ATI\r") < at("ATE0\r") && at("ATSH7DF\r") < at("0100\r"));
+    }
+
+    #[test]
+    fn a_terminal_at_query_checks_identity_only_and_ati_is_sent_once() {
+        let stream = ScriptedStream::with_chunks(&format!("{ATI}ATRV\r12.6V\r\r>"), 5);
+        let mut link = link(stream.clone());
+        assert_eq!(
+            link.terminal_command(&allowed("AT RV")),
+            Ok(vec!["12.6V".to_owned()])
+        );
+        assert_eq!(
+            link.terminal_command(&allowed("ati")),
+            Ok(vec!["ELM327 v2.3".to_owned()])
+        );
+        assert_eq!(*stream.written.lock().unwrap(), ["ATI\r", "ATRV\r"]);
+    }
+
+    #[test]
+    fn a_terminal_command_on_a_port_that_is_not_an_elm327_writes_only_ati() {
+        for command in ["ATRV", "0100"] {
+            let stream = ScriptedStream::with_chunks(NOT_AN_ELM, 5);
+            let mut link = link(stream.clone());
+            assert_eq!(link.terminal_command(&allowed(command)), Err(not_elm327()));
+            assert_eq!(*stream.written.lock().unwrap(), ["ATI\r"], "{command}");
+        }
     }
 }

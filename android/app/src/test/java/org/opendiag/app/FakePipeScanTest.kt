@@ -25,7 +25,7 @@ class FakePipeScanTest {
         assertEquals(listOf(0x7E8, 0x7E9), readings.map { it.id.toInt() })
         val bitmaps = readings.map { (it.outcome as EcuOutcome.Data).bytes.map { b -> b.toInt() and 0xFF } }
         assertEquals(listOf(listOf(0xBE, 0x3E, 0xA8, 0x13), listOf(0x98, 0x18, 0x00, 0x01)), bitmaps)
-        assertEquals(listOf("ATE0", "ATH1", "ATS1", "ATAR", "ATSH7DF", "0100", "ATDPN"), source.written)
+        assertEquals(listOf("ATI", "ATE0", "ATH1", "ATS1", "ATAR", "ATSH7DF", "0100", "ATDPN"), source.written)
         assertTrue(0x0C in supportedPids((readings[0].outcome as EcuOutcome.Data).bytes))
     }
 
@@ -82,6 +82,19 @@ class FakePipeScanTest {
         val replies = RecordedElm327.SETUP + mapOf("0100" to "0100\rCAN ERROR\r\r>")
         val outcome = scanWith(RecordedElm327(replies))
         assertTrue(outcome.toString(), outcome is ScanOutcome.Failed)
+    }
+
+    @Test
+    fun aPortThatIsNotAnElm327IsAWholeFailureAfterOneWrite() {
+        // The first ATI line does not start with ELM327: nothing but ATI may reach the port.
+        val replies = RecordedElm327.DEMO_REPLIES + mapOf("ATI" to "ATI\rSTN1110 v4.0\r\r>")
+        val source = RecordedElm327(replies)
+        val outcome = scanWith(source)
+        assertEquals(
+            ScanOutcome.Failed(FailureView(FailureKind.Protocol, "the port did not identify as an ELM327")),
+            outcome,
+        )
+        assertEquals(listOf("ATI"), source.written)
     }
 
     @Test

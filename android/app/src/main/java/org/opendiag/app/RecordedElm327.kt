@@ -20,8 +20,12 @@ class RecordedElm327(
     }
 
     companion object {
-        /** The Rust `initialise` sequence, in order, each answered OK. The protocol stays on AUTO. */
+        /**
+         * The Rust `initialise` sequence, in order: the `ATI` identity check (the first line must
+         * start with `ELM327`), then each setting answered OK. The protocol stays on AUTO.
+         */
         val SETUP: Map<String, String> = mapOf(
+            "ATI" to "ATI\rELM327 v2.3\r\r>",
             "ATE0" to "ATE0\rOK\r\r>",
             "ATH1" to "ATH1\rOK\r\r>",
             "ATS1" to "ATS1\rOK\r\r>",

@@ -20,21 +20,14 @@
 //! set in [`BusRequest::new`].
 
 use opencardev_core::CoreError;
+// The read-only allow-list and its helpers live in the shared crate: the Android terminal
+// uses the same list, so there is one copy to keep right.
+pub use opencardev_elm327::MAX_REQUEST_BYTES;
+use opencardev_elm327::is_read_only;
+pub(crate) use opencardev_elm327::squash;
 
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
-
-/// The longest request one ISO-TP single frame carries on classic CAN. A longer one
-/// would need `ATAL` and a multi-frame send, neither of which is allowed.
-pub const MAX_REQUEST_BYTES: usize = 7;
-
-/// Removes whitespace and upper-cases, as the ELM327 itself reads a command.
-pub(crate) fn squash(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase()
-}
 
 /// An 11-bit CAN ID for `ATSH`. It cannot hold a wider ID, so `ATSH` is always
 /// written with exactly 3 hex digits and never selects 29-bit addressing.
@@ -67,13 +60,15 @@ impl BusRequest {
     /// | Service | Accepted |
     /// |---|---|
     /// | OBD 0x01, 0x09 | with at least one PID |
+    /// | OBD 0x02 | PID and frame number |
     /// | OBD 0x03, 0x07, 0x0A | the service byte alone |
-    /// | UDS 0x10 | sub-functions 0x01 (default) and 0x03 (extended) only |
     /// | UDS 0x3E | sub-function 0x00 only |
     /// | UDS 0x22 | one or more 2-byte DIDs |
     /// | UDS 0x19 | 0x01 or 0x02 with a status mask, or 0x0A |
     ///
-    /// Everything else is refused, among them OBD 0x04 (clear), 0x06 and 0x08, and
+    /// The list is `opencardev_elm327::is_read_only`, shared with the Android terminal.
+    /// Everything else is refused, among them OBD 0x04 (clear), 0x06 and 0x08, the
+    /// session change UDS 0x10 (both `10 01` and `10 03`), and
     /// UDS 0x11, 0x14, 0x27, 0x28, 0x2E, 0x2F, 0x31, 0x34, 0x36, 0x37 and 0x85.
     pub fn new(bytes: &[u8]) -> Result<Self, CoreError> {
         if bytes.is_empty() {
@@ -96,22 +91,6 @@ impl BusRequest {
 
     pub fn bytes(&self) -> &[u8] {
         &self.0
-    }
-}
-
-fn is_read_only(bytes: &[u8]) -> bool {
-    match bytes {
-        // Current data and vehicle information, with at least one PID.
-        [0x01 | 0x09, _, ..] => true,
-        // Stored, pending and permanent DTCs. Never 0x04, which clears them.
-        [0x03 | 0x07 | 0x0A] => true,
-        // The programming session (0x02) and the suppress-reply forms are refused.
-        [0x10, 0x01 | 0x03] => true,
-        [0x3E, 0x00] => true,
-        [0x22, dids @ ..] => !dids.is_empty() && dids.len().is_multiple_of(2),
-        [0x19, 0x01 | 0x02, _mask] => true,
-        [0x19, 0x0A] => true,
-        _ => false,
     }
 }
 
@@ -252,9 +231,8 @@ mod tests {
             Command::Request(request(&[0x03])),
             Command::Request(request(&[0x07])),
             Command::Request(request(&[0x09, 0x02])),
+            Command::Request(request(&[0x02, 0x0C, 0x00])),
             Command::Request(request(&[0x0A])),
-            Command::Request(request(&[0x10, 0x01])),
-            Command::Request(request(&[0x10, 0x03])),
             Command::Request(request(&[0x3E, 0x00])),
             Command::Request(request(&[0x22, 0xF1, 0x90])),
             Command::Request(request(&[0x19, 0x02, 0xFF])),
@@ -356,7 +334,6 @@ mod tests {
             &[0x04],
             &[0x06, 0x00],
             &[0x08, 0x01],
-            &[0x02, 0x00, 0x00],
             &[0x11, 0x01],
             &[0x14, 0xFF, 0xFF, 0xFF],
             &[0x27, 0x01],
@@ -368,6 +345,8 @@ mod tests {
             &[0x36, 0x01],
             &[0x37],
             &[0x85, 0x02],
+            &[0x10, 0x01],
+            &[0x10, 0x03],
             &[0x10, 0x02],
             &[0x10, 0x81],
             &[0x10],

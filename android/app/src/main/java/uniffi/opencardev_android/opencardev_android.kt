@@ -723,6 +723,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_read_did(
     ): Int
+    external fun uniffi_opencardev_android_checksum_func_elm327_terminal_command(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_elm327_terminal_refusal(
+    ): Int
     external fun uniffi_opencardev_android_checksum_func_j2534_read_messages(
     ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_write(
@@ -772,6 +776,10 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_func_elm327_find_ecus(`pipe`: Long,`candidates`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_read_did(`pipe`: Long,`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_elm327_terminal_command(`pipe`: Long,`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_elm327_terminal_refusal(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_j2534_read_messages(`pipe`: Long,`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -894,7 +902,7 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if ((lib.uniffi_opencardev_android_checksum_func_elm327_adapter_info() and 0xFFFF) != 58401) {
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_adapter_info() and 0xFFFF) != 48847) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_current_data() and 0xFFFF) != 44443) {
@@ -904,6 +912,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_did() and 0xFFFF) != 32040) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_terminal_command() and 0xFFFF) != 8786) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_terminal_refusal() and 0xFFFF) != 58746) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_messages() and 0xFFFF) != 58418) {
@@ -2312,8 +2326,9 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
 }
         /**
          * Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
-         * change or an OBD request, so it does not touch the bus. Blocks, so call it from the
-         * worker thread.
+         * change or an OBD request, so it does not touch the bus. The `ATI` answer must start
+         * with `ELM327`, as on the desktop: a port that answers as anything else fails with
+         * `Protocol` and only `ATI` is sent to it. Blocks, so call it from the worker thread.
          */
     @Throws(ScanException::class) fun `elm327AdapterInfo`(`pipe`: BytePipe): AdapterInfo {
             return FfiConverterTypeAdapterInfo.lift(
@@ -2387,6 +2402,46 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterUInt.lower(`requestId`),
         FfiConverterUInt.lower(`responseId`),
         FfiConverterUShort.lower(`did`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Sends one terminal command to the ELM327 behind `pipe` and returns the reply lines
+         * (echo and `SEARCHING...` removed), joined by newlines. The command is checked here
+         * against the shared allow-list, and the link only takes a command that passed, so a
+         * refused command fails with `InvalidArgument` (the sentence from
+         * `elm327_terminal_refusal`) before the pipe is touched. An allowed command passes the
+         * `ATI` identity check first; a request also gets the echo, headers and spaces setup,
+         * the functional header and the `ATDPN` protocol check (`Elm327Link::terminal_command`).
+         * Read-only. Blocks until the reply or a timeout, so call it from the worker thread.
+         */
+    @Throws(ScanException::class) fun `elm327TerminalCommand`(`pipe`: BytePipe, `command`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_terminal_command(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterString.lower(`command`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Why the terminal refuses `command`, or `None` when the shared read-only allow-list
+         * (`opencardev_elm327::check_terminal_command`) lets it through. Pure: it writes
+         * nothing, so the screen can show the sentence while the user types. The Kotlin side
+         * keeps no list of its own.
+         */ fun `elm327TerminalRefusal`(`command`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_terminal_refusal(
+    
+        
+        FfiConverterString.lower(`command`),_status)
 }
     )
     }

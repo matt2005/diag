@@ -267,9 +267,38 @@ impl From<opencardev_elm327::AdapterInfo> for AdapterInfo {
 }
 
 /// Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
-/// change or an OBD request, so it does not touch the bus. Blocks, so call it from the
-/// worker thread.
+/// change or an OBD request, so it does not touch the bus. The `ATI` answer must start
+/// with `ELM327`, as on the desktop: a port that answers as anything else fails with
+/// `Protocol` and only `ATI` is sent to it. Blocks, so call it from the worker thread.
 #[uniffi::export]
 pub fn elm327_adapter_info(pipe: Arc<dyn BytePipe>) -> Result<AdapterInfo, ScanError> {
     Ok(elm327::pipe_link(pipe).identify()?.into())
+}
+
+/// Why the terminal refuses `command`, or `None` when the shared read-only allow-list
+/// (`opencardev_elm327::check_terminal_command`) lets it through. Pure: it writes
+/// nothing, so the screen can show the sentence while the user types. The Kotlin side
+/// keeps no list of its own.
+#[uniffi::export]
+pub fn elm327_terminal_refusal(command: String) -> Option<String> {
+    opencardev_elm327::check_terminal_command(&command).err()
+}
+
+/// Sends one terminal command to the ELM327 behind `pipe` and returns the reply lines
+/// (echo and `SEARCHING...` removed), joined by newlines. The command is checked here
+/// against the shared allow-list, and the link only takes a command that passed, so a
+/// refused command fails with `InvalidArgument` (the sentence from
+/// `elm327_terminal_refusal`) before the pipe is touched. An allowed command passes the
+/// `ATI` identity check first; a request also gets the echo, headers and spaces setup,
+/// the functional header and the `ATDPN` protocol check (`Elm327Link::terminal_command`).
+/// Read-only. Blocks until the reply or a timeout, so call it from the worker thread.
+#[uniffi::export]
+pub fn elm327_terminal_command(
+    pipe: Arc<dyn BytePipe>,
+    command: String,
+) -> Result<String, ScanError> {
+    let checked = opencardev_elm327::check_terminal_command(&command)
+        .map_err(|what| FfiError::InvalidArgument { what })?;
+    let lines = elm327::pipe_link(pipe).terminal_command(&checked)?;
+    Ok(lines.join("\n"))
 }

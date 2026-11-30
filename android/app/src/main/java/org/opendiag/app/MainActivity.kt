@@ -126,8 +126,9 @@ class MainActivity : ComponentActivity() {
             findEcusState == FindEcusUiState.Running || terminalState.running
 
     /**
-     * READ-ONLY. The only bytes this scan sends are the ELM327 setup (ATE0, ATH1, ATS1, ATAR,
-     * ATSH7DF), mode 01 requests and the read-only protocol check (ATDPN, and ATDP when the
+     * READ-ONLY. The only bytes this scan sends are the ELM327 identity check (ATI, which a port
+     * that is not an ELM327 fails before anything else is sent), the setup (ATE0, ATH1, ATS1,
+     * ATAR, ATSH7DF), mode 01 requests and the read-only protocol check (ATDPN, and ATDP when the
      * protocol is refused), all written by the Rust `elm327_current_data` over the pipe.
      * There is no write, clear (mode 04) or UDS path here, and none may be added to this method.
      * Bench use only until the user authorizes a vehicle.
@@ -201,9 +202,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * READ-ONLY. Sends one command the user typed and confirmed, in its normalised form (see
-     * `normaliseTerminalCommand`). Only the read-only AT queries and OBD modes on the terminal's
-     * allow-list are sent (see `terminalRefusal`); anything else is refused here and nothing is
+     * READ-ONLY. Sends one command the user typed and confirmed, through the shared Rust link (see
+     * `sendTerminalCommand`). Only commands on the shared read-only allow-list are sent
+     * (see `terminalRefusal`); anything else is refused here and nothing is
      * written. Each send opens the adapter, so it runs under the same single worker as the other
      * sections. Same bench-only rule as the scan.
      */

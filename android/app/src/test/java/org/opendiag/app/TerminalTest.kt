@@ -76,7 +76,7 @@ class TerminalTest {
     fun writeResetAndUdsServicesAreRefused() {
         listOf(
             "04", "08", "1101", "10 02", "2EF19001", "31010203", "2701", "3400", "3500", "3600", "3700",
-            "22F190", "3E00", "14FFFFFF", "85", "00", "0B", "FF",
+            "14FFFFFF", "85", "00", "0B", "FF",
         ).forEach { assertNotNull(it, terminalRefusal(it)) }
     }
 
@@ -125,12 +125,14 @@ class TerminalTest {
         val reply = sendTerminalCommand(QueuedBytePipe(source), "ATI")
 
         assertEquals(listOf("ATI"), source.written)
-        assertEquals("ATI\nELM327 v2.3", reply)
+        // Was "ATI\nELM327 v2.3": the shared link strips the echo of the command.
+        assertEquals("ELM327 v2.3", reply)
     }
 
     @Test
     fun theCommandIsTrimmedBeforeItIsSent() {
-        val source = RecordedElm327(replies = mapOf("ATI" to "ATI\r>"))
+        // The ATI answer must now identify as an ELM327, or the link refuses the command.
+        val source = RecordedElm327(replies = mapOf("ATI" to "ATI\rELM327 v2.3\r\r>"))
 
         sendTerminalCommand(QueuedBytePipe(source), "  ATI  ")
 
@@ -139,10 +141,40 @@ class TerminalTest {
 
     @Test
     fun theCommandIsSentInItsNormalisedForm() {
-        val source = RecordedElm327(replies = mapOf("01 00" to "41 00 BE 3F A8 13\r>"))
+        val source = RecordedElm327()
 
-        sendTerminalCommand(QueuedBytePipe(source), "  01   00 ")
+        val reply = sendTerminalCommand(QueuedBytePipe(source), "  01   00 ")
 
-        assertEquals(listOf("01 00"), source.written)
+        // Was listOf("01 00"): the request now goes through the shared link, which runs the
+        // identity check, the setup and the functional header first and checks the protocol
+        // after, and writes the request as plain hex.
+        assertEquals(listOf("ATI", "ATE0", "ATH1", "ATS1", "ATAR", "ATSH7DF", "0100", "ATDPN"), source.written)
+        assertEquals("7E8 06 41 00 BE 3E A8 13\n7E9 06 41 00 98 18 00 01", reply)
+    }
+
+    @Test
+    fun readByIdentifierDtcReadAndTesterPresentAreAccepted() {
+        // Refused by the old Kotlin list; on the shared list now.
+        listOf("22F190", "22 F1 90", "1901FF", "190A", "3E00", "3E 00").forEach {
+            assertNull(it, terminalRefusal(it))
+        }
+    }
+
+    @Test
+    fun sessionChangesAndOtherTesterPresentFormsAreRefused() {
+        listOf("1001", "10 03", "3E01", "3E80", "22", "22F1", "1904").forEach {
+            assertNotNull(it, terminalRefusal(it))
+        }
+    }
+
+    @Test
+    fun aPortThatIsNotAnElm327IsRefusedAfterOneWrite() {
+        val source = RecordedElm327(replies = mapOf("ATI" to "ATI\rSTN1110 v4.0\r\r>"))
+
+        assertThrows(uniffi.opencardev_android.ScanException::class.java) {
+            sendTerminalCommand(QueuedBytePipe(source), "0100")
+        }
+
+        assertEquals(listOf("ATI"), source.written)
     }
 }
