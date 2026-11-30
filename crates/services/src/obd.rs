@@ -91,16 +91,10 @@ fn request(mode: u8, parameters: &[u8]) -> Vec<u8> {
     message
 }
 
-/// Sends one request and checks the positive reply's mode byte and echo. Returns the
-/// data bytes after the echo.
-fn query(
-    link: &mut dyn MessageLink,
-    timing: Timing,
-    mode: u8,
-    parameters: &[u8],
-    echo: &[u8],
-) -> Result<Vec<u8>, CoreError> {
-    let reply = exchange(link, &request(mode, parameters), timing)?;
+/// Checks a positive reply's mode byte and the echo of the request's parameters, and
+/// returns the data bytes after the echo. The one place these two refusals are made, for
+/// `query` and for the functional `check_current_data`.
+fn check_echo<'r>(reply: &'r [u8], mode: u8, echo: &[u8]) -> Result<&'r [u8], CoreError> {
     if reply.first() != Some(&(mode + 0x40)) {
         return Err(CoreError::Protocol {
             what: "OBD reply has the wrong mode",
@@ -111,7 +105,20 @@ fn query(
             what: "OBD reply does not echo the request",
         });
     }
-    Ok(reply[1 + echo.len()..].to_vec())
+    Ok(&reply[1 + echo.len()..])
+}
+
+/// Sends one request and checks the positive reply's mode byte and echo. Returns the
+/// data bytes after the echo.
+fn query(
+    link: &mut dyn MessageLink,
+    timing: Timing,
+    mode: u8,
+    parameters: &[u8],
+    echo: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    let reply = exchange(link, &request(mode, parameters), timing)?;
+    Ok(check_echo(&reply, mode, echo)?.to_vec())
 }
 
 /// Reads the supported-PID bitmap for `base` (0x00, 0x20, ... 0xC0), mode 01.
@@ -217,13 +224,7 @@ fn check_current_data(reply: &[u8], pid: u8) -> Result<Vec<u8>, CoreError> {
             service: MODE_CURRENT_DATA,
             code: *code,
         }),
-        [first, ..] if *first != MODE_CURRENT_DATA + 0x40 => Err(CoreError::Protocol {
-            what: "OBD reply has the wrong mode",
-        }),
-        [_, echo, data @ ..] if *echo == pid => Ok(data.to_vec()),
-        _ => Err(CoreError::Protocol {
-            what: "OBD reply does not echo the request",
-        }),
+        _ => check_echo(reply, MODE_CURRENT_DATA, &[pid]).map(<[u8]>::to_vec),
     }
 }
 

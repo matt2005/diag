@@ -15,8 +15,53 @@ use crate::BytePipe;
 /// spaces before it matches, so this is the form the manual gives.
 const ENTER_J2534: &[u8] = b"AT VIF PASSTHRU\r";
 
-/// Reads spent clearing left-over input before the mode switch.
+/// The one place a `Duration` becomes the pipe's `u32` milliseconds. `as_millis` is a
+/// `u128`, so a long timeout saturates instead of wrapping.
+pub(crate) fn pipe_millis(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
+}
+
+/// Reads spent clearing left-over input before a request.
 const DRAIN_READS: usize = 64;
+
+/// Drops what is waiting in the pipe, so a late reply is not mistaken for the next
+/// request's answer. Each read waits up to `wait_ms`; the loop stops at the first read
+/// that returns nothing (or fails), or after `DRAIN_READS`. Then the pipe's drop count is
+/// cleared, since those bytes were thrown away on purpose.
+pub(crate) fn drain_pipe(pipe: &dyn BytePipe, wait_ms: u32) {
+    for _ in 0..DRAIN_READS {
+        if !matches!(pipe.read(wait_ms), Ok(Some(_))) {
+            break;
+        }
+    }
+    let _ = pipe.take_dropped_bytes();
+}
+
+/// What one deadline-bounded pipe read produced.
+pub(crate) enum Chunk {
+    /// The deadline had already passed; nothing was read.
+    Expired,
+    /// A read finished before the deadline: bytes, or `None` for a quiet pipe.
+    Bytes(Option<Vec<u8>>),
+}
+
+/// One pipe read that waits no longer than `deadline`. A failed read is its error, and
+/// so is a read after which the pipe reports dropped bytes, because a message cut by a
+/// drop cannot be trusted (`Transport`, `Other`). The deadline loop around it is the
+/// caller's, since what an expired deadline means differs per caller.
+pub(crate) fn read_chunk(pipe: &dyn BytePipe, deadline: Instant) -> Result<Chunk, CoreError> {
+    let now = Instant::now();
+    if now >= deadline {
+        return Ok(Chunk::Expired);
+    }
+    let received = pipe.read(pipe_millis(deadline - now))?;
+    if pipe.take_dropped_bytes() > 0 {
+        return Err(CoreError::Transport {
+            reason: TransportReason::Other,
+        });
+    }
+    Ok(Chunk::Bytes(received))
+}
 
 /// A `BytePipe` seen as a `ByteStream`.
 ///
@@ -42,10 +87,9 @@ impl ByteStream for PipeStream {
     }
 
     fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, CoreError> {
-        // The one place a `Duration` becomes the pipe's `u32` milliseconds. `as_millis` is
-        // a `u128`, so a long timeout saturates instead of wrapping.
-        let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-        self.pipe.read(timeout_ms).map_err(CoreError::from)
+        self.pipe
+            .read(pipe_millis(timeout))
+            .map_err(CoreError::from)
     }
 
     fn take_dropped_bytes(&mut self) -> u32 {
@@ -75,27 +119,14 @@ pub fn pipe_link(pipe: Arc<dyn BytePipe>) -> PipeLink {
 /// Android J2534 work, and the desktop ELM327 transport must not be able to send it.
 pub fn enter_j2534_mode(pipe: &dyn BytePipe, reply_wait: Duration) -> Result<(), CoreError> {
     // Left-over replies must not be mistaken for this command's `OK`.
-    for _ in 0..DRAIN_READS {
-        if !matches!(pipe.read(0), Ok(Some(_))) {
-            break;
-        }
-    }
-    let _ = pipe.take_dropped_bytes();
+    drain_pipe(pipe, 0);
     pipe.write(ENTER_J2534.to_vec())?;
     let deadline = Instant::now() + reply_wait;
     let mut text: Vec<u8> = Vec::new();
     loop {
-        let now = Instant::now();
-        if now >= deadline {
+        let Chunk::Bytes(received) = read_chunk(pipe, deadline)? else {
             return Err(CoreError::Timeout);
-        }
-        let wait = u32::try_from((deadline - now).as_millis()).unwrap_or(u32::MAX);
-        let received = pipe.read(wait)?;
-        if pipe.take_dropped_bytes() > 0 {
-            return Err(CoreError::Transport {
-                reason: TransportReason::Other,
-            });
-        }
+        };
         if let Some(bytes) = received {
             text.extend_from_slice(&bytes);
         }

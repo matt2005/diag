@@ -17,9 +17,10 @@ use std::process::ExitCode;
 use opencardev_services::exchange::Timing;
 use opencardev_transports::elm327::{self, Elm327Transport, SerialStream};
 use opencardev_transports::j2534::{J2534Transport, Library};
-use opencardev_transports::opendiag_fw::{self, Identification};
+use opencardev_transports::opendiag_fw;
 
 use args::{Command, DriverArgs, Elm327Args, USAGE};
+use commands::IdentifiedTransport;
 use confirm::Confirm;
 use error::Failure;
 
@@ -57,57 +58,44 @@ fn run(command: Command) -> Result<(), Failure> {
             adapters::render_elm327(&found, &mut out)?;
         }
         Command::Voltage(driver) => {
-            let (mut transport, identification) = open_transport(&driver)?;
-            commands::voltage(&mut transport, &identification, &mut out)?;
+            let mut transport = open_transport(&driver)?;
+            commands::voltage(&mut transport, &mut out)?;
         }
         Command::Elm327Voltage(args) => {
             let (mut transport, adapter) = open_elm327(&args)?;
             commands::elm327_voltage(&mut transport, &adapter, &mut out)?;
         }
         Command::Scan(args) => {
-            let (transport, identification) = open_transport(&args.driver)?;
+            let transport = open_transport(&args.driver)?;
             let mut confirm = StdinConfirm;
-            commands::scan(
-                transport,
-                &identification,
-                &args,
-                Timing::default(),
-                &mut confirm,
-                &mut out,
-            )?;
+            commands::scan(transport, &args, Timing::default(), &mut confirm, &mut out)?;
         }
         Command::ReadDid(args) => {
-            let (transport, identification) = open_transport(&args.driver)?;
+            let transport = open_transport(&args.driver)?;
             let mut confirm = StdinConfirm;
-            commands::read_did(
-                transport,
-                &identification,
-                &args,
-                Timing::default(),
-                &mut confirm,
-                &mut out,
-            )?;
+            commands::read_did(transport, &args, Timing::default(), &mut confirm, &mut out)?;
         }
     }
     Ok(())
 }
 
-/// Loads the library, opens the device and reads its version (`opendiag_fw::open`).
-/// This is the only place a driver DLL is loaded.
+/// Loads the library, opens the device, reads its version (`opendiag_fw::open`) and admits
+/// it only if the identity check passed. This is the only place a driver DLL is loaded.
 ///
 /// The device is opened with the empty capability set. Only an identified OpenDIAG
 /// firmware gets the OpenDIAG profile; any other driver keeps the empty set, and the
-/// commands refuse it from the returned identification before any connect or pin read
-/// (AD-7, D3). A failed version read fails the command. The driver finds its adapter
-/// through its own config file (`OPENDIAG_DRIVER_CONFIG`), which this program neither
-/// reads nor sets (D5).
+/// opener refuses it (`IdentifiedTransport::admit`) before any command runs, so
+/// before any connect or pin read (AD-7, D3). A failed version read fails the command.
+/// The driver finds its adapter through its own config file (`OPENDIAG_DRIVER_CONFIG`),
+/// which this program neither reads nor sets (D5).
 fn open_transport(
     driver: &DriverArgs,
-) -> Result<(J2534Transport<Library>, Identification), Failure> {
+) -> Result<IdentifiedTransport<J2534Transport<Library>>, Failure> {
     let library = Library::load(&driver.driver).map_err(|error| {
         Failure::Operation(format!("cannot load driver {}: {error}", driver.driver))
     })?;
-    Ok(opendiag_fw::open(library, &driver.device)?)
+    let (transport, identification) = opendiag_fw::open(library, &driver.device)?;
+    IdentifiedTransport::admit(transport, &identification)
 }
 
 /// Chooses and opens the serial port, and requires `ATI` to answer `ELM327` before the

@@ -129,8 +129,8 @@ pub struct FunctionalReply {
     pub payload: Result<Vec<u8>, CoreError>,
 }
 
-/// The result of one frame for one responder.
-enum FunctionalStep {
+/// The result of one frame for one peer's message (`advance_reassembly`).
+enum ReassemblyStep {
     Pending,
     Done(Vec<u8>),
     Refused(CoreError),
@@ -266,69 +266,15 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
             refuse_padding_error(&frame)?;
             match parse_addressed(self.rx_address(), &frame.bytes[ID_BYTES..])? {
                 Pdu::Single(payload) => return Ok(Some(payload.to_vec())),
-                Pdu::First { length, data } => {
-                    if length > self.settings.max_receive_length {
-                        // ISO 15765-2 flow status 2: tell the sender we cannot take this
-                        // length. Any message in progress is dropped with it, and no
-                        // buffer is allocated for the announced length.
-                        self.transmit(encode_flow_control_addressed(
-                            self.tx_address(),
-                            FlowStatus::Overflow,
-                            0,
-                            0,
-                        ))?;
-                        return Err(CoreError::Protocol {
-                            what: "first frame announces a length over the receive limit",
-                        });
-                    }
-                    self.transmit(encode_flow_control_addressed(
-                        self.tx_address(),
-                        FlowStatus::ContinueToSend,
-                        self.settings.block_size,
-                        self.settings.st_min,
-                    ))?;
-                    message = Some(Reassembly {
-                        buffer: data.to_vec(),
-                        length,
-                        sequence: 1,
-                        in_block: 0,
-                        cr_deadline: Instant::now() + self.settings.n_cr,
-                    });
-                }
-                Pdu::Consecutive { sequence, data } => {
-                    // A consecutive frame with no message in progress is stray. Drop it.
-                    let Some(state) = message.as_mut() else {
-                        continue;
-                    };
-                    if sequence != state.sequence {
-                        return Err(CoreError::Protocol {
-                            what: "consecutive frame out of sequence",
-                        });
-                    }
-                    let room = state.length - state.buffer.len();
-                    state
-                        .buffer
-                        .extend_from_slice(&data[..data.len().min(room)]);
-                    state.sequence = (sequence + 1) % 16;
-                    state.in_block += 1;
-                    state.cr_deadline = Instant::now() + self.settings.n_cr;
-                    if state.buffer.len() == state.length {
-                        return Ok(message.take().map(|done| done.buffer));
-                    }
-                    if self.settings.block_size > 0
-                        && state.in_block == u32::from(self.settings.block_size)
-                    {
-                        state.in_block = 0;
-                        self.transmit(encode_flow_control_addressed(
-                            self.tx_address(),
-                            FlowStatus::ContinueToSend,
-                            self.settings.block_size,
-                            self.settings.st_min,
-                        ))?;
+                // A stray consecutive frame and the peer's flow control (which answers our
+                // sends) leave nothing to do.
+                pdu => {
+                    match self.advance_reassembly(self.addressing.transmit_id, pdu, &mut message)? {
+                        ReassemblyStep::Pending => {}
+                        ReassemblyStep::Done(bytes) => return Ok(Some(bytes)),
+                        ReassemblyStep::Refused(error) => return Err(error),
                     }
                 }
-                // The peer's flow control answers our sends. Nothing is pending to answer.
-                Pdu::FlowControl { .. } => {}
             }
         }
     }
@@ -423,15 +369,15 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
             }
             let mut message = active.remove(&id);
             match self.functional_frame(responder, &frame, &mut message)? {
-                FunctionalStep::Pending => {}
-                FunctionalStep::Done(bytes) => {
+                ReassemblyStep::Pending => {}
+                ReassemblyStep::Done(bytes) => {
                     finished.insert(id);
                     replies.push(FunctionalReply {
                         id,
                         payload: Ok(bytes),
                     });
                 }
-                FunctionalStep::Refused(error) => {
+                ReassemblyStep::Refused(error) => {
                     finished.insert(id);
                     replies.push(FunctionalReply {
                         id,
@@ -486,41 +432,63 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
         responder: FunctionalResponder,
         frame: &Frame,
         message: &mut Option<Reassembly>,
-    ) -> Result<FunctionalStep, CoreError> {
+    ) -> Result<ReassemblyStep, CoreError> {
         let data = &frame.bytes[ID_BYTES..];
         if data.is_empty() || self.rx_address().is_some_and(|address| data[0] != address) {
-            return Ok(FunctionalStep::Pending);
+            return Ok(ReassemblyStep::Pending);
         }
         if frame.error_indication || frame.buffer_overflow {
             return Ok(if message.take().is_some() {
-                FunctionalStep::Refused(CoreError::Transport {
+                ReassemblyStep::Refused(CoreError::Transport {
                     reason: TransportReason::Other,
                 })
             } else {
-                FunctionalStep::Pending
+                ReassemblyStep::Pending
             });
         }
         if let Err(error) = refuse_padding_error(frame) {
             *message = None;
-            return Ok(FunctionalStep::Refused(error));
+            return Ok(ReassemblyStep::Refused(error));
         }
         let pdu = match parse_addressed(self.rx_address(), data) {
             Ok(pdu) => pdu,
             Err(error) => {
                 *message = None;
-                return Ok(FunctionalStep::Refused(error));
+                return Ok(ReassemblyStep::Refused(error));
             }
         };
         match pdu {
             Pdu::Single(payload) => {
                 *message = None;
-                Ok(FunctionalStep::Done(payload.to_vec()))
+                Ok(ReassemblyStep::Done(payload.to_vec()))
             }
+            pdu => self.advance_reassembly(responder.flow_control_id, pdu, message),
+        }
+    }
+
+    /// Advances one peer's multi-frame message with one First or Consecutive PDU, and
+    /// sends the flow control the step calls for to `flow_control_id`. Any other PDU
+    /// changes nothing. `Err` is a failure to send, which ends the whole call. A fault
+    /// in the peer's own data is `Refused`, and it drops the message in progress. A
+    /// consecutive frame with no message in progress is stray and ignored.
+    ///
+    /// This is the one reassembly for `receive` (flow control to the link's transmit ID)
+    /// and `functional_frame` (flow control to the responder's `flow_control_id`).
+    fn advance_reassembly(
+        &mut self,
+        flow_control_id: u32,
+        pdu: Pdu<'_>,
+        message: &mut Option<Reassembly>,
+    ) -> Result<ReassemblyStep, CoreError> {
+        match pdu {
             Pdu::First { length, data } => {
                 if length > self.settings.max_receive_length {
+                    // ISO 15765-2 flow status 2: tell the sender we cannot take this
+                    // length. Any message in progress is dropped with it, and no
+                    // buffer is allocated for the announced length.
                     *message = None;
                     self.transmit_to(
-                        responder.flow_control_id,
+                        flow_control_id,
                         encode_flow_control_addressed(
                             self.tx_address(),
                             FlowStatus::Overflow,
@@ -528,12 +496,12 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
                             0,
                         ),
                     )?;
-                    return Ok(FunctionalStep::Refused(CoreError::Protocol {
+                    return Ok(ReassemblyStep::Refused(CoreError::Protocol {
                         what: "first frame announces a length over the receive limit",
                     }));
                 }
                 self.transmit_to(
-                    responder.flow_control_id,
+                    flow_control_id,
                     encode_flow_control_addressed(
                         self.tx_address(),
                         FlowStatus::ContinueToSend,
@@ -548,16 +516,15 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
                     in_block: 0,
                     cr_deadline: Instant::now() + self.settings.n_cr,
                 });
-                Ok(FunctionalStep::Pending)
+                Ok(ReassemblyStep::Pending)
             }
             Pdu::Consecutive { sequence, data } => {
-                // A consecutive frame with no message in progress is stray.
                 let Some(state) = message.as_mut() else {
-                    return Ok(FunctionalStep::Pending);
+                    return Ok(ReassemblyStep::Pending);
                 };
                 if sequence != state.sequence {
                     *message = None;
-                    return Ok(FunctionalStep::Refused(CoreError::Protocol {
+                    return Ok(ReassemblyStep::Refused(CoreError::Protocol {
                         what: "consecutive frame out of sequence",
                     }));
                 }
@@ -569,8 +536,8 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
                 state.in_block += 1;
                 state.cr_deadline = Instant::now() + self.settings.n_cr;
                 if state.buffer.len() == state.length {
-                    return Ok(message.take().map_or(FunctionalStep::Pending, |done| {
-                        FunctionalStep::Done(done.buffer)
+                    return Ok(message.take().map_or(ReassemblyStep::Pending, |done| {
+                        ReassemblyStep::Done(done.buffer)
                     }));
                 }
                 if self.settings.block_size > 0
@@ -578,7 +545,7 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
                 {
                     state.in_block = 0;
                     self.transmit_to(
-                        responder.flow_control_id,
+                        flow_control_id,
                         encode_flow_control_addressed(
                             self.tx_address(),
                             FlowStatus::ContinueToSend,
@@ -587,9 +554,9 @@ impl<'t, T: Transport> IsoTpLink<'t, T> {
                         ),
                     )?;
                 }
-                Ok(FunctionalStep::Pending)
+                Ok(ReassemblyStep::Pending)
             }
-            Pdu::FlowControl { .. } => Ok(FunctionalStep::Pending),
+            Pdu::Single(_) | Pdu::FlowControl { .. } => Ok(ReassemblyStep::Pending),
         }
     }
 

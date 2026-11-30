@@ -14,11 +14,12 @@
 //! transmit and verifies and strips it on receive. The `Bus` the link is given carries
 //! that flag, so the link and the connected bus cannot disagree.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use opencardev_core::{Bus, CoreError, Frame, Framing, Transport, TransportReason};
+use opencardev_core::{Bus, CoreError, Frame, Transport};
 
 use crate::MessageLink;
+use crate::message::{AdapterFramedLink, receive_reply, require_adapter_framed};
 
 /// Largest data field a length-coded message carries: the length byte (clause 4.1.4).
 pub const MAX_DATA: usize = 255;
@@ -239,23 +240,13 @@ impl<'t, T: Transport> KLineLink<'t, T> {
                 });
             }
         };
-        if addressing.tester == addressing.ecu {
-            return Err(CoreError::InvalidArgument {
-                what: "tester and ECU addresses must differ",
-            });
-        }
-        let capabilities = transport.capabilities();
-        capabilities.check(bus)?;
-        let framing = capabilities
-            .buses
-            .iter()
-            .find(|capability| capability.kind == bus.kind())
-            .map(|capability| capability.framing);
-        if framing != Some(Framing::AdapterFramed) {
-            return Err(CoreError::Unsupported {
-                capability: "adapter-framed K-Line messages",
-            });
-        }
+        require_adapter_framed(
+            transport,
+            bus,
+            addressing.tester,
+            addressing.ecu,
+            "adapter-framed K-Line messages",
+        )?;
         Ok(Self {
             transport,
             dialect,
@@ -294,27 +285,7 @@ impl<'t, T: Transport> KLineLink<'t, T> {
     /// other addresses, and (with checksum disabled) frames with a bad checksum are
     /// skipped.
     pub fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, CoreError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let now = Instant::now();
-            if now >= deadline {
-                return Ok(None);
-            }
-            let Some(frame) = self.transport.receive(deadline - now)? else {
-                return Ok(None);
-            };
-            if frame.error_indication || frame.buffer_overflow {
-                return Err(CoreError::Transport {
-                    reason: TransportReason::Other,
-                });
-            }
-            if frame.echo {
-                continue;
-            }
-            if let Some(data) = self.accept(&frame)? {
-                return Ok(Some(data));
-            }
-        }
+        receive_reply(self, timeout)
     }
 
     /// The data field of a reply from the ECU, or `None` for a frame that is not one.
@@ -348,6 +319,18 @@ impl<'t, T: Transport> KLineLink<'t, T> {
     }
 }
 
+impl<T: Transport> AdapterFramedLink for KLineLink<'_, T> {
+    type Bus = T;
+
+    fn transport(&mut self) -> &mut T {
+        self.transport
+    }
+
+    fn accept(&self, frame: &Frame) -> Result<Option<Vec<u8>>, CoreError> {
+        KLineLink::accept(self, frame)
+    }
+}
+
 impl<T: Transport> MessageLink for KLineLink<'_, T> {
     fn send(&mut self, payload: &[u8]) -> Result<(), CoreError> {
         KLineLink::send(self, payload)
@@ -362,7 +345,9 @@ impl<T: Transport> MessageLink for KLineLink<'_, T> {
 mod tests {
     use std::collections::VecDeque;
 
-    use opencardev_core::{BitRates, BusCapability, BusKind, Capabilities, KLines, KwpInit};
+    use opencardev_core::{
+        BitRates, BusCapability, BusKind, Capabilities, Framing, KLines, KwpInit, TransportReason,
+    };
 
     use super::*;
 

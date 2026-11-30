@@ -48,8 +48,7 @@ pub const MAX_READ_TIMEOUT_MS: u32 = 30_000;
 /// The highest 11-bit CAN ID.
 const MAX_STANDARD_ID: u32 = 0x7FF;
 
-/// Drain reads and their wait, used to drop a late reply before the next request.
-const DRAIN_READS: usize = 64;
+/// How long each drain read waits, used to drop a late reply before the next request.
 const DRAIN_WAIT_MS: u32 = 20;
 
 /// Set while a J2534 session is open. The adapter has one link, so a second call must
@@ -210,26 +209,21 @@ impl Transport for PipeTransport {
                 Header::Bad => return Ok(std::mem::take(&mut *buffer)),
                 _ => {}
             }
-            let now = Instant::now();
-            if now >= deadline {
+            // A failed read, or a drop (a frame may be partial), fails the exchange.
+            let chunk = match elm327::read_chunk(self.pipe.as_ref(), deadline) {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    buffer.clear();
+                    return Err(self.shared.fail(error));
+                }
+            };
+            let elm327::Chunk::Bytes(received) = chunk else {
                 return if buffer.is_empty() {
                     Err(TransportError::Timeout)
                 } else {
                     Ok(std::mem::take(&mut *buffer))
                 };
-            }
-            let remaining = u32::try_from((deadline - now).as_millis()).unwrap_or(u32::MAX);
-            let received = self
-                .pipe
-                .read(remaining)
-                .map_err(|error| self.shared.fail(error.into()))?;
-            // A drop means a frame may be partial, so the exchange fails.
-            if self.pipe.take_dropped_bytes() > 0 {
-                buffer.clear();
-                return Err(self.shared.fail(CoreError::Transport {
-                    reason: TransportReason::Other,
-                }));
-            }
+            };
             if let Some(bytes) = received {
                 buffer.extend_from_slice(&bytes);
             }
@@ -351,8 +345,9 @@ fn run(
 impl Exchange {
     fn call(&mut self, request: &Request, wait: Duration) -> Result<Response, CoreError> {
         check_allowed(request)?;
-        let wait_ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
-        self.shared.wait_ms.store(wait_ms, Ordering::SeqCst);
+        self.shared
+            .wait_ms
+            .store(elm327::pipe_millis(wait), Ordering::SeqCst);
         self.link
             .call(request)
             .map_err(|error| core_error(&self.shared, error))
@@ -429,12 +424,7 @@ impl Exchange {
 
     fn discard_pending(&mut self) {
         lock(&self.shared.buffer).clear();
-        for _ in 0..DRAIN_READS {
-            if !matches!(self.pipe.read(DRAIN_WAIT_MS), Ok(Some(_))) {
-                break;
-            }
-        }
-        let _ = self.pipe.take_dropped_bytes();
+        elm327::drain_pipe(self.pipe.as_ref(), DRAIN_WAIT_MS);
     }
 }
 

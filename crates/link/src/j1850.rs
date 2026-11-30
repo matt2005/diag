@@ -12,11 +12,12 @@
 //! header and data. The CRC functions here are for a transport that does not frame the
 //! bus itself.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use opencardev_core::{Bus, CoreError, Frame, Framing, Transport, TransportReason};
+use opencardev_core::{Bus, CoreError, Frame, Transport};
 
 use crate::MessageLink;
+use crate::message::{AdapterFramedLink, receive_reply, require_adapter_framed};
 
 /// Bytes in the three-byte header.
 pub const HEADER_LEN: usize = 3;
@@ -178,23 +179,13 @@ impl<'t, T: Transport> J1850Link<'t, T> {
                 });
             }
         };
-        if addressing.tester == addressing.ecu {
-            return Err(CoreError::InvalidArgument {
-                what: "tester and ECU addresses must differ",
-            });
-        }
-        let capabilities = transport.capabilities();
-        capabilities.check(bus)?;
-        let framing = capabilities
-            .buses
-            .iter()
-            .find(|capability| capability.kind == bus.kind())
-            .map(|capability| capability.framing);
-        if framing != Some(Framing::AdapterFramed) {
-            return Err(CoreError::Unsupported {
-                capability: "adapter-framed J1850 messages",
-            });
-        }
+        require_adapter_framed(
+            transport,
+            bus,
+            addressing.tester,
+            addressing.ecu,
+            "adapter-framed J1850 messages",
+        )?;
         Ok(Self {
             transport,
             addressing,
@@ -224,27 +215,7 @@ impl<'t, T: Transport> J1850Link<'t, T> {
     /// returns a transport error. Echoes of our own frames and frames for other
     /// addresses are skipped. The adapter has already dropped frames with a bad CRC.
     pub fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, CoreError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let now = Instant::now();
-            if now >= deadline {
-                return Ok(None);
-            }
-            let Some(frame) = self.transport.receive(deadline - now)? else {
-                return Ok(None);
-            };
-            if frame.error_indication || frame.buffer_overflow {
-                return Err(CoreError::Transport {
-                    reason: TransportReason::Other,
-                });
-            }
-            if frame.echo {
-                continue;
-            }
-            if let Some(data) = self.accept(&frame)? {
-                return Ok(Some(data));
-            }
-        }
+        receive_reply(self, timeout)
     }
 
     /// The data field of a reply from the ECU, or `None` for a frame that is not one.
@@ -266,6 +237,18 @@ impl<'t, T: Transport> J1850Link<'t, T> {
     }
 }
 
+impl<T: Transport> AdapterFramedLink for J1850Link<'_, T> {
+    type Bus = T;
+
+    fn transport(&mut self) -> &mut T {
+        self.transport
+    }
+
+    fn accept(&self, frame: &Frame) -> Result<Option<Vec<u8>>, CoreError> {
+        J1850Link::accept(self, frame)
+    }
+}
+
 impl<T: Transport> MessageLink for J1850Link<'_, T> {
     fn send(&mut self, payload: &[u8]) -> Result<(), CoreError> {
         J1850Link::send(self, payload)
@@ -280,7 +263,9 @@ impl<T: Transport> MessageLink for J1850Link<'_, T> {
 mod tests {
     use std::collections::VecDeque;
 
-    use opencardev_core::{BitRates, BusCapability, BusKind, Capabilities};
+    use opencardev_core::{
+        BitRates, BusCapability, BusKind, Capabilities, Framing, TransportReason,
+    };
 
     use super::*;
 
