@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.elm327ReadDid
+import uniffi.opencardev_ffi.describeReadDid
+import uniffi.opencardev_ffi.didResultLines
+import uniffi.opencardev_ffi.didTitle
+import uniffi.opencardev_ffi.parseCanId11bit
+import uniffi.opencardev_ffi.parseDid
 
 /** One data identifier read, kept apart from the scan and the adapter test. */
 sealed interface ReadDidUiState {
@@ -25,19 +31,12 @@ sealed interface ReadDidUiState {
     data class NotRun(val message: String) : ReadDidUiState
 }
 
-/** Hex bytes separated by spaces, for example "AB 01". */
-fun hexBytes(data: ByteArray): String = data.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
-
-/** The bytes as text if every byte is printable ASCII (0x20 to 0x7E), otherwise null. */
-fun printableAscii(data: ByteArray): String? =
-    if (data.all { (it.toInt() and 0xFF) in 0x20..0x7E }) String(data, Charsets.US_ASCII) else null
-
 /**
  * Reads one DID (service 0x22 only). Blocks, so call it only from the scan worker thread
  * (OD-A7). Failures use the same mapping and text as the adapter test.
  */
 fun readDid(pipe: BytePipe, requestId: Int, responseId: Int, did: Int): ReadDidUiState =
-    scanCall({ ReadDidUiState.NotRun(failureLine(it)) }) {
+    scanCall({ ReadDidUiState.NotRun(it) }) {
         ReadDidUiState.Done(
             requestId,
             responseId,
@@ -62,16 +61,19 @@ fun ReadDidSection(
     var didText by remember { mutableStateOf("F190") }
     var confirming by remember { mutableStateOf(false) }
 
-    val requestId = parseCanId(requestText)
-    val responseId = parseCanId(responseText)
-    val did = parseDid(didText)
+    val request = parsed { parseCanId11bit(requestText, "request ID").toInt() }
+    val response = parsed { parseCanId11bit(responseText, "reply ID").toInt() }
+    val didField = parsed { parseDid(didText, "DID").toInt() }
+    val requestId = request.valueOrNull()
+    val responseId = response.valueOrNull()
+    val did = didField.valueOrNull()
     val valid = requestId != null && responseId != null && did != null
 
     Column(modifier = modifier) {
         Text("Read data identifier", style = MaterialTheme.typography.titleMedium)
-        IdField("Request ID (11-bit hex)", requestText, requestId == null, "Enter 3 hex digits, 000 to 7FF") { requestText = it }
-        IdField("Reply ID (11-bit hex)", responseText, responseId == null, "Enter 3 hex digits, 000 to 7FF") { responseText = it }
-        IdField("DID (hex)", didText, did == null, "Enter 1 to 4 hex digits") { didText = it }
+        IdField("Request ID (11-bit hex)", requestText, request.errorOrNull()) { requestText = it }
+        IdField("Reply ID (11-bit hex)", responseText, response.errorOrNull()) { responseText = it }
+        IdField("DID (hex)", didText, didField.errorOrNull()) { didText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != ReadDidUiState.Running,
@@ -92,7 +94,7 @@ fun ReadDidSection(
     if (confirming && requestId != null && responseId != null && did != null) {
         ConfirmSend(
             title = "Send read?",
-            text = describeRequest(requestId, responseId, did),
+            text = describeReadDid(requestId.toUInt(), responseId.toUInt(), did.toUShort()),
             confirmLabel = "Send read",
             onConfirm = { onRead(requestId, responseId, did) },
             onDismiss = { confirming = false },
@@ -102,9 +104,7 @@ fun ReadDidSection(
 
 @Composable
 private fun ReadDidResultCard(done: ReadDidUiState.Done) {
-    ResultBox("DID %04X from ECU %03X".format(done.did, done.requestId)) {
-        Text("${done.data.size} bytes")
-        Text("Hex: ${hexBytes(done.data)}")
-        Text("ASCII: ${printableAscii(done.data) ?: "not printable"}")
+    ResultBox(didTitle(done.did.toUShort(), done.requestId.toUInt())) {
+        didResultLines(done.data).forEach { Text(it) }
     }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Who is behind the driver: the parse of the PassThruReadVersion strings.
 //!
 //! The OpenDIAG firmware answers the version request with
@@ -26,7 +27,7 @@ use crate::j2534::Version;
 pub const PROFILE_WIRE_REVISION: u32 = 3;
 
 /// The only API version the transport speaks (OD-5).
-const API_VERSION: &str = "05.00";
+pub const API_VERSION: &str = "05.00";
 
 /// Both the firmware text and the DLL text start with this name, space included,
 /// so `OpenDIAGX` or `Not OpenDIAG` do not match.

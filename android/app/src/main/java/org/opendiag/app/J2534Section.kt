@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,10 @@ import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.J2534Message
 import uniffi.opencardev_android.j2534ReadMessages
+import uniffi.opencardev_ffi.describeJ2534Message
+import uniffi.opencardev_ffi.describeJ2534Read
+import uniffi.opencardev_ffi.parseCanId11bit
+import uniffi.opencardev_ffi.parseTimeoutMs
 
 /** One listen-only J2534 read, kept apart from the scan, the adapter test and the DID read. */
 sealed interface J2534UiState {
@@ -31,7 +36,7 @@ sealed interface J2534UiState {
  * (OD-A7). Failures use the same mapping and text as the adapter test.
  */
 fun readJ2534(pipe: BytePipe, requestId: Int, responseId: Int, timeoutMs: Int): J2534UiState =
-    scanCall({ J2534UiState.NotRun(failureLine(it)) }) {
+    scanCall({ J2534UiState.NotRun(it) }) {
         J2534UiState.Done(j2534ReadMessages(pipe, requestId.toUInt(), responseId.toUInt(), timeoutMs.toUInt()))
     }
 
@@ -51,16 +56,19 @@ fun J2534Section(
     var timeoutText by remember { mutableStateOf("2000") }
     var confirming by remember { mutableStateOf(false) }
 
-    val requestId = parseCanId(requestText)
-    val responseId = parseCanId(responseText)
-    val timeoutMs = parseTimeoutMs(timeoutText)
+    val request = parsed { parseCanId11bit(requestText, "request ID").toInt() }
+    val response = parsed { parseCanId11bit(responseText, "reply ID").toInt() }
+    val timeout = parsed { parseTimeoutMs(timeoutText, "timeout").toInt() }
+    val requestId = request.valueOrNull()
+    val responseId = response.valueOrNull()
+    val timeoutMs = timeout.valueOrNull()
     val valid = requestId != null && responseId != null && timeoutMs != null
 
     Column(modifier = modifier) {
         Text("J2534 read", style = MaterialTheme.typography.titleMedium)
-        IdField("Request ID (11-bit hex)", requestText, requestId == null, "Enter 3 hex digits, 000 to 7FF") { requestText = it }
-        IdField("Reply ID (11-bit hex)", responseText, responseId == null, "Enter 3 hex digits, 000 to 7FF") { responseText = it }
-        IdField("Timeout (ms)", timeoutText, timeoutMs == null, "Enter a whole number, 1 to 30000") { timeoutText = it }
+        IdField("Request ID (11-bit hex)", requestText, request.errorOrNull()) { requestText = it }
+        IdField("Reply ID (11-bit hex)", responseText, response.errorOrNull()) { responseText = it }
+        IdField("Timeout (ms)", timeoutText, timeout.errorOrNull()) { timeoutText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != J2534UiState.Running,
@@ -81,7 +89,7 @@ fun J2534Section(
     if (confirming && requestId != null && responseId != null && timeoutMs != null) {
         ConfirmSend(
             title = "Send read?",
-            text = describeJ2534Read(requestId, responseId, timeoutMs),
+            text = describeJ2534Read(requestId.toUInt(), responseId.toUInt(), timeoutMs.toUInt()),
             confirmLabel = "Send read",
             onConfirm = { onRead(requestId, responseId, timeoutMs) },
             onDismiss = { confirming = false },
@@ -93,7 +101,7 @@ fun J2534Section(
 private fun J2534ResultCard(done: J2534UiState.Done) {
     ResultBox("${done.messages.size} messages") {
         for (message in done.messages) {
-            Text("%03X: %s".format(message.id.toInt(), hexBytes(message.data)))
+            Text(describeJ2534Message(message.id, message.data))
         }
     }
 }

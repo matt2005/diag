@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import java.io.IOException
@@ -6,9 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
-import uniffi.opencardev_android.PipeException
 
 /** Fake port, no real USB. Simulated evidence only. */
 class UsbSerialPipeTest {
@@ -76,21 +75,13 @@ class UsbSerialPipeTest {
         val link = FakeLink().apply { failReads = true }
         val p = pipe(link)
         assertFalse(p.pumpOnce())
-        try {
-            p.read(1u)
-            fail("read after port failure")
-        } catch (_: PipeException.Disconnected) {
-        }
+        assertDisconnected("read after port failure") { p.read(1u) }
     }
 
     @Test
     fun aFailedWriteIsDisconnected() {
         val link = FakeLink().apply { failWrites = true }
-        try {
-            pipe(link).write(byteArrayOf(1))
-            fail("write on failed port")
-        } catch (_: PipeException.Disconnected) {
-        }
+        assertDisconnected("write on failed port") { pipe(link).write(byteArrayOf(1)) }
     }
 
     @Test
@@ -100,11 +91,7 @@ class UsbSerialPipeTest {
         p.close()
         assertTrue(link.closed)
         assertFalse(p.pumpOnce())
-        try {
-            p.read(1u)
-            fail("read after close")
-        } catch (_: PipeException.Disconnected) {
-        }
+        assertDisconnected("read after close") { p.read(1u) }
     }
 
     @Test

@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>OpenCarDev-Diag</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="banner">Read-only. This window reads from an adapter and never changes anything on a vehicle.</header>
+
+  <main>
+    <section>
+      <h2>Adapter</h2>
+      <div class="row">
+        <label><input type="radio" name="transport" value="j2534" checked> J2534 driver</label>
+        <label><input type="radio" name="transport" value="elm327"> ELM327 serial</label>
+      </div>
+      <div class="row">
+        <label>Found adapters <select id="choice" disabled></select></label>
+        <button id="list-adapters" type="button">Refresh list</button>
+      </div>
+      <div id="j2534-fields" class="row">
+        <label>Driver path <input id="driver" type="text" size="44" spellcheck="false"></label>
+        <label>Device name <input id="device" type="text" size="20" spellcheck="false"></label>
+      </div>
+      <div id="elm327-fields" class="row" hidden>
+        <label>Serial port (empty: the OpenDIAG port) <input id="port" type="text" size="20" spellcheck="false"></label>
+      </div>
+      <div class="row">
+        <button id="adapter-info" type="button">Adapter info</button>
+        <button id="read-voltage" type="button">Read voltage</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Read a data identifier (DID)</h2>
+      <div class="row">
+        <label>Request ID <input id="request-id" type="text" size="10" spellcheck="false"></label>
+        <label>Reply ID <input id="response-id" type="text" size="10" spellcheck="false"></label>
+        <label>DID <input id="did" type="text" size="8" spellcheck="false"></label>
+        <button id="plan-read" type="button">Review read</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Trouble codes</h2>
+      <p class="hint">Needs the ELM327 serial adapter. Reads only; codes are never cleared.</p>
+      <div class="row">
+        <label>List
+          <select id="dtc-list">
+            <option value="stored">Stored</option>
+            <option value="pending">Pending</option>
+            <option value="permanent">Permanent</option>
+          </select>
+        </label>
+        <button id="plan-dtcs" type="button" data-needs="elm327">Review read</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Current data</h2>
+      <p class="hint">Needs the ELM327 serial adapter. Reads OBD mode 01 only.</p>
+      <div class="row">
+        <button id="plan-current" type="button" data-needs="elm327">Review read</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Find ECUs</h2>
+      <p class="hint">Needs the ELM327 serial adapter. Sends only TesterPresent to each pair.</p>
+      <div class="row">
+        <label>ECU pairs (REQUEST:REPLY) <input id="find-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
+        <button id="plan-find" type="button" data-needs="elm327">Review find</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Scan</h2>
+      <p class="hint">Needs the J2534 driver. Sends only TesterPresent to each pair.</p>
+      <div class="row">
+        <label>ECU pairs (REQUEST:REPLY) <input id="scan-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
+        <button id="plan-scan" type="button" data-needs="j2534">Review scan</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Terminal</h2>
+      <p class="hint">Needs the ELM327 serial adapter.</p>
+      <div class="row">
+        <label>Command <input id="terminal-command" type="text" size="30" spellcheck="false" autocomplete="off"></label>
+        <button id="plan-terminal" type="button" data-needs="elm327">Review send</button>
+      </div>
+      <div id="terminal-refusal" class="refusal"></div>
+      <p id="terminal-notice" class="hint"></p>
+    </section>
+
+    <section>
+      <h2>Output</h2>
+      <div id="status" role="status"></div>
+      <h3 id="output-title"></h3>
+      <pre id="output"></pre>
+    </section>
+  </main>
+
+  <dialog id="confirm">
+    <h2>Confirm the read</h2>
+    <pre id="confirm-lines"></pre>
+    <p id="confirm-expiry"></p>
+    <div class="row">
+      <button id="confirm-run" type="button">Confirm</button>
+      <button id="confirm-cancel" type="button">Cancel</button>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

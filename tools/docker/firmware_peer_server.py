@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 # Serves the firmware J2534 core (libj2534_contract_firmware.so) over TCP on 127.0.0.1,
 # using the driver tests' firmware_peer.Firmware and mock_peer.Peer wire code.
 # Used by tools/docker/driver-loopback.sh. The firmware core is process-global, so one

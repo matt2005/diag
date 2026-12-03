@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Lists J2534 devices from the registry. Reads only, and loads no driver.
 //!
 //! A J2534-1 driver registers one subkey per device under
@@ -6,9 +7,10 @@
 
 use std::io::Write;
 
-use opencardev_transports::elm327::{
-    Elm327Port, OPENDIAG_USB_PID, OPENDIAG_USB_VID, PortRole, list_elm327_ports,
-};
+pub use opencardev_transports::elm327::{Elm327Port, PortRole};
+use opencardev_transports::elm327::{OPENDIAG_USB_PID, OPENDIAG_USB_VID, list_elm327_ports};
+/// The one J2534 API version the OpenDIAG transport speaks (OD-5); the identity gate refuses any other.
+pub use opencardev_transports::opendiag_fw::API_VERSION;
 
 use crate::confirm::output_failure;
 use crate::error::Failure;
@@ -55,9 +57,20 @@ pub fn render_elm327(ports: &[Elm327Port], out: &mut dyn Write) -> Result<(), Fa
     .map_err(output_failure)
 }
 
+/// Which registry view a J2534 driver registered in. A 32-bit driver registers in the 32-bit
+/// view (AD-11); a 64-bit driver registers natively, which a 64-bit program reads as the 64-bit
+/// view. On 32-bit Windows there is one view, and both names read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistryView {
+    Bits32,
+    Bits64,
+}
+
 /// One device key found under a PassThruSupport version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Adapter {
+    /// The registry view the key was read from.
+    pub view: RegistryView,
     /// `04.04` or `05.00`.
     pub version: &'static str,
     /// The device subkey name.
@@ -68,21 +81,53 @@ pub struct Adapter {
     pub function_library: Option<String>,
 }
 
-/// Lists the devices, or says why the platform cannot.
+/// What the failure says when the platform cannot enumerate. Each frontend adds the way round it
+/// that fits it (the CLI names `--driver`).
+pub const UNSUPPORTED_REASON: &str = "adapter enumeration reads the Windows PassThruSupport registry keys and is not supported on this platform";
+
+/// Lists the devices in the 32-bit registry view, as the CLI does, or says why the platform
+/// cannot.
 pub fn list() -> Result<Vec<Adapter>, Failure> {
-    platform::list()
+    list_in(&[RegistryView::Bits32]).map_err(|failure| match failure {
+        Failure::Unsupported(text) if text == UNSUPPORTED_REASON => Failure::Unsupported(format!(
+            "{text}; pass the driver path with --driver instead"
+        )),
+        other => other,
+    })
 }
 
-/// Prints the list. Each line gives the subkey name, which is the `--device` candidate,
+/// Lists the devices in each of `views`, in that order, or says why the platform cannot
+/// (`UNSUPPORTED_REASON`, with no way round attached). A key that reads the same in two views
+/// (32-bit Windows has one) is listed once.
+pub fn list_in(views: &[RegistryView]) -> Result<Vec<Adapter>, Failure> {
+    platform::list_in(views)
+}
+
+/// Prints the list. Each entry gives the registry subkey name and, under it, the `Name` value,
+/// which is what `--device` takes (the driver matches `J2534-1:` plus its name, not the subkey),
 /// and the library the driver registered.
 pub fn render(adapters: &[Adapter], out: &mut dyn Write) -> Result<(), Failure> {
     if adapters.is_empty() {
         writeln!(out, "No J2534 devices are registered.").map_err(output_failure)?;
         return Ok(());
     }
+    // The view is named only when the list holds a 64-bit entry, so the CLI, which reads the
+    // 32-bit view alone, prints what it always did.
+    let name_views = adapters
+        .iter()
+        .any(|adapter| adapter.view == RegistryView::Bits64);
     for adapter in adapters {
-        writeln!(out, "PassThruSupport.{}  {}", adapter.version, adapter.key)
-            .map_err(output_failure)?;
+        let view = match (name_views, adapter.view) {
+            (false, _) => "",
+            (true, RegistryView::Bits32) => "  [32-bit registry view]",
+            (true, RegistryView::Bits64) => "  [64-bit registry view]",
+        };
+        writeln!(
+            out,
+            "PassThruSupport.{}  {}{view}",
+            adapter.version, adapter.key
+        )
+        .map_err(output_failure)?;
         if let Some(name) = &adapter.name {
             writeln!(out, "    Name:             {name}").map_err(output_failure)?;
         }
@@ -94,20 +139,21 @@ pub fn render(adapters: &[Adapter], out: &mut dyn Write) -> Result<(), Failure> 
         out,
         "Enumeration reads the registry only. No driver was loaded."
     )
+    .map_err(output_failure)?;
+    writeln!(
+        out,
+        "Pass the Name value, not the key, as --device (and FunctionLibrary as --driver)."
+    )
     .map_err(output_failure)
 }
 
 #[cfg(not(windows))]
 mod platform {
-    use super::Adapter;
+    use super::{Adapter, RegistryView, UNSUPPORTED_REASON};
     use crate::error::Failure;
 
-    pub fn list() -> Result<Vec<Adapter>, Failure> {
-        Err(Failure::Unsupported(
-            "adapter enumeration reads the Windows PassThruSupport registry keys and is not \
-             supported on this platform; pass the driver path with --driver instead"
-                .to_owned(),
-        ))
+    pub fn list_in(_views: &[RegistryView]) -> Result<Vec<Adapter>, Failure> {
+        Err(Failure::Unsupported(UNSUPPORTED_REASON.to_owned()))
     }
 }
 
@@ -116,15 +162,17 @@ mod platform {
     use std::ffi::c_void;
     use std::ptr;
 
-    use super::Adapter;
+    use super::{Adapter, RegistryView};
     use crate::error::Failure;
 
     type Hkey = *mut c_void;
     type Lstatus = i32;
 
     const KEY_READ: u32 = 0x0002_0019;
-    /// Read the 32-bit registry view, where J2534 drivers register (AD-11).
+    /// Read the 32-bit registry view, where 32-bit J2534 drivers register (AD-11).
     const KEY_WOW64_32KEY: u32 = 0x0200;
+    /// Read the 64-bit registry view, where a 64-bit driver registers.
+    const KEY_WOW64_64KEY: u32 = 0x0100;
     const ERROR_SUCCESS: Lstatus = 0;
     const ERROR_FILE_NOT_FOUND: Lstatus = 2;
     const ERROR_NO_MORE_ITEMS: Lstatus = 259;
@@ -192,8 +240,16 @@ mod platform {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// Opens `path` under `parent` for reading. `Ok(None)` when the key does not exist.
-    fn open_key(parent: Hkey, path: &str) -> Result<Option<Key>, Failure> {
+    fn view_flag(view: RegistryView) -> u32 {
+        match view {
+            RegistryView::Bits32 => KEY_WOW64_32KEY,
+            RegistryView::Bits64 => KEY_WOW64_64KEY,
+        }
+    }
+
+    /// Opens `path` under `parent` for reading in `view`. `Ok(None)` when the key does not
+    /// exist. Keys under an opened key are read in the same view.
+    fn open_key(parent: Hkey, path: &str, view: RegistryView) -> Result<Option<Key>, Failure> {
         let path = wide(path);
         let mut handle: Hkey = ptr::null_mut();
         // SAFETY: `path` is NUL-terminated and lives across the call. `handle` is a
@@ -203,7 +259,7 @@ mod platform {
                 parent,
                 path.as_ptr(),
                 0,
-                KEY_READ | KEY_WOW64_32KEY,
+                KEY_READ | view_flag(view),
                 &mut handle,
             )
         };
@@ -294,23 +350,35 @@ mod platform {
         Some(String::from_utf16_lossy(&text[..end]))
     }
 
-    pub fn list() -> Result<Vec<Adapter>, Failure> {
-        let mut adapters = Vec::new();
-        for version in VERSIONS {
-            let path = format!("SOFTWARE\\PassThruSupport.{version}");
-            let Some(root) = open_key(local_machine(), &path)? else {
-                continue;
-            };
-            for key in subkey_names(&root)? {
-                let Some(device) = open_key(root.0, &key)? else {
+    pub fn list_in(views: &[RegistryView]) -> Result<Vec<Adapter>, Failure> {
+        let mut adapters: Vec<Adapter> = Vec::new();
+        for &view in views {
+            for version in VERSIONS {
+                let path = format!("SOFTWARE\\PassThruSupport.{version}");
+                let Some(root) = open_key(local_machine(), &path, view)? else {
                     continue;
                 };
-                adapters.push(Adapter {
-                    version,
-                    name: string_value(&device, "Name"),
-                    function_library: string_value(&device, "FunctionLibrary"),
-                    key,
-                });
+                for key in subkey_names(&root)? {
+                    let Some(device) = open_key(root.0, &key, view)? else {
+                        continue;
+                    };
+                    let adapter = Adapter {
+                        view,
+                        version,
+                        name: string_value(&device, "Name"),
+                        function_library: string_value(&device, "FunctionLibrary"),
+                        key,
+                    };
+                    // 32-bit Windows has one view, so both names read the same keys.
+                    let seen = adapters.iter().any(|known| {
+                        known.version == adapter.version
+                            && known.key == adapter.key
+                            && known.function_library == adapter.function_library
+                    });
+                    if !seen {
+                        adapters.push(adapter);
+                    }
+                }
             }
         }
         Ok(adapters)
@@ -334,6 +402,7 @@ mod tests {
     #[test]
     fn render_names_the_key_and_the_registered_library() {
         let adapters = vec![Adapter {
+            view: RegistryView::Bits32,
             version: "05.00",
             key: "OpenDIAG - OpenDIAG".to_owned(),
             name: Some("OpenDIAG".to_owned()),
@@ -353,6 +422,54 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("No driver was loaded"), "{text}");
+        // The key is not what the driver matches: the hint points at the Name line.
+        assert!(
+            text.contains("Pass the Name value, not the key, as --device"),
+            "{text}"
+        );
+    }
+
+    /// SIMULATED. The view is named only when the list holds a 64-bit entry, so the CLI's
+    /// output (32-bit view only) is unchanged and the GUI can tell a 32-bit driver, which an
+    /// x64 program cannot load, from a 64-bit one.
+    #[test]
+    fn render_names_the_registry_view_only_when_a_64_bit_entry_is_listed() {
+        let entry = |view, library: &str| Adapter {
+            view,
+            version: "05.00",
+            key: "OpenDIAG - OpenDIAG".to_owned(),
+            name: None,
+            function_library: Some(library.to_owned()),
+        };
+        let text = |adapters: &[Adapter]| {
+            let mut out: Vec<u8> = Vec::new();
+            render(adapters, &mut out).expect("render");
+            String::from_utf8(out).expect("utf-8")
+        };
+
+        let only_32 = text(&[entry(RegistryView::Bits32, "C:/OpenDIAG/opendiag32.dll")]);
+        assert!(!only_32.contains("registry view"), "{only_32}");
+
+        let both = text(&[
+            entry(RegistryView::Bits32, "C:/OpenDIAG/opendiag32.dll"),
+            entry(RegistryView::Bits64, "C:/OpenDIAG/opendiag64.dll"),
+        ]);
+        assert!(
+            both.contains("OpenDIAG - OpenDIAG  [32-bit registry view]"),
+            "{both}"
+        );
+        assert!(
+            both.contains("OpenDIAG - OpenDIAG  [64-bit registry view]"),
+            "{both}"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn listing_in_any_view_is_refused_off_windows_with_no_cli_hint() {
+        let failure = list_in(&[RegistryView::Bits32, RegistryView::Bits64]).expect_err("refused");
+        assert_eq!(failure, Failure::Unsupported(UNSUPPORTED_REASON.to_owned()));
+        assert!(!failure.to_string().contains("--driver"), "{failure}");
     }
 
     #[test]

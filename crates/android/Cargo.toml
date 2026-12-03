@@ -15,6 +15,7 @@ opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
 opencardev-elm327 = { path = "../elm327" }
 opencardev-services = { path = "../services" }
+opencardev-present = { path = "../present" }
 opencardev-ffi = { path = "../ffi" }
 opencardev-j2534-wire = { path = "../j2534-wire" }
 uniffi = "0.32.0"

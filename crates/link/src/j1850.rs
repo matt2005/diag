@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! SAE J1850 VPW and PWM message framing (SAE J1850 clause 4 header, CRC of clause 5.4.1).
 //!
 //! A frame is a three-byte header (priority and type, target, source), a data field of

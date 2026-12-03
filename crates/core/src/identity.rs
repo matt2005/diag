@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! ECU identity for write preflight (AD-5, Phase 7).
 //!
 //! The layout follows PSA-RE's `ecu.yml` files, without their data: an ECU model

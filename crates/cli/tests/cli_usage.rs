@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The built `opencardev` binary's help, version, and usage-error behaviour. Host only and
 //! simulated: no driver is loaded, no adapter or vehicle is involved. The one test that names
 //! a driver path names a file that does not exist, so the load fails before anything opens.

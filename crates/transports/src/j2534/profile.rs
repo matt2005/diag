@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The bus modes the OpenDIAG adapter accepts, as declared capabilities (AD-7).
 //!
 //! Source: `opendiag-firmware/main/j2534.c`, `connect_channel` and

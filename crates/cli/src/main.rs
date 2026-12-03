@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The `opencardev` command-line frontend.
 //!
 //! Parses arguments, loads the J2534 library named by `--driver` (or opens the serial
@@ -5,24 +6,17 @@
 //! a driver or opens a port. The command logic in
 //! `commands` is generic over the core `Transport` port (AD-2).
 
-mod adapters;
 mod args;
-mod commands;
-mod confirm;
-mod error;
 
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
+use opencardev_commands::{
+    Confirm, Failure, adapters, open_elm327, open_transport, ops, output_failure,
+};
 use opencardev_services::exchange::Timing;
-use opencardev_transports::elm327::{self, Elm327Transport, SerialStream};
-use opencardev_transports::j2534::{J2534Transport, Library};
-use opencardev_transports::opendiag_fw;
 
-use args::{Command, DriverArgs, Elm327Args, USAGE};
-use commands::IdentifiedTransport;
-use confirm::Confirm;
-use error::Failure;
+use args::{Command, USAGE};
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -44,10 +38,10 @@ fn run(command: Command) -> Result<(), Failure> {
     let mut out = stdout.lock();
     match command {
         Command::Version => {
-            writeln!(out, "opencardev {}", env!("CARGO_PKG_VERSION")).map_err(output)?;
+            writeln!(out, "opencardev {}", env!("CARGO_PKG_VERSION")).map_err(output_failure)?;
         }
         Command::Help => {
-            writeln!(out, "{USAGE}").map_err(output)?;
+            writeln!(out, "{USAGE}").map_err(output_failure)?;
         }
         Command::Adapters => {
             let found = adapters::list()?;
@@ -59,70 +53,24 @@ fn run(command: Command) -> Result<(), Failure> {
         }
         Command::Voltage(driver) => {
             let mut transport = open_transport(&driver)?;
-            commands::voltage(&mut transport, &mut out)?;
+            ops::voltage(&mut transport, &mut out)?;
         }
         Command::Elm327Voltage(args) => {
             let (mut transport, adapter) = open_elm327(&args)?;
-            commands::elm327_voltage(&mut transport, &adapter, &mut out)?;
+            ops::elm327_voltage(&mut transport, &adapter, &mut out)?;
         }
         Command::Scan(args) => {
             let transport = open_transport(&args.driver)?;
             let mut confirm = StdinConfirm;
-            commands::scan(transport, &args, Timing::default(), &mut confirm, &mut out)?;
+            ops::scan(transport, &args, Timing::default(), &mut confirm, &mut out)?;
         }
         Command::ReadDid(args) => {
             let transport = open_transport(&args.driver)?;
             let mut confirm = StdinConfirm;
-            commands::read_did(transport, &args, Timing::default(), &mut confirm, &mut out)?;
+            ops::read_did(transport, &args, Timing::default(), &mut confirm, &mut out)?;
         }
     }
     Ok(())
-}
-
-/// Loads the library, opens the device, reads its version (`opendiag_fw::open`) and admits
-/// it only if the identity check passed. This is the only place a driver DLL is loaded.
-///
-/// The device is opened with the empty capability set. Only an identified OpenDIAG
-/// firmware gets the OpenDIAG profile; any other driver keeps the empty set, and the
-/// opener refuses it (`IdentifiedTransport::admit`) before any command runs, so
-/// before any connect or pin read (AD-7, D3). A failed version read fails the command.
-/// The driver finds its adapter through its own config file (`OPENDIAG_DRIVER_CONFIG`),
-/// which this program neither reads nor sets (D5).
-fn open_transport(
-    driver: &DriverArgs,
-) -> Result<IdentifiedTransport<J2534Transport<Library>>, Failure> {
-    let library = Library::load(&driver.driver).map_err(|error| {
-        Failure::Operation(format!("cannot load driver {}: {error}", driver.driver))
-    })?;
-    let (transport, identification) = opendiag_fw::open(library, &driver.device)?;
-    IdentifiedTransport::admit(transport, &identification)
-}
-
-/// Chooses and opens the serial port, and requires `ATI` to answer `ELM327` before the
-/// transport is built (`open_elm327_port` writes nothing else before that check). The
-/// returned text names the port and the `ATI` answer.
-///
-/// A port named with `--port` is taken as given and still has to pass the `ATI` check.
-/// The listing only decides the automatic choice and the refusal text, so when the user
-/// named the port a listing failure is not fatal. Without `--port` it is.
-fn open_elm327(args: &Elm327Args) -> Result<(Elm327Transport<SerialStream>, String), Failure> {
-    let listed = match elm327::list_elm327_ports() {
-        Ok(listed) => listed,
-        Err(_) if args.port.is_some() => Vec::new(),
-        Err(error) => return Err(error.into()),
-    };
-    let selection = elm327::select_port(&listed, args.port.as_deref())?;
-    let port = elm327::open_elm327_port(&selection, &elm327::SerialSettings::default())?;
-    let adapter = format!("{} ({})", port.name, port.version);
-    // The open already sent and checked `ATI`; the transport must not send it again.
-    Ok((
-        Elm327Transport::identified(port.stream, port.version),
-        adapter,
-    ))
-}
-
-fn output(error: io::Error) -> Failure {
-    Failure::Operation(format!("cannot write output: {error}"))
 }
 
 /// Asks on the terminal. Anything other than `y` or `yes` is a no.
@@ -131,7 +79,7 @@ struct StdinConfirm;
 impl Confirm for StdinConfirm {
     fn confirm(&mut self) -> bool {
         let mut stdout = io::stdout();
-        if write!(stdout, "Proceed? [y/N] ")
+        if write!(stdout, "{}", opencardev_present::CONFIRM_PROMPT)
             .and_then(|()| stdout.flush())
             .is_err()
         {
@@ -141,7 +89,7 @@ impl Confirm for StdinConfirm {
         if io::stdin().lock().read_line(&mut line).is_err() {
             return false;
         }
-        matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        opencardev_present::is_yes(&line)
     }
 }
 

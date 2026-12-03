@@ -1,0 +1,22 @@
+[package]
+name = "opencardev-gui"
+description = "The desktop GUI backend: the command allowlist and the plan-then-run rule, with no UI toolkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A leaf: nothing depends on it, and it must not depend on a UI toolkit or a webview
+# (tauri, wry, gtk, egui, slint). The Tauri shell is a separate crate outside this workspace,
+# with its own lockfile, that calls this one; `check-core-deps.sh` enforces both directions.
+# `serde` is only here to hand typed errors and records to the webview.
+[dependencies]
+opencardev-commands = { path = "../commands" }
+opencardev-core = { path = "../core" }
+opencardev-present = { path = "../present" }
+opencardev-services = { path = "../services" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

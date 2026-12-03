@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Phase 10 step 3: `opendiag_fw::open` against the real Linux J2534 driver and a
 //! loopback peer over TCP. EMULATOR evidence: no adapter is touched.
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! CRC-32 as the firmware computes it: IEEE, reflected, polynomial 0xEDB88320,
 //! initial value 0xFFFFFFFF and a final complement.
 

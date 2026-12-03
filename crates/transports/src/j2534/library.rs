@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Loads a J2534-1 05.00 library and calls it through [`Api`].
 //!
 //! This is the only module that calls into a driver. All of the `unsafe` code
@@ -15,8 +16,8 @@ use libloading::Library as Dll;
 use super::api::{Api, ConnectRequest, Iso15765Descriptor, RawMessage, Version};
 use super::constants::{
     CONNECTOR_J1962, DATA_MAX, DESCRIPTION_MAX, ERR_BUFFER_EMPTY, ERR_BUFFER_OVERFLOW, ERR_FAILED,
-    ERR_OPEN_FAILED, ERR_TIMEOUT, IOCTL_FAST_INIT, IOCTL_FIVE_BAUD_INIT, IOCTL_READ_PIN_VOLTAGE,
-    IOCTL_SET_CONFIG, STATUS_NOERROR, Status,
+    ERR_NOT_SUPPORTED, ERR_OPEN_FAILED, ERR_TIMEOUT, IOCTL_FAST_INIT, IOCTL_FIVE_BAUD_INIT,
+    IOCTL_READ_PIN_VOLTAGE, IOCTL_SET_CONFIG, STATUS_NOERROR, Status,
 };
 
 /// The PASSTHRU_MSG layout (§7.2.1). `data_buffer` is application-owned.
@@ -85,6 +86,16 @@ type ChannelFn = unsafe extern "system" fn(u32) -> i32;
 type LogicalConnectFn = unsafe extern "system" fn(u32, u32, u32, *mut c_void, *mut u32) -> i32;
 type ReadMsgsFn = unsafe extern "system" fn(u32, *mut MsgRaw, *mut u32, u32) -> i32;
 type QueueMsgsFn = unsafe extern "system" fn(u32, *mut MsgRaw, *mut u32) -> i32;
+type WriteMsgsFn = unsafe extern "system" fn(u32, *mut MsgRaw, *mut u32, u32) -> i32;
+
+/// How a message is queued: `PassThruQueueMsgs` (05.00), or `PassThruWriteMsgs` (04.04),
+/// which a 04.04 library exports instead. Called with a timeout of 0 it queues and
+/// returns at once, which is what `queue_msgs` means.
+#[derive(Clone, Copy)]
+enum Queue {
+    Queue(QueueMsgsFn),
+    Write(WriteMsgsFn),
+}
 type StartFilterFn = unsafe extern "system" fn(u32, u32, *mut MsgRaw, *mut MsgRaw, *mut u32) -> i32;
 type StopFilterFn = unsafe extern "system" fn(u32, u32) -> i32;
 type IoctlFn = unsafe extern "system" fn(u32, u32, *mut c_void, *mut c_void) -> i32;
@@ -99,10 +110,12 @@ pub struct Library {
     read_version: ReadVersionFn,
     connect: ConnectFn,
     disconnect: ChannelFn,
-    logical_connect: LogicalConnectFn,
-    logical_disconnect: ChannelFn,
+    // Absent from a 04.04 library (logical channels are 05.00 only): the call then answers
+    // ERR_NOT_SUPPORTED instead of the whole library failing to load.
+    logical_connect: Option<LogicalConnectFn>,
+    logical_disconnect: Option<ChannelFn>,
     read_msgs: ReadMsgsFn,
-    queue_msgs: QueueMsgsFn,
+    queue_msgs: Queue,
     start_filter: StartFilterFn,
     stop_filter: StopFilterFn,
     ioctl: IoctlFn,
@@ -188,10 +201,13 @@ impl Library {
             read_version: symbol(&dll, b"PassThruReadVersion\0")?,
             connect: symbol(&dll, b"PassThruConnect\0")?,
             disconnect: symbol(&dll, b"PassThruDisconnect\0")?,
-            logical_connect: symbol(&dll, b"PassThruLogicalConnect\0")?,
-            logical_disconnect: symbol(&dll, b"PassThruLogicalDisconnect\0")?,
+            logical_connect: symbol(&dll, b"PassThruLogicalConnect\0").ok(),
+            logical_disconnect: symbol(&dll, b"PassThruLogicalDisconnect\0").ok(),
             read_msgs: symbol(&dll, b"PassThruReadMsgs\0")?,
-            queue_msgs: symbol(&dll, b"PassThruQueueMsgs\0")?,
+            queue_msgs: match symbol(&dll, b"PassThruQueueMsgs\0") {
+                Ok(queue) => Queue::Queue(queue),
+                Err(_) => Queue::Write(symbol(&dll, b"PassThruWriteMsgs\0")?),
+            },
             start_filter: symbol(&dll, b"PassThruStartMsgFilter\0")?,
             stop_filter: symbol(&dll, b"PassThruStopMsgFilter\0")?,
             ioctl: symbol(&dll, b"PassThruIoctl\0")?,
@@ -273,6 +289,7 @@ impl Api for Library {
         flags: u32,
         descriptor: &Iso15765Descriptor,
     ) -> Result<u32, Status> {
+        let logical_connect = self.logical_connect.ok_or(ERR_NOT_SUPPORTED)?;
         let mut raw = DescriptorRaw {
             local_tx_flags: descriptor.local_tx_flags,
             remote_tx_flags: descriptor.remote_tx_flags,
@@ -283,7 +300,7 @@ impl Api for Library {
         // SAFETY: `raw` is a valid descriptor for the call's duration. The API
         // reads it and does not keep the pointer.
         let status = unsafe {
-            (self.logical_connect)(
+            logical_connect(
                 physical,
                 protocol_id,
                 flags,
@@ -296,8 +313,9 @@ impl Api for Library {
     }
 
     fn logical_disconnect(&mut self, channel: u32) -> Result<(), Status> {
+        let logical_disconnect = self.logical_disconnect.ok_or(ERR_NOT_SUPPORTED)?;
         // SAFETY: the channel handle comes from `logical_connect`.
-        check(unsafe { (self.logical_disconnect)(channel) })
+        check(unsafe { logical_disconnect(channel) })
     }
 
     fn read_msgs(
@@ -339,7 +357,12 @@ impl Api for Library {
             .collect();
         let mut count = messages.len() as u32;
         // SAFETY: `raw` entries point into `buffers`, which outlive the call.
-        let status = unsafe { (self.queue_msgs)(channel, raw.as_mut_ptr(), &mut count) };
+        let status = unsafe {
+            match self.queue_msgs {
+                Queue::Queue(queue) => queue(channel, raw.as_mut_ptr(), &mut count),
+                Queue::Write(write) => write(channel, raw.as_mut_ptr(), &mut count, 0),
+            }
+        };
         check(status)?;
         Ok(count as usize)
     }

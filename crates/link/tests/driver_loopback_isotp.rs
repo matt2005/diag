@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Phase 5 against the real Linux J2534 driver: an ISO-TP single frame sent through
 //! the link, over the raw CAN transport. Host only; no adapter is touched.
 //!

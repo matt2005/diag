@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Loopback gate: runs tools/docker/driver-loopback.sh against both peers (mock, then firmware)
 # in the opencardev-driver-loopback image and fails if either run fails. Run from a WSL shell.
 # Host only and simulated; no adapter is touched. The firmware peer is a fake bus, not hardware.

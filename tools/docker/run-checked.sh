@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 # Source this file, then call docker_run_checked with the arguments you would pass to
 # `docker run`. It returns the container's own exit code.
 #

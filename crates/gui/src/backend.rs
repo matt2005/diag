@@ -1,0 +1,1104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::sync::Arc;
+
+use opencardev_commands::Failure;
+use opencardev_commands::request::{DriverArgs, Elm327Args, Target};
+use opencardev_core::CanIdWidth;
+use opencardev_present::{
+    TERMINAL_NOTICE, normalise_terminal_command, parse_ecu_pairs, parse_read_did_fields,
+    terminal_refusal,
+};
+use opencardev_services::obd::DtcList;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{ErrorKind, GuiError};
+use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
+use crate::platform::{AdapterChoice, Listing, Platform, ReadRequest, RealPlatform, Request};
+use crate::worker::Worker;
+
+/// Which adapter path a call uses, as the webview sends it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "transport", rename_all = "snake_case")]
+pub enum TransportSpec {
+    /// The OpenDIAG J2534 driver: the library path and the device name given to `PassThruOpen`.
+    J2534 { driver: String, device: String },
+    /// The OpenDIAG serial port. No port means the one OpenDIAG port on USB interface 0.
+    Elm327 { port: Option<String> },
+}
+
+/// The form of a DID read, as the webview sends it: the adapter and three hex fields as typed.
+/// The backend parses them with the shared parsers; the webview checks nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadDidInput {
+    pub transport: TransportSpec,
+    pub request_id: String,
+    pub response_id: String,
+    pub did: String,
+}
+
+/// Which trouble code list to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DtcChoice {
+    Stored,
+    Pending,
+    Permanent,
+}
+
+impl From<DtcChoice> for DtcList {
+    fn from(choice: DtcChoice) -> Self {
+        match choice {
+            DtcChoice::Stored => Self::Stored,
+            DtcChoice::Pending => Self::Pending,
+            DtcChoice::Permanent => Self::Permanent,
+        }
+    }
+}
+
+/// A trouble code read over the ELM327 serial port (no port means the OpenDIAG port).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadDtcsInput {
+    pub port: Option<String>,
+    pub list: DtcChoice,
+}
+
+/// A current-data scan over the ELM327 serial port.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadCurrentDataInput {
+    pub port: Option<String>,
+}
+
+/// A find-ECUs probe over ELM327: the pairs as typed (`7E0:7E8, 7E1:7E9`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FindEcusInput {
+    pub port: Option<String>,
+    pub pairs: String,
+}
+
+/// A TesterPresent scan over J2534: the driver, the device and the pairs as typed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ScanInput {
+    pub driver: String,
+    pub device: String,
+    pub pairs: String,
+}
+
+/// One terminal command over ELM327, as typed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TerminalInput {
+    pub port: Option<String>,
+    pub command: String,
+}
+
+/// What the terminal's input needs to show: why the allow-list refuses the typed command (`None`
+/// when it is allowed) and the standing notice under the terminal. Both are Rust text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TerminalCheck {
+    pub refusal: Option<String>,
+    pub notice: String,
+}
+
+/// Result lines, already worded in Rust. The frontend shows them in order and parses none of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Lines {
+    pub lines: Vec<String>,
+}
+
+/// What a read would send, held by the backend until the user confirms. The webview shows
+/// `lines` in a dialog and, on confirmation, sends back only `plan_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlanView {
+    pub plan_id: PlanId,
+    pub lines: Vec<String>,
+    /// How long the plan can wait for its confirmation.
+    pub expires_in_secs: u64,
+    /// The same, worded for the dialog.
+    pub expires_line: String,
+}
+
+/// A finished operation: a heading and the lines under it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunResult {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+/// The GUI backend: every call the webview can make, one adapter operation at a time.
+pub struct Backend<P: Platform = RealPlatform, C: Clock = SystemClock> {
+    worker: Worker,
+    platform: Arc<P>,
+    plans: PlanStore<Request, C>,
+}
+
+impl Backend<RealPlatform, SystemClock> {
+    pub fn new() -> Self {
+        Self::with_platform(RealPlatform)
+    }
+}
+
+impl Default for Backend<RealPlatform, SystemClock> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The text of a refused empty field, worded here because only the GUI has such a field.
+fn required(value: &str, what: &str) -> Result<String, GuiError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(GuiError::new(
+            ErrorKind::Usage,
+            format!("{what} is empty; enter it"),
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+fn driver_args(driver: &str, device: &str) -> Result<DriverArgs, GuiError> {
+    Ok(DriverArgs {
+        driver: required(driver, "the driver path")?,
+        device: required(device, "the device name")?,
+    })
+}
+
+fn elm327_args(port: &Option<String>) -> Elm327Args {
+    Elm327Args {
+        port: port
+            .as_deref()
+            .map(str::trim)
+            .filter(|port| !port.is_empty())
+            .map(str::to_owned),
+    }
+}
+
+/// The ECU pairs of a form, 11-bit, with the shared parser's text for a bad entry.
+fn ecu_pairs(text: &str) -> Result<Vec<Target>, GuiError> {
+    parse_ecu_pairs(text, "ECU pairs", CanIdWidth::Bits11)
+        .map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|pair| Target {
+                    request_id: pair.request_id,
+                    response_id: pair.response_id,
+                })
+                .collect()
+        })
+        .map_err(|text| GuiError::new(ErrorKind::Usage, text))
+}
+
+fn adapter_choice(transport: &TransportSpec) -> Result<AdapterChoice, GuiError> {
+    Ok(match transport {
+        TransportSpec::J2534 { driver, device } => {
+            AdapterChoice::J2534(driver_args(driver, device)?)
+        }
+        TransportSpec::Elm327 { port } => AdapterChoice::Elm327(elm327_args(port)),
+    })
+}
+
+/// A refusal at run time of something the plan already passed means the adapter is not what it
+/// was when the plan was made. Say so, so the user makes a new plan; other failures stay as they
+/// are.
+fn stale_if_refused(failure: Failure) -> GuiError {
+    match failure {
+        Failure::Unsupported(reason) => GuiError::plan_stale(&reason),
+        other => GuiError::from(other),
+    }
+}
+
+impl<P: Platform> Backend<P, SystemClock> {
+    pub fn with_platform(platform: P) -> Self {
+        Self::with_platform_and_clock(platform, SystemClock)
+    }
+}
+
+impl<P: Platform, C: Clock> Backend<P, C> {
+    pub fn with_platform_and_clock(platform: P, clock: C) -> Self {
+        Self {
+            worker: Worker::start(),
+            platform: Arc::new(platform),
+            plans: PlanStore::with_clock(clock),
+        }
+    }
+
+    /// Runs one platform call on the worker and wraps its lines.
+    fn lines<F>(&self, call: F) -> Result<Lines, GuiError>
+    where
+        F: FnOnce(&P) -> Result<Vec<String>, Failure> + Send + 'static,
+    {
+        let platform = Arc::clone(&self.platform);
+        self.worker
+            .run(move || call(platform.as_ref()).map_err(GuiError::from))
+            .map(|lines| Lines { lines })
+    }
+
+    /// Runs one listing on the worker.
+    fn listing<F>(&self, call: F) -> Result<Listing, GuiError>
+    where
+        F: FnOnce(&P) -> Result<Listing, Failure> + Send + 'static,
+    {
+        let platform = Arc::clone(&self.platform);
+        self.worker
+            .run(move || call(platform.as_ref()).map_err(GuiError::from))
+    }
+
+    /// The registered J2534 devices (both registry views) or why they cannot be listed, as text
+    /// and as choices the form can fill itself from. Loads no driver. `Elm327` lists the OpenDIAG
+    /// serial ports instead.
+    pub fn list_adapters(&self, transport: &TransportSpec) -> Result<Listing, GuiError> {
+        match transport {
+            TransportSpec::J2534 { .. } => {
+                self.listing(|platform| platform.list_j2534())
+                    .map_err(|mut error| {
+                        if error.kind == ErrorKind::Unsupported {
+                            // The way round for this frontend: the driver path is a form field.
+                            error.text.push_str("; enter the driver path yourself");
+                        }
+                        error
+                    })
+            }
+            TransportSpec::Elm327 { .. } => self.listing(|platform| platform.list_elm327()),
+        }
+    }
+
+    /// What the adapter says about itself, read-only. Over J2534 this loads the driver and runs
+    /// the identity gate; over ELM327 it runs `ATI`, `AT@1`, `ATDP`, `ATDPN` and `ATRV`.
+    pub fn adapter_info(&self, transport: &TransportSpec) -> Result<Lines, GuiError> {
+        match transport {
+            TransportSpec::J2534 { driver, device } => {
+                let driver = driver_args(driver, device)?;
+                self.lines(move |platform| platform.j2534_info(&driver))
+            }
+            TransportSpec::Elm327 { port } => {
+                let port = elm327_args(port);
+                self.lines(move |platform| platform.elm327_info(&port))
+            }
+        }
+    }
+
+    /// The adapter's voltage reading. Over J2534 it is pin 16, after the identity gate. Over
+    /// ELM327 it is `ATRV`, the adapter's own supply reading, shown with no verdict. Sends
+    /// nothing to an ECU.
+    pub fn read_voltage(&self, transport: &TransportSpec) -> Result<Lines, GuiError> {
+        match transport {
+            TransportSpec::J2534 { driver, device } => {
+                let driver = driver_args(driver, device)?;
+                self.lines(move |platform| platform.j2534_voltage(&driver))
+            }
+            TransportSpec::Elm327 { port } => {
+                let port = elm327_args(port);
+                self.lines(move |platform| platform.elm327_voltage(&port))
+            }
+        }
+    }
+
+    /// Holds `request` and describes what it would send, on the worker. Nothing is sent: over
+    /// J2534 the driver is opened for the identity gate and the checks and closed again. The
+    /// returned `plan_id` is the only thing `run_plan` accepts.
+    fn plan(&self, request: Request) -> Result<PlanView, GuiError> {
+        let planned = request.clone();
+        let platform = Arc::clone(&self.platform);
+        let lines = self
+            .worker
+            .run(move || platform.plan(&planned).map_err(GuiError::from))?;
+        let plan_id = self.plans.insert(request);
+        Ok(PlanView {
+            plan_id,
+            lines,
+            expires_in_secs: PLAN_LIFETIME.as_secs(),
+            expires_line: format!(
+                "This confirmation expires in {} seconds.",
+                PLAN_LIFETIME.as_secs()
+            ),
+        })
+    }
+
+    /// Validates a DID read and describes what it would send.
+    pub fn plan_read_did(&self, input: &ReadDidInput) -> Result<PlanView, GuiError> {
+        let fields = parse_read_did_fields(&input.request_id, &input.response_id, &input.did)
+            .map_err(|text| GuiError::new(ErrorKind::Usage, text))?;
+        self.plan(Request::ReadDid(ReadRequest {
+            adapter: adapter_choice(&input.transport)?,
+            request_id: fields.request_id,
+            response_id: fields.response_id,
+            did: fields.did,
+        }))
+    }
+
+    /// Plans one DTC list read (modes 03, 07 or 0A) over ELM327. The confirmation names the mode
+    /// and says nothing is cleared.
+    pub fn plan_read_dtcs(&self, input: &ReadDtcsInput) -> Result<PlanView, GuiError> {
+        self.plan(Request::ReadDtcs {
+            port: elm327_args(&input.port),
+            list: input.list.into(),
+        })
+    }
+
+    /// Plans a current-data scan (mode 01) over ELM327.
+    pub fn plan_current_data(&self, input: &ReadCurrentDataInput) -> Result<PlanView, GuiError> {
+        self.plan(Request::ReadCurrentData {
+            port: elm327_args(&input.port),
+        })
+    }
+
+    /// Plans a find-ECUs probe (TesterPresent only) over ELM327.
+    pub fn plan_find_ecus(&self, input: &FindEcusInput) -> Result<PlanView, GuiError> {
+        let pairs = ecu_pairs(&input.pairs)?;
+        self.plan(Request::FindEcus {
+            port: elm327_args(&input.port),
+            candidates: pairs
+                .iter()
+                .map(|target| (target.request_id, target.response_id))
+                .collect(),
+        })
+    }
+
+    /// Plans a TesterPresent scan over J2534.
+    pub fn plan_scan(&self, input: &ScanInput) -> Result<PlanView, GuiError> {
+        let driver = driver_args(&input.driver, &input.device)?;
+        self.plan(Request::Scan {
+            driver,
+            targets: ecu_pairs(&input.pairs)?,
+        })
+    }
+
+    /// Why the read-only allow-list refuses a terminal command, or `None` when it lets it
+    /// through, with the terminal's notice. Pure: nothing is sent, so the page can show it
+    /// while the user types.
+    pub fn terminal_refusal(&self, command: &str) -> TerminalCheck {
+        TerminalCheck {
+            refusal: terminal_refusal(command),
+            notice: TERMINAL_NOTICE.to_owned(),
+        }
+    }
+
+    /// Plans one terminal command. A command off the allow-list is refused here, as a usage
+    /// error with the list's sentence, and no plan is made.
+    pub fn plan_terminal(&self, input: &TerminalInput) -> Result<PlanView, GuiError> {
+        if let Some(text) = terminal_refusal(&input.command) {
+            return Err(GuiError::new(ErrorKind::Usage, text));
+        }
+        self.plan(Request::Terminal {
+            port: elm327_args(&input.port),
+            command: normalise_terminal_command(&input.command),
+        })
+    }
+
+    /// Runs a confirmed plan, once. The id is all the webview supplies: the request comes from
+    /// the backend's own store, so it cannot be changed after the user saw it. An unknown,
+    /// used, discarded or expired id is refused. The adapter is opened again and re-checked; a
+    /// refusal there is `PlanStale`. If another operation holds the adapter the plan is kept and
+    /// the call is `Busy`.
+    pub fn run_plan(&self, plan_id: &str) -> Result<RunResult, GuiError> {
+        if self.worker.is_busy() {
+            return Err(GuiError::busy());
+        }
+        let request = self.plans.take(&PlanId::from_text(plan_id))?;
+        let title = request.title();
+        let platform = Arc::clone(&self.platform);
+        let lines = self
+            .worker
+            .run(move || platform.run(&request).map_err(stale_if_refused))?;
+        Ok(RunResult { title, lines })
+    }
+
+    /// Drops a plan the user cancelled. Nothing was sent for it, and nothing is left behind.
+    pub fn discard_plan(&self, plan_id: &str) {
+        self.plans.discard(&PlanId::from_text(plan_id));
+    }
+
+    #[cfg(test)]
+    fn pending_plans(&self) -> usize {
+        self.plans.len()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::plans::ManualClock;
+    use crate::platform::AdapterOption;
+    use opencardev_present::did_result_lines;
+
+    /// A platform that records its calls and answers from a script. No driver, no port.
+    #[derive(Default)]
+    pub struct Scripted {
+        pub calls: Mutex<Vec<String>>,
+        pub fail_with: Mutex<Option<Failure>>,
+        /// Fails only the DID read, after its plan succeeded.
+        pub fail_read_with: Mutex<Option<Failure>>,
+    }
+
+    impl Scripted {
+        fn answer(&self, call: &str, lines: &[&str]) -> Result<Vec<String>, Failure> {
+            self.calls.lock().unwrap().push(call.to_owned());
+            if let Some(failure) = self.fail_with.lock().unwrap().clone() {
+                return Err(failure);
+            }
+            Ok(lines.iter().map(|line| (*line).to_owned()).collect())
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Platform for Arc<Scripted> {
+        fn list_j2534(&self) -> Result<Listing, Failure> {
+            let lines = self.answer(
+                "list_j2534",
+                &["PassThruSupport.05.00  OpenDIAG - OpenDIAG"],
+            )?;
+            Ok(Listing {
+                lines,
+                options: vec![AdapterOption {
+                    label: "OpenDIAG (J2534 05.00, 64-bit)".to_owned(),
+                    usable: true,
+                    transport: TransportSpec::J2534 {
+                        driver: "C:/od.dll".to_owned(),
+                        device: "OpenDIAG".to_owned(),
+                    },
+                }],
+            })
+        }
+        fn list_elm327(&self) -> Result<Listing, Failure> {
+            let lines = self.answer("list_elm327", &["OpenDIAG  COM5  USB 1209:D1A6"])?;
+            Ok(Listing {
+                lines,
+                options: Vec::new(),
+            })
+        }
+        fn j2534_info(&self, driver: &DriverArgs) -> Result<Vec<String>, Failure> {
+            self.answer(
+                &format!("j2534_info {} {}", driver.driver, driver.device),
+                &["Driver DLL: x"],
+            )
+        }
+        fn j2534_voltage(&self, driver: &DriverArgs) -> Result<Vec<String>, Failure> {
+            self.answer(
+                &format!("j2534_voltage {} {}", driver.driver, driver.device),
+                &["Battery voltage (pin 16): 12600 mV"],
+            )
+        }
+        fn elm327_info(&self, port: &Elm327Args) -> Result<Vec<String>, Failure> {
+            self.answer(
+                &format!("elm327_info {:?}", port.port),
+                &["Version: ELM327 v2.3"],
+            )
+        }
+        fn elm327_voltage(&self, port: &Elm327Args) -> Result<Vec<String>, Failure> {
+            self.answer(
+                &format!("elm327_voltage {:?}", port.port),
+                &["Adapter: COM5"],
+            )
+        }
+        fn plan(&self, request: &Request) -> Result<Vec<String>, Failure> {
+            match request {
+                Request::ReadDid(request) => self.answer(
+                    &format!(
+                        "plan_read_did {:#X} {:#X} {:#06X}",
+                        request.request_id, request.response_id, request.did
+                    ),
+                    &["Action: read"],
+                ),
+                other => self.answer(&format!("plan {other:?}"), &["Action: planned"]),
+            }
+        }
+        fn run(&self, request: &Request) -> Result<Vec<String>, Failure> {
+            let (call, lines) = match request {
+                Request::ReadDid(request) => (
+                    format!(
+                        "read_did {:#X} {:#X} {:#06X}",
+                        request.request_id, request.response_id, request.did
+                    ),
+                    did_result_lines(b"AB"),
+                ),
+                other => (format!("run {other:?}"), vec!["ran".to_owned()]),
+            };
+            self.calls.lock().unwrap().push(call);
+            if let Some(failure) = self.fail_read_with.lock().unwrap().clone() {
+                return Err(failure);
+            }
+            Ok(lines)
+        }
+    }
+
+    fn backend() -> (Backend<Arc<Scripted>>, Arc<Scripted>) {
+        let script = Arc::new(Scripted::default());
+        (Backend::with_platform(Arc::clone(&script)), script)
+    }
+
+    fn j2534() -> TransportSpec {
+        TransportSpec::J2534 {
+            driver: " C:/OpenDIAG/opendiag64.dll ".to_owned(),
+            device: "OpenDIAG".to_owned(),
+        }
+    }
+
+    fn form(transport: TransportSpec) -> ReadDidInput {
+        ReadDidInput {
+            transport,
+            request_id: "7E0".to_owned(),
+            response_id: "0x7E8".to_owned(),
+            did: "F190".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_webview_names_a_transport_with_a_tag() {
+        let spec: TransportSpec = serde_json::from_str(
+            r#"{"transport":"j2534","driver":"C:/x.dll","device":"OpenDIAG"}"#,
+        )
+        .expect("j2534");
+        assert_eq!(
+            spec,
+            TransportSpec::J2534 {
+                driver: "C:/x.dll".to_owned(),
+                device: "OpenDIAG".to_owned()
+            }
+        );
+        let spec: TransportSpec =
+            serde_json::from_str(r#"{"transport":"elm327","port":null}"#).expect("elm327");
+        assert_eq!(spec, TransportSpec::Elm327 { port: None });
+        assert!(serde_json::from_str::<TransportSpec>(r#"{"transport":"raw"}"#).is_err());
+    }
+
+    #[test]
+    fn calls_reach_the_platform_with_trimmed_input_and_return_its_lines() {
+        let (backend, script) = backend();
+
+        let info = backend.adapter_info(&j2534()).expect("info");
+        let volts = backend.read_voltage(&j2534()).expect("voltage");
+        let ports = backend
+            .adapter_info(&TransportSpec::Elm327 {
+                port: Some("  COM5 ".to_owned()),
+            })
+            .expect("elm327 info");
+
+        assert_eq!(info.lines, ["Driver DLL: x"]);
+        assert_eq!(volts.lines, ["Battery voltage (pin 16): 12600 mV"]);
+        assert_eq!(ports.lines, ["Version: ELM327 v2.3"]);
+        assert_eq!(
+            script.names(),
+            [
+                "j2534_info C:/OpenDIAG/opendiag64.dll OpenDIAG",
+                "j2534_voltage C:/OpenDIAG/opendiag64.dll OpenDIAG",
+                "elm327_info Some(\"COM5\")",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_form_field_is_refused_before_anything_is_opened() {
+        let (backend, script) = backend();
+        let empty_path = TransportSpec::J2534 {
+            driver: "  ".to_owned(),
+            device: "OpenDIAG".to_owned(),
+        };
+
+        let error = backend.read_voltage(&empty_path).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Usage);
+        assert_eq!(error.text, "the driver path is empty; enter it");
+        let error = backend
+            .adapter_info(&TransportSpec::J2534 {
+                driver: "x.dll".to_owned(),
+                device: String::new(),
+            })
+            .unwrap_err();
+        assert_eq!(error.text, "the device name is empty; enter it");
+        assert!(script.names().is_empty());
+    }
+
+    #[test]
+    fn a_blank_elm327_port_means_the_automatic_choice() {
+        let (backend, script) = backend();
+
+        backend
+            .read_voltage(&TransportSpec::Elm327 {
+                port: Some("   ".to_owned()),
+            })
+            .expect("voltage");
+
+        assert_eq!(script.names(), ["elm327_voltage None"]);
+    }
+
+    #[test]
+    fn a_failure_keeps_its_kind_and_the_shared_text() {
+        let (backend, script) = backend();
+        *script.fail_with.lock().unwrap() = Some(Failure::Unsupported(
+            "refused: the driver did not identify an OpenDIAG adapter".to_owned(),
+        ));
+
+        let error = backend.read_voltage(&j2534()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert!(
+            error
+                .text
+                .starts_with("refused: the driver did not identify")
+        );
+    }
+
+    #[test]
+    fn listing_off_windows_says_so_and_names_this_frontends_way_round() {
+        let (backend, script) = backend();
+        *script.fail_with.lock().unwrap() = Some(Failure::Unsupported(
+            opencardev_commands::adapters::UNSUPPORTED_REASON.to_owned(),
+        ));
+
+        let error = backend.list_adapters(&j2534()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert!(
+            error.text.ends_with("; enter the driver path yourself"),
+            "{}",
+            error.text
+        );
+        assert!(!error.text.contains("--driver"), "{}", error.text);
+        let ports = backend.list_adapters(&TransportSpec::Elm327 { port: None });
+        assert!(ports.is_err());
+    }
+
+    #[test]
+    fn listings_return_the_platform_lines_without_a_transport_input() {
+        let (backend, _script) = backend();
+
+        let devices = backend.list_adapters(&j2534()).expect("list");
+        let ports = backend
+            .list_adapters(&TransportSpec::Elm327 { port: None })
+            .expect("ports");
+
+        assert_eq!(
+            devices.lines,
+            ["PassThruSupport.05.00  OpenDIAG - OpenDIAG"]
+        );
+        assert_eq!(ports.lines, ["OpenDIAG  COM5  USB 1209:D1A6"]);
+        // The choices the form fills itself from travel with the lines, tagged like a request.
+        assert_eq!(
+            serde_json::to_value(&devices.options).unwrap(),
+            serde_json::json!([{
+                "label": "OpenDIAG (J2534 05.00, 64-bit)",
+                "usable": true,
+                "transport": {"transport": "j2534", "driver": "C:/od.dll", "device": "OpenDIAG"}
+            }])
+        );
+    }
+
+    /// SIMULATED. A plan reaches the platform with the parsed IDs, sends nothing, and returns an
+    /// id; running that id alone reads the DID and returns the shared card text.
+    #[test]
+    fn a_plan_then_a_run_reads_the_did_and_shows_the_shared_card() {
+        let (backend, script) = backend();
+
+        let plan = backend.plan_read_did(&form(j2534())).expect("plan");
+
+        assert_eq!(plan.lines, ["Action: read"]);
+        assert_eq!(plan.expires_in_secs, 120);
+        assert_eq!(
+            plan.expires_line,
+            "This confirmation expires in 120 seconds."
+        );
+        assert_eq!(script.names(), ["plan_read_did 0x7E0 0x7E8 0xF190"]);
+        assert_eq!(backend.pending_plans(), 1);
+
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "DID F190 from ECU 0x7E0");
+        assert_eq!(result.lines, ["2 bytes", "Hex: 41 42", "ASCII: AB"]);
+        assert_eq!(
+            script.names(),
+            [
+                "plan_read_did 0x7E0 0x7E8 0xF190",
+                "read_did 0x7E0 0x7E8 0xF190"
+            ]
+        );
+        assert_eq!(backend.pending_plans(), 0);
+    }
+
+    #[test]
+    fn a_plan_runs_once_a_replay_is_refused_and_nothing_is_read_twice() {
+        let (backend, script) = backend();
+        let plan = backend.plan_read_did(&form(j2534())).expect("plan");
+        backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        let error = backend.run_plan(plan.plan_id.as_str()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::PlanUnknown);
+        let reads = script
+            .names()
+            .iter()
+            .filter(|c| c.starts_with("read_did"))
+            .count();
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn a_discarded_or_made_up_plan_id_reads_nothing() {
+        let (backend, script) = backend();
+        let plan = backend.plan_read_did(&form(j2534())).expect("plan");
+
+        backend.discard_plan(plan.plan_id.as_str());
+
+        assert_eq!(
+            backend.run_plan(plan.plan_id.as_str()).unwrap_err().kind,
+            ErrorKind::PlanUnknown
+        );
+        assert_eq!(
+            backend.run_plan("not-a-plan").unwrap_err().kind,
+            ErrorKind::PlanUnknown
+        );
+        assert!(
+            script
+                .names()
+                .iter()
+                .all(|call| !call.starts_with("read_did"))
+        );
+        assert_eq!(backend.pending_plans(), 0);
+    }
+
+    #[test]
+    fn a_plan_that_waits_too_long_expires_and_reads_nothing() {
+        let clock = ManualClock::new();
+        let script = Arc::new(Scripted::default());
+        let backend = Backend::with_platform_and_clock(Arc::clone(&script), clock.clone());
+        let plan = backend.plan_read_did(&form(j2534())).expect("plan");
+
+        clock.advance(PLAN_LIFETIME + Duration::from_secs(1));
+        let error = backend.run_plan(plan.plan_id.as_str()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::PlanExpired);
+        assert!(
+            script
+                .names()
+                .iter()
+                .all(|call| !call.starts_with("read_did"))
+        );
+    }
+
+    #[test]
+    fn bad_fields_are_refused_with_the_shared_text_and_nothing_is_opened_or_stored() {
+        let (backend, script) = backend();
+        let mut input = form(j2534());
+        input.request_id = "800".to_owned();
+
+        let error = backend.plan_read_did(&input).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Usage);
+        assert_eq!(
+            error.text,
+            "request ID 0x800 does not fit in 11 bits (largest 0x7FF)"
+        );
+        input.request_id = "7E0".to_owned();
+        input.did = "12345".to_owned();
+        assert_eq!(
+            backend.plan_read_did(&input).unwrap_err().text,
+            "DID takes one 16-bit identifier, such as F190"
+        );
+        let mut empty = form(TransportSpec::J2534 {
+            driver: String::new(),
+            device: "OpenDIAG".to_owned(),
+        });
+        empty.did = "F190".to_owned();
+        assert_eq!(
+            backend.plan_read_did(&empty).unwrap_err().kind,
+            ErrorKind::Usage
+        );
+        assert!(script.names().is_empty());
+        assert_eq!(backend.pending_plans(), 0);
+    }
+
+    #[test]
+    fn a_plan_the_platform_refuses_is_not_stored() {
+        let (backend, script) = backend();
+        *script.fail_with.lock().unwrap() = Some(Failure::Unsupported(
+            "refused: the driver did not identify an OpenDIAG adapter".to_owned(),
+        ));
+
+        let error = backend.plan_read_did(&form(j2534())).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert_eq!(backend.pending_plans(), 0);
+    }
+
+    #[test]
+    fn a_refusal_at_run_time_means_the_plan_is_stale() {
+        let (backend, script) = backend();
+        let plan = backend.plan_read_did(&form(j2534())).expect("plan");
+        *script.fail_read_with.lock().unwrap() = Some(Failure::Unsupported(
+            "refused: the driver did not identify an OpenDIAG adapter".to_owned(),
+        ));
+
+        let error = backend.run_plan(plan.plan_id.as_str()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::PlanStale);
+        assert!(
+            error
+                .text
+                .starts_with("the plan no longer applies (refused: the driver")
+        );
+        // A plan is used up even when it fails: asking again is a new plan.
+        assert_eq!(backend.pending_plans(), 0);
+    }
+
+    #[test]
+    fn an_ecu_refusal_stays_an_operation_failure_with_the_shared_text() {
+        let (backend, script) = backend();
+        let plan = backend
+            .plan_read_did(&form(TransportSpec::Elm327 { port: None }))
+            .expect("plan");
+        *script.fail_read_with.lock().unwrap() = Some(Failure::Operation(
+            "ECU refused service 0x22 with response code 0x31".to_owned(),
+        ));
+
+        let error = backend.run_plan(plan.plan_id.as_str()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Operation);
+        assert_eq!(
+            error.text,
+            "ECU refused service 0x22 with response code 0x31"
+        );
+    }
+
+    /// SIMULATED. A current-data scan is planned, then run once by id, with its own heading.
+    #[test]
+    fn a_current_data_scan_is_planned_then_run_by_id() {
+        let (backend, script) = backend();
+
+        let plan = backend
+            .plan_current_data(&ReadCurrentDataInput { port: None })
+            .expect("plan");
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "Current data");
+        assert!(
+            script
+                .names()
+                .iter()
+                .any(|call| call.contains("ReadCurrentData"))
+        );
+        assert_eq!(
+            backend.run_plan(plan.plan_id.as_str()).unwrap_err().kind,
+            ErrorKind::PlanUnknown
+        );
+    }
+
+    fn elm() -> TransportSpec {
+        TransportSpec::Elm327 { port: None }
+    }
+
+    /// SIMULATED. A DTC read is planned, then run by id alone, once; the heading names the list.
+    #[test]
+    fn a_dtc_read_is_planned_then_run_once_and_its_heading_names_the_list() {
+        let input: ReadDtcsInput =
+            serde_json::from_str(r#"{"port":null,"list":"stored"}"#).expect("input");
+        let (backend, script) = backend();
+
+        let plan = backend.plan_read_dtcs(&input).expect("plan");
+        assert_eq!(script.names().len(), 1);
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "Trouble codes: stored (mode 03)");
+        assert_eq!(result.lines, ["ran"]);
+        assert_eq!(
+            backend.run_plan(plan.plan_id.as_str()).unwrap_err().kind,
+            ErrorKind::PlanUnknown
+        );
+        assert_eq!(
+            script
+                .names()
+                .iter()
+                .filter(|call| call.starts_with("run "))
+                .count(),
+            1
+        );
+    }
+
+    /// SIMULATED. A bad pair list is refused with the shared parser's text before anything is
+    /// planned or opened; a good one is planned as 11-bit candidates and run through the plan.
+    #[test]
+    fn find_ecus_validates_the_pairs_then_plans_and_runs() {
+        let (backend, script) = backend();
+        let bad = FindEcusInput {
+            port: None,
+            pairs: "7E0-7E8".to_owned(),
+        };
+
+        let error = backend.plan_find_ecus(&bad).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Usage);
+        assert_eq!(error.text, "ECU pairs entry `7E0-7E8` is not REQUEST:REPLY");
+        assert!(script.names().is_empty());
+        assert_eq!(backend.pending_plans(), 0);
+
+        let good = FindEcusInput {
+            port: Some(" COM5 ".to_owned()),
+            pairs: "7E0:7E8, 7E1:7E9".to_owned(),
+        };
+        let plan = backend.plan_find_ecus(&good).expect("plan");
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "Find ECUs");
+        assert!(
+            script.names().iter().any(|call| call.contains("FindEcus")
+                && call.contains("COM5")
+                && call.contains("(2016, 2024), (2017, 2025)")),
+            "{:?}",
+            script.names()
+        );
+    }
+
+    /// SIMULATED. A scan needs a driver path and a device, as a DID read over J2534 does, and
+    /// its pairs are parsed with the shared parser.
+    #[test]
+    fn a_scan_needs_the_driver_and_valid_pairs() {
+        let (backend, script) = backend();
+        let mut input = ScanInput {
+            driver: " ".to_owned(),
+            device: "OpenDIAG".to_owned(),
+            pairs: "7E0:7E8".to_owned(),
+        };
+        assert_eq!(
+            backend.plan_scan(&input).unwrap_err().text,
+            "the driver path is empty; enter it"
+        );
+        input.driver = "C:/od.dll".to_owned();
+        input.pairs = "7E0:99999".to_owned();
+        assert_eq!(
+            backend.plan_scan(&input).unwrap_err().kind,
+            ErrorKind::Usage
+        );
+        assert!(script.names().is_empty());
+
+        input.pairs = "7E0:7E8".to_owned();
+        let plan = backend.plan_scan(&input).expect("plan");
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "Scan");
+    }
+
+    /// SIMULATED. The terminal shows the allow-list's sentence while typing; a command off the
+    /// list makes no plan and opens nothing; an allowed one is confirmed as normalised text.
+    #[test]
+    fn a_terminal_command_is_checked_before_it_is_planned() {
+        let (backend, script) = backend();
+        assert_eq!(backend.terminal_refusal("ATRV").refusal, None);
+        assert!(backend.terminal_refusal("04").refusal.is_some());
+        assert!(
+            backend
+                .terminal_refusal("")
+                .notice
+                .starts_with("Sends read-only requests only")
+        );
+
+        let refused = backend
+            .plan_terminal(&TerminalInput {
+                port: None,
+                command: "04".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Usage);
+        assert_eq!(Some(refused.text), backend.terminal_refusal("04").refusal);
+        assert!(script.names().is_empty());
+        assert_eq!(backend.pending_plans(), 0);
+
+        let plan = backend
+            .plan_terminal(&TerminalInput {
+                port: None,
+                command: "  at   rv ".to_owned(),
+            })
+            .expect("plan");
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "Terminal: AT RV");
+    }
+
+    /// SIMULATED. A request of one kind never runs as another: the plan holds the whole request.
+    #[test]
+    fn a_plan_holds_its_own_request_whatever_the_webview_sends_later() {
+        let (backend, script) = backend();
+        let dtc = backend
+            .plan_read_dtcs(&ReadDtcsInput {
+                port: None,
+                list: DtcChoice::Permanent,
+            })
+            .expect("dtc plan");
+        let did = backend.plan_read_did(&form(elm())).expect("did plan");
+
+        let did_result = backend.run_plan(did.plan_id.as_str()).expect("did run");
+        let dtc_result = backend.run_plan(dtc.plan_id.as_str()).expect("dtc run");
+
+        assert_eq!(did_result.title, "DID F190 from ECU 0x7E0");
+        assert_eq!(dtc_result.title, "Trouble codes: permanent (mode 0A)");
+        assert!(script.names().iter().any(|call| call.contains("ReadDtcs")));
+    }
+
+    #[test]
+    fn a_second_call_while_the_adapter_is_in_use_is_busy() {
+        struct Blocking {
+            started: Mutex<Option<mpsc::Sender<()>>>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Platform for Blocking {
+            fn list_j2534(&self) -> Result<Listing, Failure> {
+                Ok(Listing::default())
+            }
+            fn list_elm327(&self) -> Result<Listing, Failure> {
+                Ok(Listing::default())
+            }
+            fn j2534_info(&self, _: &DriverArgs) -> Result<Vec<String>, Failure> {
+                Ok(Vec::new())
+            }
+            fn j2534_voltage(&self, _: &DriverArgs) -> Result<Vec<String>, Failure> {
+                if let Some(started) = self.started.lock().unwrap().take() {
+                    started.send(()).unwrap();
+                }
+                self.release.lock().unwrap().recv().unwrap();
+                Ok(vec!["done".to_owned()])
+            }
+            fn elm327_info(&self, _: &Elm327Args) -> Result<Vec<String>, Failure> {
+                Ok(Vec::new())
+            }
+            fn elm327_voltage(&self, _: &Elm327Args) -> Result<Vec<String>, Failure> {
+                Ok(Vec::new())
+            }
+            fn plan(&self, _: &Request) -> Result<Vec<String>, Failure> {
+                Ok(vec!["plan".to_owned()])
+            }
+            fn run(&self, _: &Request) -> Result<Vec<String>, Failure> {
+                Ok(did_result_lines(&[0x41]))
+            }
+        }
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let backend = Arc::new(Backend::with_platform(Blocking {
+            started: Mutex::new(Some(started_tx)),
+            release: Mutex::new(release_rx),
+        }));
+        // A plan made while the adapter is free.
+        let plan = backend.plan_read_did(&form(j2534())).expect("plan");
+        let first = {
+            let backend = Arc::clone(&backend);
+            std::thread::spawn(move || backend.read_voltage(&j2534()))
+        };
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first call started");
+
+        let second = backend.adapter_info(&j2534());
+        let run = backend.run_plan(plan.plan_id.as_str());
+
+        assert_eq!(second.unwrap_err().kind, ErrorKind::Busy);
+        // Running a plan while another operation holds the adapter keeps the plan.
+        assert_eq!(run.unwrap_err().kind, ErrorKind::Busy);
+        release_tx.send(()).unwrap();
+        assert_eq!(first.join().unwrap().unwrap().lines, ["done"]);
+        assert_eq!(
+            backend.run_plan(plan.plan_id.as_str()).expect("run").lines[1],
+            "Hex: 41"
+        );
+    }
+}

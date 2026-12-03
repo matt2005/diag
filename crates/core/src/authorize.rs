@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Write-class actions and the `Authorized<T>` token (AD-5).
 //!
 //! A write operation takes an `Authorized<T>` and nothing else. Only the

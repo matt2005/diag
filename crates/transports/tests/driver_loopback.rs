@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Phase 2: the transport against the real Linux J2534 driver, using a loopback peer
 //! over TCP. Host only; no adapter is touched.
 //!

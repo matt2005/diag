@@ -1,0 +1,20 @@
+[package]
+name = "opencardev-desktop"
+description = "The OpenCarDev-Diag desktop shell: a Tauri window over the opencardev-gui backend"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+rust-version = "1.97"
+publish = false
+
+# Its own workspace root with its own Cargo.lock: the Tauri and webview crates stay out of the
+# main lockfile, so the core graph cannot reach them (AD-1). It depends on the backend by path;
+# nothing in the main workspace depends on this crate.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+opencardev-gui = { path = "../crates/gui" }
+tauri = { version = "2", features = [] }

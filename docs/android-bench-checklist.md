@@ -37,9 +37,10 @@ After the reflash, with authorization:
 2. Then, on the vehicle, with the authorized request and reply IDs. Record the message count and the IDs seen.
 3. After each read, confirm an ELM327 command works again. If it does not, stop and record it.
 
-## Not built yet
+## Not run on a vehicle, or not built
 
 - **Find ECUs** (TesterPresent to a list of candidate IDs): now in the app (`FindEcusSection.kt`, `elm327_find_ecus`), but not run on any adapter or vehicle. The CLI's `scan` command does the same.
+- **Read trouble codes** (modes 03, 07, 0A to the functional address): now in the app (`DtcSection.kt`, `elm327_read_dtcs`), read-only, with no mode 04. Simulated, JVM-tested, and its Compose tests passed on the LDPlayer emulator and the Pixel 8 Pro (2026-12-02); not run on any adapter or vehicle.
 - **J2534 writes**: deliberately absent. They need preflight wiring and a separate authorization.
 
 ## Record of each run

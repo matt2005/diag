@@ -14,8 +14,10 @@ path = "src/main.rs"
 # The CLI reaches the core through its ports. It loads the J2534 driver only in
 # main.rs, and command logic stays generic over `Transport` (AD-2).
 [dependencies]
+opencardev-commands = { path = "../commands" }
 opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
+opencardev-present = { path = "../present" }
 opencardev-services = { path = "../services" }
 # `enumeration` is on by default in the transports crate; it is named here because
 # `adapters --transport elm327` calls `list_elm327_ports`, which exists only with it.

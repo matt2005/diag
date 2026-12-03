@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The Android boundary (Phase 11, OD-A5 and OD-A7).
 //!
 //! Kotlin owns the transport and a bounded queue of received bytes. Rust pulls
@@ -12,7 +13,9 @@ pub mod j2534;
 use std::sync::Arc;
 
 use opencardev_core::{CoreError, TransportReason};
-use opencardev_ffi::{EcuReading, FfiError};
+use opencardev_ffi::{DtcKind, EcuDtcs, EcuReading, FfiError};
+use opencardev_present::{EcuCheck, ErrorView};
+use opencardev_services::uds::TesterPresentReply;
 
 /// Why a pipe call failed. Kotlin maps its BLE and USB errors onto these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
@@ -101,6 +104,83 @@ pub fn elm327_current_data(pipe: Arc<dyn BytePipe>, pid: u8) -> Result<Vec<EcuRe
     Ok(opencardev_ffi::functional_current_data(&mut link, pid)?)
 }
 
+/// One decoded value on an ECU's scan card.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PidValueRecord {
+    pub pid: u8,
+    pub label: String,
+    pub text: String,
+}
+
+/// One PID an ECU did not deliver, with the failure already worded.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PidFailureRecord {
+    pub pid: u8,
+    pub failure: String,
+}
+
+/// What one responding ECU delivered over a current-data scan, decoded and worded in Rust.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EcuReportRecord {
+    pub id: u32,
+    pub supported_pids: Vec<u8>,
+    pub values: Vec<PidValueRecord>,
+    pub failures: Vec<PidFailureRecord>,
+}
+
+/// Runs the whole current-data scan over an ELM327 adapter behind `pipe`: the supported-PID
+/// bitmap, then each PID this scan decodes that some ECU lists (`obd::scan_current_data`, the
+/// scan the desktop GUI runs too), and returns one record per ECU. Read-only. A failure of the
+/// first call is the call's failure; a later one is recorded on the ECUs that listed the PID.
+/// Blocks until the replies or a timeout, so call it from the worker thread.
+#[uniffi::export]
+pub fn elm327_scan_current_data(
+    pipe: Arc<dyn BytePipe>,
+) -> Result<Vec<EcuReportRecord>, ScanError> {
+    let mut link = elm327::pipe_link(pipe);
+    link.initialise()?;
+    let scan = opencardev_services::obd::scan_current_data(
+        &mut link,
+        opencardev_services::exchange::Timing::default(),
+        opencardev_present::decoded_pid_numbers(),
+    )?;
+    Ok(opencardev_present::ecu_cards(&scan)
+        .into_iter()
+        .map(|card| EcuReportRecord {
+            id: card.id,
+            supported_pids: card.supported,
+            values: card
+                .values
+                .into_iter()
+                .map(|value| PidValueRecord {
+                    pid: value.pid,
+                    label: value.label,
+                    text: value.text,
+                })
+                .collect(),
+            failures: card
+                .failures
+                .into_iter()
+                .map(|failure| PidFailureRecord {
+                    pid: failure.pid,
+                    failure: failure.failure,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// Reads one DTC list from every ECU that answers over an ELM327 adapter behind `pipe`:
+/// stored (mode 03), pending (07) or permanent (0A). Read-only. A refused reply is that
+/// ECU's `Failed` entry. Blocks until the replies or a timeout, so call it from the
+/// worker thread.
+#[uniffi::export]
+pub fn elm327_read_dtcs(pipe: Arc<dyn BytePipe>, kind: DtcKind) -> Result<Vec<EcuDtcs>, ScanError> {
+    let mut link = elm327::pipe_link(pipe);
+    link.initialise()?;
+    Ok(opencardev_ffi::functional_dtcs(&mut link, kind)?)
+}
+
 /// Reads one data identifier (ReadDataByIdentifier, service 0x22) from the ECU that
 /// listens on `request_id` and answers on `response_id`, and returns the data after the
 /// DID echo. Read-only. Only 11-bit CAN IDs (0x000 to 0x7FF) are accepted for now; a
@@ -114,11 +194,9 @@ pub fn elm327_read_did(
     response_id: u32,
     did: u16,
 ) -> Result<Vec<u8>, ScanError> {
-    // Checked before the setup commands, so a refused ID writes nothing at all.
-    elm327::check_standard_ids(request_id, response_id)?;
+    // The IDs are checked before the setup commands, so a refused ID writes nothing at all.
     let mut link = elm327::pipe_link(pipe);
-    link.initialise()?;
-    Ok(link.read_data_by_identifier(request_id, response_id, did)?)
+    Ok(link.initialise_and_read_did(request_id, response_id, did)?)
 }
 
 /// One ECU to look for: the ID it listens on and the ID it answers on.
@@ -128,21 +206,77 @@ pub struct EcuCandidate {
     pub response_id: u32,
 }
 
-/// Whether a candidate ECU answered its TesterPresent request, or why it could not be
+/// What a candidate ECU did when it was sent TesterPresent (`uds::TesterPresentReply`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum TesterReply {
+    Answered,
+    /// A negative response carrying this code. The ECU is there.
+    Refused {
+        code: u8,
+    },
+    /// A reply arrived but did not match the protocol.
+    Malformed {
+        reason: String,
+    },
+    Silent,
+}
+
+impl From<TesterPresentReply> for TesterReply {
+    fn from(reply: TesterPresentReply) -> Self {
+        match reply {
+            TesterPresentReply::Answered => Self::Answered,
+            TesterPresentReply::Refused(code) => Self::Refused { code },
+            TesterPresentReply::Malformed(reason) => Self::Malformed {
+                reason: reason.to_owned(),
+            },
+            TesterPresentReply::Silent => Self::Silent,
+        }
+    }
+}
+
+/// What a candidate ECU answered to its TesterPresent request, or why it could not be
 /// checked.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EcuAnswer {
     pub request_id: u32,
     pub response_id: u32,
-    /// `true` when anything answered on `response_id`. Always `false` with a `failure`.
-    pub answered: bool,
+    /// What came back on `response_id`. `Silent` whenever there is a `failure`.
+    pub reply: TesterReply,
     /// Why this candidate could not be checked (a timeout, an adapter error, a lost
     /// link). `None` when the check completed, whether or not the ECU answered.
     pub failure: Option<FfiError>,
 }
 
-/// The most candidates one find-ECUs call may check.
-const MAX_CANDIDATES: usize = 32;
+impl EcuAnswer {
+    /// The shared view of this answer, which words it and counts it like every other frontend.
+    fn check(&self) -> EcuCheck<'_> {
+        if let Some(failure) = &self.failure {
+            return EcuCheck::NotChecked(ErrorView::from(failure));
+        }
+        match &self.reply {
+            TesterReply::Answered => EcuCheck::Answered,
+            TesterReply::Refused { code } => EcuCheck::Refused(*code),
+            TesterReply::Malformed { reason } => EcuCheck::Malformed(reason),
+            TesterReply::Silent => EcuCheck::Silent,
+        }
+    }
+}
+
+/// One result line, worded as the CLI words it: what the ECU did, or why it was not checked.
+#[uniffi::export]
+pub fn describe_ecu_answer(answer: EcuAnswer) -> String {
+    opencardev_present::describe_ecu_check(answer.request_id, answer.response_id, answer.check())
+}
+
+/// The closing line of a find-ECUs result: how many ECUs are there.
+#[uniffi::export]
+pub fn describe_find_summary(answers: Vec<EcuAnswer>) -> String {
+    let answered = answers
+        .iter()
+        .filter(|answer| answer.check().responded())
+        .count();
+    opencardev_present::describe_scan_summary(answered, answers.len())
+}
 
 /// Sends TesterPresent (0x3E 0x00) to each candidate in turn and reports which ones
 /// answered. Read-only: TesterPresent is the only service sent. Each candidate needs
@@ -166,33 +300,20 @@ fn find_ecus(
     mut link: elm327::PipeLink,
     candidates: Vec<EcuCandidate>,
 ) -> Result<Vec<EcuAnswer>, ScanError> {
-    if candidates.is_empty() || candidates.len() > MAX_CANDIDATES {
-        return Err(CoreError::InvalidArgument {
-            what: "find-ECUs takes between 1 and 32 candidates",
-        }
-        .into());
-    }
-    for candidate in &candidates {
-        elm327::check_standard_ids(candidate.request_id, candidate.response_id)?;
-    }
-    link.initialise()?;
-    let mut answers = Vec::with_capacity(candidates.len());
-    for candidate in candidates {
-        // Each check sets its own ATSH and ATCRA first, so a failed restore after one
-        // candidate does not leave the next pointed at the wrong ECU.
-        let (answered, failure) =
-            match link.tester_present(candidate.request_id, candidate.response_id) {
-                Ok(answered) => (answered, None),
-                Err(error) => (false, Some(FfiError::from(error))),
-            };
-        answers.push(EcuAnswer {
-            request_id: candidate.request_id,
-            response_id: candidate.response_id,
-            answered,
-            failure,
-        });
-    }
-    Ok(answers)
+    let pairs: Vec<(u32, u32)> = candidates
+        .iter()
+        .map(|candidate| (candidate.request_id, candidate.response_id))
+        .collect();
+    Ok(link
+        .find_ecus(&pairs)?
+        .into_iter()
+        .map(|probe| EcuAnswer {
+            request_id: probe.request_id,
+            response_id: probe.response_id,
+            reply: probe.reply.into(),
+            failure: probe.failure.map(FfiError::from),
+        })
+        .collect())
 }
 
 /// One CAN message from a J2534 read.
@@ -266,6 +387,24 @@ impl From<opencardev_elm327::AdapterInfo> for AdapterInfo {
     }
 }
 
+impl From<AdapterInfo> for opencardev_elm327::AdapterInfo {
+    fn from(info: AdapterInfo) -> Self {
+        Self {
+            version: info.version,
+            device_description: info.device_description,
+            protocol: info.protocol,
+            protocol_number: info.protocol_number,
+            battery_volts: info.battery_volts,
+        }
+    }
+}
+
+/// The adapter test's result lines, worded as the CLI words them.
+#[uniffi::export]
+pub fn describe_adapter_info(info: AdapterInfo) -> Vec<String> {
+    opencardev_present::adapter_info_lines(&info.into())
+}
+
 /// Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
 /// change or an OBD request, so it does not touch the bus. The `ATI` answer must start
 /// with `ELM327`, as on the desktop: a port that answers as anything else fails with
@@ -281,7 +420,7 @@ pub fn elm327_adapter_info(pipe: Arc<dyn BytePipe>) -> Result<AdapterInfo, ScanE
 /// keeps no list of its own.
 #[uniffi::export]
 pub fn elm327_terminal_refusal(command: String) -> Option<String> {
-    opencardev_elm327::check_terminal_command(&command).err()
+    opencardev_present::terminal_refusal(&command)
 }
 
 /// Sends one terminal command to the ELM327 behind `pipe` and returns the reply lines

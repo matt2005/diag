@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Storage of vehicles in the DBMUXEv folder layout.
 //!
 //! A root folder holds OpenDIAG's own `opendiag.yml` (schema, licence, source)

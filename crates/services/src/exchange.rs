@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The request and response exchange that UDS, KWP2000 and OBD share.
 //!
 //! A positive response repeats the service identifier with `0x40` added. A negative

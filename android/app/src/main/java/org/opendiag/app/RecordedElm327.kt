@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 /**
@@ -34,7 +35,7 @@ class RecordedElm327(
         )
 
         /**
-         * Two ECUs, 0x7E8 and 0x7E9, both answering every request in [DECODED_PIDS]. AUTO has
+         * Two ECUs, 0x7E8 and 0x7E9, both answering every request in `decodedPidNumbers()`. AUTO has
          * found protocol 6 (ISO 15765-4 CAN 11/500), which the Rust `ATDPN` check after a bus
          * request accepts.
          */

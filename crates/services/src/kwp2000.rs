@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! KWP2000 (ISO 14230-3): typed read-only services.
 //!
 //! Every request is built here, and every positive reply is checked for the

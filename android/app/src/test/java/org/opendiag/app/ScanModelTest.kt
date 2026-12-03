@@ -1,77 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.opencardev_android.EcuAnswer
+import uniffi.opencardev_android.TesterReply
+import uniffi.opencardev_android.describeEcuAnswer
+import uniffi.opencardev_android.describeFindSummary
 import uniffi.opencardev_ffi.FfiException
+import uniffi.opencardev_ffi.describeFailure
 import uniffi.opencardev_ffi.RefusalReason
 import uniffi.opencardev_ffi.TransportReason
 
-/** Plain JVM tests of the mapping the scan screen uses; no native library is loaded. */
+/** JVM tests of what the scan screen shows. The host build of the Rust library is loaded. */
 class ScanModelTest {
+    /** The wording is tested in Rust (`opencardev-present`); this checks the app shows what Rust returns. */
     @Test
-    fun everyFfiErrorVariantMapsToItsOwnKind() {
-        val cases = listOf(
-            FfiException.Transport(TransportReason.RADIO_OFF) to FailureKind.Transport,
-            FfiException.Unsupported("x") to FailureKind.Unsupported,
-            FfiException.Adapter(7u, "d") to FailureKind.Adapter,
-            FfiException.InvalidArgument("x") to FailureKind.InvalidArgument,
-            FfiException.Protocol("x") to FailureKind.Protocol,
-            FfiException.NegativeResponse(1u, 0x12u) to FailureKind.NegativeResponse,
-            FfiException.Timeout() to FailureKind.Timeout,
-            FfiException.NotAuthorized(RefusalReason.IDENTITY_UNKNOWN) to FailureKind.NotAuthorized,
-            FfiException.SessionClosed() to FailureKind.SessionClosed,
-        )
-        assertEquals(FailureKind.entries.toSet(), cases.map { it.second }.toSet())
-        for ((error, kind) in cases) assertEquals(kind, describeFailure(error).kind)
-    }
-
-    @Test
-    fun theKindIsNotTakenFromMessageText() {
-        // A Protocol error whose text names another variant is still Protocol.
-        assertEquals(FailureKind.Protocol, describeFailure(FfiException.Protocol("Timeout")).kind)
-    }
-
-    @Test
-    fun variantFieldsAreShownAsDetail() {
-        assertEquals("service 0x01, code 0x12", describeFailure(FfiException.NegativeResponse(1u, 0x12u)).detail)
-        assertEquals("radio off", describeFailure(FfiException.Transport(TransportReason.RADIO_OFF)).detail)
-        assertEquals("?", describeFailure(FfiException.Adapter(0u, "?")).detail)
-        assertEquals("code 7: bus busy", describeFailure(FfiException.Adapter(7u, "bus busy")).detail)
+    fun aFailureIsShownAsRustWordsIt() {
         assertEquals(
-            "identity mismatch",
-            describeFailure(FfiException.NotAuthorized(RefusalReason.IDENTITY_MISMATCH)).detail,
+            "ECU refused service 0x01 with response code 0x12",
+            describeFailure(FfiException.NegativeResponse(1u, 0x12u)),
         )
-    }
-
-    @Test
-    fun everyKindHasADistinctTitle() {
-        val titles = FailureKind.entries.map(::failureTitle)
-        assertEquals(titles.size, titles.toSet().size)
-        assertTrue(titles.none { it.isBlank() })
+        assertEquals("transport failed (RadioOff)", describeFailure(FfiException.Transport(TransportReason.RADIO_OFF)))
+        assertEquals(
+            "not authorized: ECU identity does not match the vehicle",
+            describeFailure(FfiException.NotAuthorized(RefusalReason.IDENTITY_MISMATCH)),
+        )
     }
 
     @Test
     fun aFindEcusCandidateThatFailedShowsItsFailureNotSilent() {
-        assertEquals("answered", findEcusStatus(EcuAnswer(0x7E0u, 0x7E8u, true, null)))
-        assertEquals("silent", findEcusStatus(EcuAnswer(0x7E0u, 0x7E8u, false, null)))
         assertEquals(
-            "not checked, No reply in time",
-            findEcusStatus(EcuAnswer(0x7E1u, 0x7E9u, false, FfiException.Timeout())),
+            "request 0x7E0: answered at response 0x7E8",
+            describeEcuAnswer(EcuAnswer(0x7E0u, 0x7E8u, TesterReply.Answered, null)),
+        )
+        assertEquals("request 0x7E0: no reply", describeEcuAnswer(EcuAnswer(0x7E0u, 0x7E8u, TesterReply.Silent, null)))
+        assertEquals(
+            "request 0x7E1: not checked, timed out waiting for a reply",
+            describeEcuAnswer(EcuAnswer(0x7E1u, 0x7E9u, TesterReply.Silent, FfiException.Timeout())),
         )
         assertEquals(
-            "not checked, Adapter error: CAN ERROR",
-            findEcusStatus(EcuAnswer(0x7E1u, 0x7E9u, false, FfiException.Adapter(0u, "CAN ERROR"))),
+            "request 0x7E1: not checked, adapter refused the request (status 0x00): CAN ERROR",
+            describeEcuAnswer(EcuAnswer(0x7E1u, 0x7E9u, TesterReply.Silent, FfiException.Adapter(0u, "CAN ERROR"))),
         )
     }
 
     @Test
-    fun supportedPidBitmapIsDecodedMostSignificantBitFirst() {
-        val pids = supportedPids(byteArrayOf(0xBE.toByte(), 0x3E, 0xA8.toByte(), 0x13))
+    fun aFindEcusRefusalShowsItsCodeAndCountsAsAnswered() {
+        val refused = EcuAnswer(0x7E0u, 0x7E8u, TesterReply.Refused(0x12u), null)
         assertEquals(
-            listOf(0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11, 0x13, 0x15, 0x1C, 0x1F, 0x20),
-            pids,
+            "request 0x7E0: answered at response 0x7E8 with a negative response (code 0x12)",
+            describeEcuAnswer(refused),
         )
+        assertEquals(
+            "request 0x7E1: reply on 0x7E9 was malformed (short positive response)",
+            describeEcuAnswer(EcuAnswer(0x7E1u, 0x7E9u, TesterReply.Malformed("short positive response"), null)),
+        )
+        val silent = EcuAnswer(0x7E2u, 0x7EAu, TesterReply.Silent, null)
+        assertEquals("1 of 2 ECUs answered.", describeFindSummary(listOf(refused, silent)))
     }
 }

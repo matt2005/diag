@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Host side of the firmware J2534 binary link.
 //!
 //! The layout follows `opendiag-firmware/main/j2534_wire.c` and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! A scripted ELM327 byte stream for tests. Evidence from it is SIMULATED: the
 //! replies are hand-written in the shape the adapter sends, not captured from a device.
 

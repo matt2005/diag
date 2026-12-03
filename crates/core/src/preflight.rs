@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Preflight for write actions (AD-5).
 //!
 //! `authorize_write` is the only place that creates an `Authorized<T>`. It runs

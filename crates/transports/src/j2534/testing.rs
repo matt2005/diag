@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! An in-memory J2534 library for tests. It records every call, so tests can
 //! check the exact arguments a driver would receive.
 

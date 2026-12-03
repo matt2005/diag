@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.AdapterInfo
+import uniffi.opencardev_android.describeAdapterInfo
+import uniffi.opencardev_ffi.ecuTitle
+import uniffi.opencardev_ffi.pidFailureLine
+import uniffi.opencardev_ffi.pidValueLine
+import uniffi.opencardev_ffi.supportedPidsLine
 
 sealed interface ScanUiState {
     data object Idle : ScanUiState
@@ -21,24 +27,6 @@ sealed interface ScanUiState {
 const val USB_READ_ONLY_NOTICE =
     "Read-only: OBD mode 01 only. Connect the adapter on the bench first; " +
         "do not connect it to a vehicle without authorization."
-
-/** One heading per `FfiError` variant; the exhaustive `when` keeps them in step. */
-fun failureTitle(kind: FailureKind): String = when (kind) {
-    FailureKind.Transport -> "Transport failure"
-    FailureKind.Unsupported -> "Not supported"
-    FailureKind.Adapter -> "Adapter error"
-    FailureKind.InvalidArgument -> "Invalid argument"
-    FailureKind.Protocol -> "Protocol error"
-    FailureKind.NegativeResponse -> "ECU refused the request"
-    FailureKind.Timeout -> "No reply in time"
-    FailureKind.NotAuthorized -> "Not authorized"
-    FailureKind.SessionClosed -> "Session closed"
-}
-
-fun pidHex(pid: Int): String = "%02X".format(pid)
-
-fun failureLine(failure: FailureView): String =
-    if (failure.detail.isEmpty()) failureTitle(failure.kind) else "${failureTitle(failure.kind)}: ${failure.detail}"
 
 /**
  * Scan results over whatever pipe [onRun] uses. The caller says where the bytes come from.
@@ -78,18 +66,16 @@ fun ScanScreen(
 }
 
 @Composable
-private fun FailureBox(heading: String, failure: FailureView) {
-    ResultMessage(heading, failureLine(failure))
+private fun FailureBox(heading: String, failure: String) {
+    ResultMessage(heading, failure)
 }
 
 @Composable
 private fun EcuBox(ecu: EcuReport) {
-    ResultBox("ECU 0x%03X".format(ecu.id)) {
-        if (ecu.supportedPids.isNotEmpty()) {
-            Text("Supported PIDs: " + ecu.supportedPids.joinToString(" ") { pidHex(it) })
-        }
-        ecu.values.forEach { Text("PID ${pidHex(it.pid)} ${it.label}: ${it.text}") }
-        ecu.failures.forEach { Text("PID ${pidHex(it.pid)} - ${failureLine(it.failure)}") }
+    ResultBox(ecuTitle(ecu.id.toUInt())) {
+        supportedPidsLine(ecu.supportedPids.map { it.toByte() }.toByteArray())?.let { Text(it) }
+        ecu.values.forEach { Text(pidValueLine(it.pid.toUByte(), it.label, it.text)) }
+        ecu.failures.forEach { Text(pidFailureLine(it.pid.toUByte(), it.failure)) }
     }
 }
 
@@ -98,7 +84,7 @@ sealed interface AdapterUiState {
     data object Idle : AdapterUiState
     data object Running : AdapterUiState
     data class Info(val info: AdapterInfo) : AdapterUiState
-    data class Failed(val failure: FailureView) : AdapterUiState
+    data class Failed(val failure: String) : AdapterUiState
 
     /** The test could not start, for example no adapter is attached. Not an FfiError. */
     data class NotRun(val reason: String) : AdapterUiState
@@ -131,10 +117,6 @@ fun AdapterTestSection(
 @Composable
 private fun AdapterInfoBox(info: AdapterInfo) {
     ResultBox("Adapter") {
-        Text("Version: ${info.version}")
-        info.deviceDescription?.let { Text("Device: $it") }
-        info.protocol?.let { Text("Protocol (mode): $it") }
-        info.protocolNumber?.let { Text("Protocol number: $it") }
-        info.batteryVolts?.let { Text("Adapter reads battery: $it") }
+        describeAdapterInfo(info).forEach { Text(it) }
     }
 }

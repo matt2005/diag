@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The words every frontend shows for the same result.
+//!
+//! The CLI, the Android app and the desktop GUI call these functions instead of keeping
+//! their own wording, so one input gives one text on every surface. The core has no
+//! `Display` (it would put wording in the protocol layer), so the text lives here.
+//! A frontend renders what these return and words nothing itself.
+
+mod adapter;
+mod dtc;
+mod failure;
+mod input;
+mod pids;
+mod plan;
+mod requests;
+mod results;
+mod terminal;
+
+pub use adapter::adapter_info_lines;
+pub use dtc::{
+    DtcList, EcuCodes, describe_dtc_read, dtc_list_label, dtc_reply_lines, dtc_result_lines,
+    dtc_result_title,
+};
+pub use failure::{ErrorView, describe, describe_view};
+pub use input::{
+    EcuIdPair, MAX_ECU_PAIRS, MAX_TIMEOUT_MS, ReadDidFields, parse_did, parse_ecu_pairs, parse_hex,
+    parse_id, parse_read_did_fields, parse_timeout_ms,
+};
+pub use pids::{
+    EcuCard, PidFailureView, PidReading, PidValueView, decode_pid, decoded_pid_numbers,
+    describe_current_data_read, ecu_cards, scan_card_lines, supported_pid_numbers,
+};
+pub use plan::{
+    ASSUME_YES_LINE, CONFIRM_PROMPT, Plan, describe_bus, is_yes, plan_lines, read_did_action,
+    scan_action,
+};
+pub use requests::{
+    AUTO_SEARCH_NOTICE, EcuCheck, describe_ecu_check, describe_find_ecus, describe_j2534_read,
+    describe_read_did, describe_scan_summary, describe_tester_present,
+    describe_tester_present_failure, describe_tester_present_malformed, ecu_id, ecu_pair_line,
+    find_ecus_lines,
+};
+pub use results::{
+    describe_did_line, describe_j2534_message, did_result_lines, did_title, ecu_title, hex_bytes,
+    pid_failure_line, pid_hex, pid_value_line, printable_ascii, supported_pids_line,
+};
+pub use terminal::{
+    NO_TERMINAL_REPLY, TERMINAL_NOTICE, describe_terminal_send, normalise_terminal_command,
+    terminal_refusal, terminal_reply_lines,
+};

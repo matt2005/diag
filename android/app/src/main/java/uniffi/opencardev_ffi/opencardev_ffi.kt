@@ -674,7 +674,61 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_opencardev_ffi_checksum_func_auto_search_notice(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_core_version(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_decode_pid(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_decoded_pid_numbers(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_dtc_read(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_failure(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_find_ecus(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_j2534_message(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_j2534_read(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_read_did(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_terminal_send(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_did_result_lines(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_did_title(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_dtc_kind_label(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_dtc_result_lines(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_dtc_result_title(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_ecu_title(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_normalise_terminal_command(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_parse_can_id_11bit(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_parse_did(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_parse_ecu_pairs_11bit(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_parse_timeout_ms(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_pid_failure_line(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_pid_value_line(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_supported_pid_numbers(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_supported_pids_line(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_terminal_notice(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_terminal_reply_text(
     ): Int
     external fun ffi_opencardev_ffi_uniffi_contract_version(
     ): Int
@@ -691,7 +745,61 @@ internal object UniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_opencardev_ffi_fn_func_auto_search_notice(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_decode_pid(`pid`: Byte,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_decoded_pid_numbers(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_dtc_read(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_failure(`error`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_find_ecus(`pairs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_j2534_message(`id`: Int,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_j2534_read(`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_read_did(`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_terminal_send(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_did_result_lines(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_did_title(`did`: Short,`requestId`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_dtc_kind_label(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_dtc_result_lines(`ecus`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_dtc_result_title(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_ecu_title(`id`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_normalise_terminal_command(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_parse_can_id_11bit(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun uniffi_opencardev_ffi_fn_func_parse_did(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun uniffi_opencardev_ffi_fn_func_parse_ecu_pairs_11bit(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_parse_timeout_ms(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun uniffi_opencardev_ffi_fn_func_pid_failure_line(`pid`: Byte,`failure`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_pid_value_line(`pid`: Byte,`label`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_supported_pid_numbers(`bitmap`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_supported_pids_line(`pids`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_terminal_notice(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_terminal_reply_text(`reply`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_opencardev_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -812,7 +920,88 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_opencardev_ffi_checksum_func_auto_search_notice() and 0xFFFF) != 51101) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_ffi_checksum_func_core_version() and 0xFFFF) != 14130) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_decode_pid() and 0xFFFF) != 48500) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_decoded_pid_numbers() and 0xFFFF) != 31774) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_dtc_read() and 0xFFFF) != 44395) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_failure() and 0xFFFF) != 59763) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_find_ecus() and 0xFFFF) != 34314) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_j2534_message() and 0xFFFF) != 25239) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_j2534_read() and 0xFFFF) != 46804) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_read_did() and 0xFFFF) != 38710) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_terminal_send() and 0xFFFF) != 48629) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_did_result_lines() and 0xFFFF) != 42044) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_did_title() and 0xFFFF) != 57025) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_kind_label() and 0xFFFF) != 18315) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_result_lines() and 0xFFFF) != 21672) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_result_title() and 0xFFFF) != 22728) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_ecu_title() and 0xFFFF) != 49601) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_normalise_terminal_command() and 0xFFFF) != 19100) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_can_id_11bit() and 0xFFFF) != 62958) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_did() and 0xFFFF) != 43484) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_ecu_pairs_11bit() and 0xFFFF) != 56569) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_timeout_ms() and 0xFFFF) != 25056) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_pid_failure_line() and 0xFFFF) != 28998) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_pid_value_line() and 0xFFFF) != 30383) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_supported_pid_numbers() and 0xFFFF) != 3878) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_supported_pids_line() and 0xFFFF) != 59105) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_terminal_notice() and 0xFFFF) != 19867) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_terminal_reply_text() and 0xFFFF) != 58693) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -938,6 +1127,33 @@ public object FfiConverterUByte: FfiConverter<UByte, Byte> {
 /**
  * @suppress
  */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUInt: FfiConverter<UInt, Int> {
     override fun lift(value: Int): UInt {
         return value.toUInt()
@@ -1037,6 +1253,91 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 
 /**
+ * FFI form of `opencardev_services::obd::EcuDtcs`: one responding ECU.
+ */
+data class EcuDtcs (
+    /**
+     * The response CAN ID the reply arrived on (0x7E8 to 0x7EF).
+     */
+    var `id`: kotlin.UInt
+    , 
+    var `outcome`: DtcOutcome
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEcuDtcs: FfiConverterRustBuffer<EcuDtcs> {
+    override fun read(buf: ByteBuffer): EcuDtcs {
+        return EcuDtcs(
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeDtcOutcome.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EcuDtcs) = (
+            FfiConverterUInt.allocationSize(value.`id`) +
+            FfiConverterTypeDtcOutcome.allocationSize(value.`outcome`)
+    )
+
+    override fun write(value: EcuDtcs, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`id`, buf)
+            FfiConverterTypeDtcOutcome.write(value.`outcome`, buf)
+    }
+}
+
+
+
+/**
+ * One ECU to probe: the CAN ID the tester sends on and the CAN ID the ECU replies on.
+ */
+data class EcuIdPair (
+    var `requestId`: kotlin.UInt
+    , 
+    var `responseId`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEcuIdPair: FfiConverterRustBuffer<EcuIdPair> {
+    override fun read(buf: ByteBuffer): EcuIdPair {
+        return EcuIdPair(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EcuIdPair) = (
+            FfiConverterUInt.allocationSize(value.`requestId`) +
+            FfiConverterUInt.allocationSize(value.`responseId`)
+    )
+
+    override fun write(value: EcuIdPair, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`requestId`, buf)
+            FfiConverterUInt.write(value.`responseId`, buf)
+    }
+}
+
+
+
+/**
  * FFI form of `opencardev_services::obd::EcuReply`: one responding ECU.
  */
 data class EcuReading (
@@ -1077,6 +1378,171 @@ public object FfiConverterTypeEcuReading: FfiConverterRustBuffer<EcuReading> {
             FfiConverterTypeEcuOutcome.write(value.`outcome`, buf)
     }
 }
+
+
+
+/**
+ * One decoded mode 01 value, ready to show.
+ */
+data class PidReading (
+    var `label`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePidReading: FfiConverterRustBuffer<PidReading> {
+    override fun read(buf: ByteBuffer): PidReading {
+        return PidReading(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PidReading) = (
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: PidReading, buf: ByteBuffer) {
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
+ * Which DTC list to read: mode 03 (stored), 07 (pending) or 0A (permanent).
+ */
+
+enum class DtcKind {
+    
+    STORED,
+    PENDING,
+    PERMANENT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDtcKind: FfiConverterRustBuffer<DtcKind> {
+    override fun read(buf: ByteBuffer) = try {
+        DtcKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DtcKind) = 4UL
+
+    override fun write(value: DtcKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What one ECU's DTC list held: its codes, or why its reply was refused.
+ */
+sealed class DtcOutcome {
+    
+    data class Codes(
+        val `codes`: List<kotlin.String>) : DtcOutcome()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Failed(
+        val `error`: uniffi.opencardev_ffi.FfiException) : DtcOutcome()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDtcOutcome : FfiConverterRustBuffer<DtcOutcome>{
+    override fun read(buf: ByteBuffer): DtcOutcome {
+        return when(buf.getInt()) {
+            1 -> DtcOutcome.Codes(
+                FfiConverterSequenceString.read(buf),
+                )
+            2 -> DtcOutcome.Failed(
+                FfiConverterTypeFfiError.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: DtcOutcome): ULong = when(value) {
+        is DtcOutcome.Codes -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`codes`)
+            )
+        }
+        is DtcOutcome.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiError.allocationSize(value.`error`)
+            )
+        }
+    }
+
+    override fun write(value: DtcOutcome, buf: ByteBuffer) {
+        when(value) {
+            is DtcOutcome.Codes -> {
+                buf.putInt(1)
+                FfiConverterSequenceString.write(value.`codes`, buf)
+                Unit
+            }
+            is DtcOutcome.Failed -> {
+                buf.putInt(2)
+                FfiConverterTypeFfiError.write(value.`error`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
 
 
 
@@ -1399,6 +1865,72 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 
 
 
+
+
+/**
+ * Why typed input was refused. `text` names the field and says what it takes, in the
+ * words the CLI uses for the same mistake.
+ */
+sealed class InputException: kotlin.Exception() {
+    
+    class Invalid(
+        
+        val `text`: kotlin.String
+        ) : InputException() {
+        override val message
+            get() = "text=${ `text` }"
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<InputException> {
+        override fun lift(error_buf: RustBuffer.ByValue): InputException = FfiConverterTypeInputError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInputError : FfiConverterRustBuffer<InputException> {
+    override fun read(buf: ByteBuffer): InputException {
+        
+
+        return when(buf.getInt()) {
+            1 -> InputException.Invalid(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: InputException): ULong {
+        return when(value) {
+            is InputException.Invalid -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`text`)
+            )
+        }
+    }
+
+    override fun write(value: InputException, buf: ByteBuffer) {
+        when(value) {
+            is InputException.Invalid -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`text`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
 /**
  * FFI form of `opencardev_core::RefusalReason`.
  */
@@ -1476,6 +2008,167 @@ public object FfiConverterTypeTransportReason: FfiConverterRustBuffer<TransportR
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePidReading: FfiConverterRustBuffer<PidReading?> {
+    override fun read(buf: ByteBuffer): PidReading? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePidReading.read(buf)
+    }
+
+    override fun allocationSize(value: PidReading?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePidReading.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PidReading?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePidReading.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEcuDtcs: FfiConverterRustBuffer<List<EcuDtcs>> {
+    override fun read(buf: ByteBuffer): List<EcuDtcs> {
+        val len = buf.getInt()
+        return List<EcuDtcs>(len) {
+            FfiConverterTypeEcuDtcs.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EcuDtcs>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEcuDtcs.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EcuDtcs>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEcuDtcs.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<EcuIdPair>> {
+    override fun read(buf: ByteBuffer): List<EcuIdPair> {
+        val len = buf.getInt()
+        return List<EcuIdPair>(len) {
+            FfiConverterTypeEcuIdPair.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EcuIdPair>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEcuIdPair.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EcuIdPair>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEcuIdPair.write(it, buf)
+        }
+    }
+}
+        /**
+         * The first two sentences of the send dialogs that may start the adapter's AUTO search.
+         */ fun `autoSearchNotice`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_auto_search_notice(
+    
+        _status)
+}
+    )
+    }
+    
+
         /**
          * The core version, so the Android app can check it matches its bindings.
          */ fun `coreVersion`(): kotlin.String {
@@ -1484,6 +2177,388 @@ public object FfiConverterTypeTransportReason: FfiConverterRustBuffer<TransportR
     UniffiLib.uniffi_opencardev_ffi_fn_func_core_version(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * One PID's value as text with its unit, or `None` if the scan does not show that PID or
+         * the data is too short.
+         */ fun `decodePid`(`pid`: kotlin.UByte, `data`: kotlin.ByteArray): PidReading? {
+            return FfiConverterOptionalTypePidReading.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_decode_pid(
+    
+        
+        FfiConverterUByte.lower(`pid`),
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The PIDs a scan reads after the bitmap, in order.
+         */ fun `decodedPidNumbers`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_decoded_pid_numbers(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before anything is sent.
+         */ fun `describeDtcRead`(`kind`: DtcKind): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_dtc_read(
+    
+        
+        FfiConverterTypeDtcKind.lower(`kind`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The text every frontend shows for a failure. The wording is written once, in
+         * `opencardev-present`, and the CLI shows the same sentences.
+         */ fun `describeFailure`(`error`: FfiException): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_failure(
+    
+        
+        FfiConverterTypeFfiError.lower(`error`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before TesterPresent probes the pairs.
+         */ fun `describeFindEcus`(`pairs`: List<EcuIdPair>): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_find_ecus(
+    
+        
+        FfiConverterSequenceTypeEcuIdPair.lower(`pairs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One CAN message from a J2534 read, as a line.
+         */ fun `describeJ2534Message`(`id`: kotlin.UInt, `data`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_j2534_message(
+    
+        
+        FfiConverterUInt.lower(`id`),
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before the adapter is switched to J2534 mode.
+         */ fun `describeJ2534Read`(`requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `timeoutMs`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_j2534_read(
+    
+        
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterUInt.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before a ReadDataByIdentifier is sent.
+         */ fun `describeReadDid`(`requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `did`: kotlin.UShort): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_read_did(
+    
+        
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterUShort.lower(`did`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the terminal's confirmation shows.
+         */ fun `describeTerminalSend`(`command`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_terminal_send(
+    
+        
+        FfiConverterString.lower(`command`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The body of a DID result card: size, hex bytes, and the bytes as text if printable.
+         */ fun `didResultLines`(`data`: kotlin.ByteArray): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_did_result_lines(
+    
+        
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The heading of a DID result card.
+         */ fun `didTitle`(`did`: kotlin.UShort, `requestId`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_did_title(
+    
+        
+        FfiConverterUShort.lower(`did`),
+        FfiConverterUInt.lower(`requestId`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The list name and OBD mode the buttons, dialog and result use.
+         */ fun `dtcKindLabel`(`kind`: DtcKind): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_dtc_kind_label(
+    
+        
+        FfiConverterTypeDtcKind.lower(`kind`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The result lines for one DTC read, one per answering ECU.
+         */ fun `dtcResultLines`(`ecus`: List<EcuDtcs>): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_dtc_result_lines(
+    
+        
+        FfiConverterSequenceTypeEcuDtcs.lower(`ecus`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The heading of a DTC result.
+         */ fun `dtcResultTitle`(`kind`: DtcKind): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_dtc_result_title(
+    
+        
+        FfiConverterTypeDtcKind.lower(`kind`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The heading of one ECU's scan card.
+         */ fun `ecuTitle`(`id`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_ecu_title(
+    
+        
+        FfiConverterUInt.lower(`id`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The command as the terminal confirms it.
+         */ fun `normaliseTerminalCommand`(`command`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_normalise_terminal_command(
+    
+        
+        FfiConverterString.lower(`command`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * An 11-bit CAN ID, the limit of the ELM327 path. `name` is the field's name for the error.
+         */
+    @Throws(InputException::class) fun `parseCanId11bit`(`text`: kotlin.String, `name`: kotlin.String): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCallWithError(InputException) { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_parse_can_id_11bit(
+    
+        
+        FfiConverterString.lower(`text`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A data identifier: hex that fits 16 bits.
+         */
+    @Throws(InputException::class) fun `parseDid`(`text`: kotlin.String, `name`: kotlin.String): kotlin.UShort {
+            return FfiConverterUShort.lift(
+    uniffiRustCallWithError(InputException) { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_parse_did(
+    
+        
+        FfiConverterString.lower(`text`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `REQUEST:REPLY` pairs of 11-bit IDs, one to 32, split on commas or new lines.
+         */
+    @Throws(InputException::class) fun `parseEcuPairs11bit`(`text`: kotlin.String, `name`: kotlin.String): List<EcuIdPair> {
+            return FfiConverterSequenceTypeEcuIdPair.lift(
+    uniffiRustCallWithError(InputException) { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_parse_ecu_pairs_11bit(
+    
+        
+        FfiConverterString.lower(`text`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A read timeout in whole milliseconds, 1 to 30000.
+         */
+    @Throws(InputException::class) fun `parseTimeoutMs`(`text`: kotlin.String, `name`: kotlin.String): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCallWithError(InputException) { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_parse_timeout_ms(
+    
+        
+        FfiConverterString.lower(`text`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One PID the ECU did not deliver, with its already-worded failure.
+         */ fun `pidFailureLine`(`pid`: kotlin.UByte, `failure`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_pid_failure_line(
+    
+        
+        FfiConverterUByte.lower(`pid`),
+        FfiConverterString.lower(`failure`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One decoded value on the scan card.
+         */ fun `pidValueLine`(`pid`: kotlin.UByte, `label`: kotlin.String, `text`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_pid_value_line(
+    
+        
+        FfiConverterUByte.lower(`pid`),
+        FfiConverterString.lower(`label`),
+        FfiConverterString.lower(`text`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The PIDs listed by a supported-PID bitmap (PID 0x00).
+         */ fun `supportedPidNumbers`(`bitmap`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_supported_pid_numbers(
+    
+        
+        FfiConverterByteArray.lower(`bitmap`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The scan card's supported-PID line, or `None` when the ECU listed none.
+         */ fun `supportedPidsLine`(`pids`: kotlin.ByteArray): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_supported_pids_line(
+    
+        
+        FfiConverterByteArray.lower(`pids`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The notice under the terminal.
+         */ fun `terminalNotice`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_terminal_notice(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * A terminal reply as shown: the reply, or "(no reply)" when it is empty.
+         */ fun `terminalReplyText`(`reply`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_terminal_reply_text(
+    
+        
+        FfiConverterString.lower(`reply`),_status)
 }
     )
     }

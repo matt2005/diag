@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Offline vehicle data: an in-memory model, a CSV importer, and storage in
 //! the DBMUXEv folder layout (see `docs/vehicle-data.md`).
 //!

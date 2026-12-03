@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The bus the ELM327 transport declares, as capabilities (AD-7).
 //!
 //! Only ISO-TP over 11-bit CAN at 500 kbit/s. The adapter runs on protocol AUTO and

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Builds the opencardev CLI for one Rust target and exports it to /output.
 # Usage: build-cli.sh <rust-target>, e.g. x86_64-unknown-linux-gnu or
 # i686-pc-windows-gnu (the 32-bit target J2534 drivers need, AD-11).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Phase 8 and Phase 10 step 2: the built `opencardev` binary against the real Linux J2534
 //! driver and a loopback peer. Host only and EMULATOR evidence; no adapter and no vehicle is
 //! involved.

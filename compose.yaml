@@ -4,6 +4,8 @@
 #   docker compose run --rm --build core-deps
 #   docker compose run --rm --build cli-linux
 #   docker compose run --rm --build cli-windows-i686
+#   docker compose run --rm --build desktop-linux
+#   docker compose run --rm --build desktop-windows
 services:
   test:
     build:
@@ -17,6 +19,7 @@ services:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
 
   core-deps:
     build:
@@ -30,6 +33,7 @@ services:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
 
   cli-linux:
     build:
@@ -37,12 +41,16 @@ services:
       dockerfile: docker/rust.Dockerfile
     platform: linux/amd64
     init: true
-    entrypoint: ["bash", "tools/docker/build-cli.sh", "x86_64-unknown-linux-gnu"]
+    entrypoint:
+      - bash
+      - -c
+      - tools/docker/build-cli.sh x86_64-unknown-linux-gnu && tools/docker/package.sh cli x86_64-unknown-linux-gnu
     command: []
     environment:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
     volumes:
       - type: bind
         source: ./build/docker
@@ -56,15 +64,81 @@ services:
       dockerfile: docker/windows-i686.Dockerfile
     platform: linux/amd64
     init: true
-    entrypoint: ["bash", "tools/docker/build-cli.sh", "i686-pc-windows-gnu"]
+    entrypoint:
+      - bash
+      - -c
+      - tools/docker/build-cli.sh i686-pc-windows-gnu && tools/docker/package.sh cli i686-pc-windows-gnu
     command: []
     environment:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
     volumes:
       - type: bind
         source: ./build/docker
         target: /output
         bind:
           create_host_path: false
+
+  desktop-linux:
+    build:
+      context: ./docker
+      dockerfile: desktop.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint:
+      - bash
+      - -c
+      - tools/docker/build-desktop.sh x86_64-unknown-linux-gnu && tools/docker/package-desktop.sh x86_64-unknown-linux-gnu
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      CARGO_BUILD_JOBS: "2"
+    volumes:
+      - type: bind
+        source: .
+        target: /project
+      - type: bind
+        source: ./build/docker
+        target: /output
+        bind:
+          create_host_path: false
+      - desktop-target:/project/target-desktop
+      - desktop-cargo:/usr/local/cargo/registry
+
+  desktop-windows:
+    build:
+      context: ./docker
+      dockerfile: desktop.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint:
+      - bash
+      - -c
+      - tools/docker/build-desktop.sh x86_64-pc-windows-gnu && tools/docker/package-desktop.sh x86_64-pc-windows-gnu
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      CARGO_BUILD_JOBS: "2"
+    volumes:
+      - type: bind
+        source: .
+        target: /project
+      - type: bind
+        source: ./build/docker
+        target: /output
+        bind:
+          create_host_path: false
+      - desktop-target:/project/target-desktop
+      - desktop-cargo:/usr/local/cargo/registry
+
+volumes:
+  desktop-target:
+  desktop-cargo:

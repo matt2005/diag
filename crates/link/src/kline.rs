@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! ISO 14230-2 (KWP 2000) and ISO 9141-2 K-Line message framing (ISO 14230-2 clause 4).
 //!
 //! A message is a format byte, a target and a source byte, an optional length byte,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! A request and response exchange over a [`Transport`], with no I/O of its own.
 //!
 //! `Session::call` encodes a [`Request`], splits it into fragments, sends them

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Reading what the ELM327 sends back for a bus request: adapter status lines, header
 //! lines, ISO-TP reassembly, and the `ATDPN` protocol check.
 //!

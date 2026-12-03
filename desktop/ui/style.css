@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+main { padding: 0 16px 16px; }
+.banner { background: #14532d; color: #fff; padding: 8px 16px; font-weight: 600; }
+section { margin: 16px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; }
+pre { padding: 8px; border: 1px solid #8884; white-space: pre-wrap; min-height: 2em; }
+#status { min-height: 1.5em; }
+.hint { margin: 4px 0; opacity: 0.8; }
+.refusal { color: #b91c1c; min-height: 1.2em; }
+#status.busy, #status.plan_stale, #status.plan_expired, #status.plan_unknown, #status.declined { color: #b45309; }
+#status.usage, #status.unsupported, #status.operation { color: #b91c1c; }
+dialog { max-width: 640px; }

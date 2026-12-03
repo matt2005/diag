@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! ELM327 transport over a byte stream (Phase 9, steps 2 and 3).
 //!
 //! [`Elm327Transport`] implements the core `Transport` port and
@@ -24,7 +25,7 @@ mod transport;
 mod testing;
 
 pub use command::{BusRequest, Command, Header, MAX_REQUEST_BYTES};
-pub use opencardev_elm327::{AdapterInfo, ByteStream};
+pub use opencardev_elm327::{AdapterInfo, ByteStream, parse_battery_volts};
 pub use profile::elm327_capabilities;
 pub use reply::NO_ECU_REPLY;
 pub use serial::{

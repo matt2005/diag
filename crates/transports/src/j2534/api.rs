@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The J2534 API as safe Rust, one method per API function.
 //!
 //! [`Library`](super::Library) implements this over a loaded DLL. Tests implement

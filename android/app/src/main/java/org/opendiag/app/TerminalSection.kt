@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,10 @@ import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.elm327TerminalCommand
 import uniffi.opencardev_android.elm327TerminalRefusal
+import uniffi.opencardev_ffi.describeTerminalSend
+import uniffi.opencardev_ffi.normaliseTerminalCommand
+import uniffi.opencardev_ffi.terminalNotice
+import uniffi.opencardev_ffi.terminalReplyText
 
 /** One command the user sent and the adapter's reply to it. */
 data class TerminalEntry(val command: String, val reply: String)
@@ -28,23 +33,8 @@ data class TerminalUiState(
     val notRun: String? = null,
 )
 
-const val TERMINAL_NOTICE =
-    "Sends read-only requests only, after you confirm each one: ATI, AT@1, ATRV, ATDP, ATDPN, " +
-        "OBD modes 01, 02, 03, 07, 09 and 0A, UDS read by identifier (22), DTC read (19) and " +
-        "tester present (3E 00). Other AT commands, mode 04 (clear DTCs), mode 08, session " +
-        "changes (10) and every write or reset service are refused. Bench only: a request " +
-        "still transmits on the bus, so do not connect the adapter to a vehicle without " +
-        "authorization."
-
 /** How many commands the terminal keeps on screen. */
 const val TERMINAL_HISTORY_LIMIT = 20
-
-/**
- * [command] as the terminal confirms it: trimmed, uppercase, and with each run of spaces
- * collapsed to one. Display only: what is checked and written is decided by the Rust core.
- */
-fun normaliseTerminalCommand(command: String): String =
-    command.trim().uppercase().split(Regex(" +")).joinToString(" ")
 
 /**
  * Why [command] cannot be sent, or null if it can. The read-only allow-list is the Rust one
@@ -100,7 +90,7 @@ fun TerminalSection(
             enabled = enabled && refusal == null && !state.running,
             modifier = Modifier.padding(top = 8.dp),
         ) { Text("Send") }
-        Text(TERMINAL_NOTICE, modifier = Modifier.padding(top = 8.dp))
+        Text(terminalNotice(), modifier = Modifier.padding(top = 8.dp))
         when {
             state.running -> ResultMessage("Terminal", "Sending...")
             state.notRun != null -> ResultMessage("Terminal did not complete", state.notRun)
@@ -109,7 +99,7 @@ fun TerminalSection(
             ResultBox("Terminal output") {
                 state.history.forEach { entry ->
                     Text("> ${entry.command}")
-                    Text(entry.reply.ifEmpty { "(no reply)" })
+                    Text(terminalReplyText(entry.reply))
                 }
             }
         }
@@ -118,7 +108,7 @@ fun TerminalSection(
     pending?.let { command ->
         ConfirmSend(
             title = "Send to adapter?",
-            text = "Sends \"$command\" to the adapter.",
+            text = describeTerminalSend(command),
             confirmLabel = "Send",
             onConfirm = { onSend(command) },
             onDismiss = { pending = null },

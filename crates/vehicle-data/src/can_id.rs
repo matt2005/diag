@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Validated CAN identifier for the vehicle data file.
 //!
 //! Values up to `0x7FF` are 11-bit and display with three hex digits; larger

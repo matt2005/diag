@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import uniffi.opencardev_android.elm327CurrentData
 import uniffi.opencardev_ffi.EcuOutcome
 import uniffi.opencardev_ffi.FfiException
 import uniffi.opencardev_ffi.TransportReason
+import uniffi.opencardev_ffi.supportedPidNumbers
 
 /**
  * SIMULATED evidence. The ELM327 text is hand-written (see [RecordedElm327]), fed through
@@ -26,7 +28,7 @@ class FakePipeScanTest {
         val bitmaps = readings.map { (it.outcome as EcuOutcome.Data).bytes.map { b -> b.toInt() and 0xFF } }
         assertEquals(listOf(listOf(0xBE, 0x3E, 0xA8, 0x13), listOf(0x98, 0x18, 0x00, 0x01)), bitmaps)
         assertEquals(listOf("ATI", "ATE0", "ATH1", "ATS1", "ATAR", "ATSH7DF", "0100", "ATDPN"), source.written)
-        assertTrue(0x0C in supportedPids((readings[0].outcome as EcuOutcome.Data).bytes))
+        assertTrue(0x0C.toByte() in supportedPidNumbers((readings[0].outcome as EcuOutcome.Data).bytes))
     }
 
     @Test
@@ -54,7 +56,7 @@ class FakePipeScanTest {
         val report = (scanWith(RecordedElm327(replies)) as ScanOutcome.Report).ecus
         assertTrue(report[0].failures.isEmpty())
         assertEquals(
-            listOf(EcuFailure(0x0C, FailureView(FailureKind.NegativeResponse, "service 0x01, code 0x12"))),
+            listOf(EcuFailure(0x0C, "ECU refused service 0x01 with response code 0x12")),
             report[1].failures,
         )
     }
@@ -72,7 +74,7 @@ class FakePipeScanTest {
         for (ecu in report) {
             val failure = ecu.failures.single()
             assertEquals(0x0C, failure.pid)
-            assertEquals(FailureKind.Adapter, failure.failure.kind)
+            assertTrue(failure.failure, failure.failure.startsWith("adapter refused the request"))
         }
         assertTrue("010D" in source.written)
     }
@@ -91,7 +93,7 @@ class FakePipeScanTest {
         val source = RecordedElm327(replies)
         val outcome = scanWith(source)
         assertEquals(
-            ScanOutcome.Failed(FailureView(FailureKind.Protocol, "the port did not identify as an ELM327")),
+            ScanOutcome.Failed("protocol error: the port did not identify as an ELM327"),
             outcome,
         )
         assertEquals(listOf("ATI"), source.written)
@@ -105,7 +107,8 @@ class FakePipeScanTest {
             "ATDP" to "ATDP\rAUTO, ISO 9141-2\r\r>",
         )
         val outcome = scanWith(RecordedElm327(replies))
-        assertEquals(FailureKind.Adapter, (outcome as ScanOutcome.Failed).failure.kind)
+        val failure = (outcome as ScanOutcome.Failed).failure
+        assertTrue(failure, failure.startsWith("adapter refused the request"))
     }
 
     @Test
@@ -122,7 +125,7 @@ class FakePipeScanTest {
     fun aDroppedRunOfBytesIsATransportFailureNotAPartialReply() {
         // Capacity 4 cannot hold a 7-byte chunk, so the queue drops it and counts it.
         val outcome = runScan(QueuedBytePipe(RecordedElm327(), capacityBytes = 4))
-        assertEquals(ScanOutcome.Failed(FailureView(FailureKind.Transport, "other")), outcome)
+        assertEquals(ScanOutcome.Failed("transport failed (Other)"), outcome)
     }
 
     @Test

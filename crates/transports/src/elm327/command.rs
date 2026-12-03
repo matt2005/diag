@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The typed allow-list of everything the ELM327 transport writes (OD-14).
 //!
 //! Every byte the transport sends to the adapter is the encoding of one [`Command`],

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Minimal protobuf for the J2534 link, following `protocol/j2534.proto`.
 //!
 //! The reader handles varints (at most 10 bytes), length-delimited fields and

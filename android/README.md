@@ -4,7 +4,8 @@ A single-activity Compose app (application id `org.opendiag.app`). It shows the 
 `core_version()`, a header that reads "Adapter connected" or "No adapter connected" from USB attach
 and detach, and a scan screen. It has USB serial code (`UsbSerialPipe`, `UsbAdapterConnector`, over
 usb-serial-for-android) for the OpenDIAG adapter, and sections for Test adapter, Scan over USB, read
-data identifier, find ECUs, J2534 read and a read-only terminal. The scan can also run over
+data identifier, find ECUs, trouble codes (read-only, modes 03, 07 and 0A), J2534 read and a
+read-only terminal. The scan can also run over
 hand-written ELM327 text (`RecordedElm327`). Bytes pass through `QueuedBytePipe`, a fixed-capacity
 byte queue that counts drops. There is no Bluetooth code. All calls into Rust run on one worker
 thread (`ScanWorker`), never the main thread.
@@ -27,6 +28,25 @@ bindings under `app/src/main/java/uniffi/` are generated from that library and a
 JVM unit tests load a host build of the same crate: the `buildHostCore` Gradle task runs
 `cargo build` for it, so they need `cargo` (the android image has it).
 
+## What the Kotlin does not do
+
+The app renders state and forwards taps. Parsing, validation, wording and decoding live in Rust
+(`crates/present`, exported through `crates/ffi` and `crates/android`), so the CLI and the app
+show the same text for the same input:
+
+- failure sentences (`describeFailure`) and the "no codes" and per-ECU DTC lines;
+- the ID, DID, timeout and ECU-pair fields (`parseCanId11bit`, `parseDid`, `parseTimeoutMs`,
+  `parseEcuPairs11bit`; a rejected field shows Rust's error text) and the confirmation dialog
+  sentences (`describeReadDid`, `describeFindEcus`, `describeJ2534Read`);
+- the supported-PID bitmap and the PID decoders (`supportedPidNumbers`, `decodePid`);
+- the Find ECUs result (`describeEcuAnswer`, `describeFindSummary`: answered, refused with its
+  code, malformed, silent, or not checked), the DID card, J2534 lines, scan card text and the
+  adapter-test lines (`describeAdapterInfo`).
+
+What stays in Kotlin is platform glue: the USB permission flow, the Compose layout, and
+`QueuedBytePipe`, the thread-safe byte queue between the USB callbacks and Rust. The JVM tests for
+the moved logic now run in Rust (`cargo test -p opencardev-present`).
+
 ## Build
 
 From the repo root, with the `opencardev-android` image built (`docker/android.Dockerfile`):
@@ -41,6 +61,8 @@ On Windows, run this inside WSL (`wsl -d Debian`).
 
 The APK lands at `android/app/build/outputs/apk/debug/app-debug.apk`. It is not committed.
 
-The one Compose UI test file, `ScanScreenTest.kt`, is under `androidTest` and needs a device or
-emulator (or Robolectric, which is not a dependency here); `testDebugUnitTest` does not run it. The
-screen's data mapping is covered by JVM tests.
+The Compose UI tests, `ScanScreenTest.kt` and `DtcSectionTest.kt`, are under `androidTest` and need
+a device or emulator (or Robolectric, which is not a dependency here); `testDebugUnitTest` does not
+run them. Build the test APK with `./gradlew assembleDebugAndroidTest`, install it with `adb`, and
+run `am instrument`. Both passed on the LDPlayer emulator and a Pixel 8 Pro on 2026-12-02, over
+canned results with no adapter. The screens' data mapping is covered by JVM tests.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The port through which preflight asks the user to confirm a write (AD-5).
 //!
 //! `Interaction` answers one question: does the user confirm this described

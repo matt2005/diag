@@ -1,11 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.fail
 import org.junit.Test
-import uniffi.opencardev_android.PipeException
 
 /** Plain JVM tests of the queue; no native library is loaded. Simulated: no adapter. */
 class QueuedBytePipeTest {
@@ -59,15 +58,7 @@ class QueuedBytePipeTest {
     fun closeFailsLaterCallsAsDisconnected() {
         val pipe = QueuedBytePipe(silent)
         pipe.close()
-        try {
-            pipe.write(byteArrayOf(1))
-            fail("write after close")
-        } catch (_: PipeException.Disconnected) {
-        }
-        try {
-            pipe.read(1u)
-            fail("read after close")
-        } catch (_: PipeException.Disconnected) {
-        }
+        assertDisconnected("write after close") { pipe.write(byteArrayOf(1)) }
+        assertDisconnected("read after close") { pipe.read(1u) }
     }
 }

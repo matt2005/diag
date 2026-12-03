@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 /// Why a transport failed, in terms that do not depend on the platform (AD-9).
 ///
 /// Android maps its BLE, USB, and Bluetooth errors onto these reasons, so the

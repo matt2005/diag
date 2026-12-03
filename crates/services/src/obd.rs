@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! OBD-II (SAE J1979, ISO 15031-5): read-only modes and PID decoders.
 //!
 //! Only the read-only modes are implemented: 01 (current data), 02 (freeze frame),
@@ -69,13 +70,22 @@ impl PidSet {
 
     /// Maps the bitmap for `base` to PIDs. The first bit (MSB of the first byte) is
     /// `base + 1` and the last bit (LSB of the last byte) is `base + 0x20`.
-    fn from_bitmap(base: u8, bitmap: [u8; 4]) -> Self {
+    pub fn from_bitmap(base: u8, bitmap: [u8; 4]) -> Self {
         let bits = u32::from_be_bytes(bitmap);
         let pids = (0..32u8)
             .filter(|&index| bits & (1u32 << (31 - index)) != 0)
             .map(|index| base + index + 1)
             .collect();
         Self { pids }
+    }
+}
+
+/// The PIDs listed by a first supported-PID bitmap (PID 0x00). A bitmap that is not four bytes
+/// lists none.
+pub fn supported_pids_from_bitmap(bitmap: &[u8]) -> Vec<u8> {
+    match <[u8; 4]>::try_from(bitmap) {
+        Ok(bytes) => PidSet::from_bitmap(0x00, bytes).pids().to_vec(),
+        Err(_) => Vec::new(),
     }
 }
 
@@ -191,6 +201,88 @@ pub struct EcuReply {
     pub data: Result<Vec<u8>, CoreError>,
 }
 
+/// One PID's outcome on one ECU: its data bytes after the echo, or why that reply was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PidRead {
+    pub pid: u8,
+    pub data: Result<Vec<u8>, CoreError>,
+}
+
+/// What one responding ECU delivered over a current-data scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcuScan {
+    /// The response ID the replies arrived on.
+    pub id: u32,
+    /// The PIDs its PID 0x00 bitmap listed. Empty if that read failed for this ECU.
+    pub supported: Vec<u8>,
+    /// What it delivered, in the order read: a failed bitmap is `pid` 0x00.
+    pub reads: Vec<PidRead>,
+}
+
+/// Reads the supported-PID bitmap (PID 0x00) from every ECU that answers, then each of `pids`
+/// that some ECU lists. The one scan the Android app and the desktop GUI both run.
+///
+/// A failure of the first call (nothing has been read) is the whole call's `Err`. A later call
+/// that fails as a whole is recorded as that failure on each ECU that listed the PID, and what
+/// was already read is kept. A refused reply stays on its own ECU. A silent bus is an empty list.
+pub fn scan_current_data(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+    pids: &[u8],
+) -> Result<Vec<EcuScan>, CoreError> {
+    let mut ecus: std::collections::BTreeMap<u32, EcuScan> = std::collections::BTreeMap::new();
+    for reply in functional_current_data(link, timing, 0x00)? {
+        let ecu = ecus.entry(reply.id).or_insert_with(|| EcuScan {
+            id: reply.id,
+            supported: Vec::new(),
+            reads: Vec::new(),
+        });
+        match reply.data {
+            Ok(bytes) => ecu.supported = supported_pids_from_bitmap(&bytes),
+            Err(error) => ecu.reads.push(PidRead {
+                pid: 0x00,
+                data: Err(error),
+            }),
+        }
+    }
+    for &pid in pids {
+        let listing: Vec<u32> = ecus
+            .values()
+            .filter(|ecu| ecu.supported.contains(&pid))
+            .map(|ecu| ecu.id)
+            .collect();
+        if listing.is_empty() {
+            continue;
+        }
+        match functional_current_data(link, timing, pid) {
+            Err(error) => {
+                for id in listing {
+                    if let Some(ecu) = ecus.get_mut(&id) {
+                        ecu.reads.push(PidRead {
+                            pid,
+                            data: Err(error.clone()),
+                        });
+                    }
+                }
+            }
+            Ok(replies) => {
+                for reply in replies {
+                    let ecu = ecus.entry(reply.id).or_insert_with(|| EcuScan {
+                        id: reply.id,
+                        supported: Vec::new(),
+                        reads: Vec::new(),
+                    });
+                    ecu.reads.push(PidRead {
+                        pid,
+                        data: reply.data,
+                    });
+                }
+            }
+        }
+    }
+    Ok(ecus.into_values().collect())
+}
+
 /// Current data for one PID from every ECU that answers, mode 01 sent to
 /// `FUNCTIONAL_REQUEST_ID`. Each reply is checked as `current_data` checks one: mode
 /// byte 0x41, then the PID echoed, then the data. `7F 01 code` is a NegativeResponse
@@ -221,18 +313,23 @@ pub fn functional_current_data(
 
 /// Checks one mode 01 reply for `pid` and returns the data after the echo.
 fn check_current_data(reply: &[u8], pid: u8) -> Result<Vec<u8>, CoreError> {
-    // The shared classification names `7F 01 code`. Response pending is not waited for
-    // here (see `functional_current_data`), so it is that ECU's NegativeResponse.
-    match classify_reply(MODE_CURRENT_DATA, reply) {
+    check_functional(reply, MODE_CURRENT_DATA, &[pid])
+}
+
+/// Checks one reply to a functional request and returns the data after the echo. The
+/// shared classification names `7F mode code`. Response pending is not waited for here
+/// (see `functional_current_data`), so it is that ECU's NegativeResponse.
+fn check_functional(reply: &[u8], mode: u8, echo: &[u8]) -> Result<Vec<u8>, CoreError> {
+    match classify_reply(mode, reply) {
         Classified::Negative(code) => Err(CoreError::NegativeResponse {
-            service: MODE_CURRENT_DATA,
+            service: mode,
             code,
         }),
         Classified::Pending => Err(CoreError::NegativeResponse {
-            service: MODE_CURRENT_DATA,
+            service: mode,
             code: RESPONSE_PENDING,
         }),
-        _ => check_echo(reply, MODE_CURRENT_DATA, &[pid]).map(<[u8]>::to_vec),
+        _ => check_echo(reply, mode, echo).map(<[u8]>::to_vec),
     }
 }
 
@@ -410,11 +507,95 @@ pub fn calibration_id(link: &mut dyn MessageLink, timing: Timing) -> Result<Vec<
     )
 }
 
-/// Reads a DTC list. The reply carries 2-byte codes with no count byte. Each code
-/// starts with its first byte. A `0000` code is padding and is skipped.
+/// Reads a DTC list. The reply carries 2-byte codes with no count byte.
 fn read_dtcs(link: &mut dyn MessageLink, timing: Timing, mode: u8) -> Result<Vec<Dtc>, CoreError> {
     let data = query(link, timing, mode, &[], &[])?;
-    if data.len() % 2 != 0 {
+    dtcs_from_bytes(&data)
+}
+
+/// One ECU's answer to a functional DTC request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcuDtcs {
+    /// The response CAN ID the reply arrived on (0x7E8 to 0x7EF).
+    pub id: u32,
+    /// The codes, or why this ECU's reply was refused.
+    pub codes: Result<Vec<Dtc>, CoreError>,
+}
+
+/// Stored DTCs from every ECU that answers, mode 03 sent to `FUNCTIONAL_REQUEST_ID`.
+/// A silent ECU has no entry. Only a failure of the call itself is `Err`.
+pub fn functional_stored_dtcs(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+) -> Result<Vec<EcuDtcs>, CoreError> {
+    functional_dtcs(link, timing, MODE_STORED_DTCS)
+}
+
+/// Which trouble code list is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DtcList {
+    Stored,
+    Pending,
+    Permanent,
+}
+
+/// One DTC list (mode 03, 07 or 0A) from every ECU that answers. The one call every frontend
+/// makes, so none of them picks the mode byte itself.
+pub fn functional_dtc_list(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+    list: DtcList,
+) -> Result<Vec<EcuDtcs>, CoreError> {
+    match list {
+        DtcList::Stored => functional_stored_dtcs(link, timing),
+        DtcList::Pending => functional_pending_dtcs(link, timing),
+        DtcList::Permanent => functional_permanent_dtcs(link, timing),
+    }
+}
+
+/// Pending DTCs from every ECU that answers, mode 07.
+pub fn functional_pending_dtcs(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+) -> Result<Vec<EcuDtcs>, CoreError> {
+    functional_dtcs(link, timing, MODE_PENDING_DTCS)
+}
+
+/// Permanent DTCs from every ECU that answers, mode 0A.
+pub fn functional_permanent_dtcs(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+) -> Result<Vec<EcuDtcs>, CoreError> {
+    functional_dtcs(link, timing, MODE_PERMANENT_DTCS)
+}
+
+/// Shared by the three functional DTC reads: one request, one checked reply per ECU.
+fn functional_dtcs(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+    mode: u8,
+) -> Result<Vec<EcuDtcs>, CoreError> {
+    let replies = link.request_functional(
+        FUNCTIONAL_REQUEST_ID,
+        &request(mode, &[]),
+        &obd_responders(),
+        timing.p2,
+    )?;
+    Ok(replies
+        .into_iter()
+        .map(|FunctionalReply { id, payload }| EcuDtcs {
+            id,
+            codes: payload
+                .and_then(|reply| check_functional(&reply, mode, &[]))
+                .and_then(|data| dtcs_from_bytes(&data)),
+        })
+        .collect())
+}
+
+/// Decodes a DTC reply body. Each code is two bytes with no count byte. A `0000` code is
+/// padding and is skipped.
+fn dtcs_from_bytes(data: &[u8]) -> Result<Vec<Dtc>, CoreError> {
+    if !data.len().is_multiple_of(2) {
         return Err(CoreError::Protocol {
             what: "OBD DTC reply has an odd number of bytes",
         });
@@ -548,6 +729,87 @@ mod tests {
             id,
             payload: Ok(payload.to_vec()),
         }
+    }
+
+    /// A functional link that answers each PID from a table, as the bus would.
+    struct PerPidLink(Vec<(u8, Result<Vec<FunctionalReply>, CoreError>)>);
+
+    impl FunctionalMessageLink for PerPidLink {
+        fn request_functional(
+            &mut self,
+            _functional_id: u32,
+            payload: &[u8],
+            _responders: &[FunctionalResponder],
+            _timeout: Duration,
+        ) -> Result<Vec<FunctionalReply>, CoreError> {
+            let pid = payload[1];
+            self.0
+                .iter()
+                .find(|(listed, _)| *listed == pid)
+                .map(|(_, answer)| answer.clone())
+                .unwrap_or(Ok(Vec::new()))
+        }
+    }
+
+    /// SIMULATED. The scan reads the bitmap, then only the PIDs an ECU lists, and keeps a
+    /// refusal on its ECU and a failed call on every ECU that listed that PID.
+    #[test]
+    fn a_current_data_scan_keeps_each_failure_where_it_happened() {
+        let mut link = PerPidLink(vec![
+            (
+                0x00,
+                Ok(vec![
+                    ecu(0x7E9, &[0x41, 0x00, 0x08, 0x18, 0x00, 0x01]),
+                    ecu(0x7E8, &[0x41, 0x00, 0xBE, 0x3E, 0xA8, 0x13]),
+                ]),
+            ),
+            (0x05, Ok(vec![ecu(0x7E8, &[0x41, 0x05, 0x5A])])),
+            (0x0C, Err(CoreError::Timeout)),
+        ]);
+
+        let scan =
+            scan_current_data(&mut link, Timing::default(), &[0x05, 0x0C, 0x0D]).expect("scan");
+
+        assert_eq!(
+            scan.iter().map(|ecu| ecu.id).collect::<Vec<_>>(),
+            [0x7E8, 0x7E9]
+        );
+        assert_eq!(scan[0].supported.len(), 17);
+        assert_eq!(
+            scan[0].reads,
+            [
+                PidRead {
+                    pid: 0x05,
+                    data: Ok(vec![0x5A])
+                },
+                PidRead {
+                    pid: 0x0C,
+                    data: Err(CoreError::Timeout)
+                },
+            ]
+        );
+        // 0x7E9 lists 0C too and sent no 05 or 0D data: the failed 0C call is recorded on it.
+        assert!(
+            scan[1]
+                .reads
+                .iter()
+                .all(|read| read.pid == 0x0C || read.pid == 0x0D)
+        );
+    }
+
+    /// SIMULATED. A failure of the first call is the whole call's failure.
+    #[test]
+    fn a_failed_bitmap_call_fails_the_scan() {
+        let mut link = PerPidLink(vec![(0x00, Err(CoreError::Timeout))]);
+
+        assert_eq!(
+            scan_current_data(&mut link, Timing::default(), &[0x05]),
+            Err(CoreError::Timeout)
+        );
+        assert_eq!(
+            scan_current_data(&mut PerPidLink(Vec::new()), Timing::default(), &[0x05]),
+            Ok(Vec::new())
+        );
     }
 
     #[test]

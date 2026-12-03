@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! ISO 15765-2 over raw CAN frames: segmentation, flow control, and reassembly.
 //! Normal and extended addressing are supported, and so is the escaped 32-bit message
 //! length for messages over 4095 bytes.

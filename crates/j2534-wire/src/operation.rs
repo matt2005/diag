@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The operation byte of a request frame, for the read-only RPC subset.
 //!
 //! The firmware does not keep a table. `j2534_core_request(op, ...)` in

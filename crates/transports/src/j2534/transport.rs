@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The J2534 transport: one device, one physical channel, and optionally one
 //! ISO 15765 logical channel on that physical channel.
 //!

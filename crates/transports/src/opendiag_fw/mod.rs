@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The OpenDIAG adapter through its own J2534 driver (Phase 10, D2).
 //!
 //! The USB CDC link lives inside the driver, so this module adds no transport of
@@ -11,7 +12,7 @@
 
 mod identity;
 
-pub use identity::{OpenDiagIdentity, PROFILE_WIRE_REVISION, Unidentified, identify};
+pub use identity::{API_VERSION, OpenDiagIdentity, PROFILE_WIRE_REVISION, Unidentified, identify};
 
 use opencardev_core::{Capabilities, CoreError};
 

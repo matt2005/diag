@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 plugins {
     alias(libs.plugins.android.application)
     // AGP 9 has built-in Kotlin; the Compose compiler plugin at the Kotlin pin raises it to 2.4.21.

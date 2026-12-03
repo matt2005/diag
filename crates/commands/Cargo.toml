@@ -1,0 +1,22 @@
+[package]
+name = "opencardev-commands"
+description = "The command logic the CLI and the desktop GUI share: identity gate, adapters, voltage, scan, read DID"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Not a core crate: it opens drivers and serial ports through `opencardev-transports`. The
+# command logic itself stays generic over the core `Transport` port (AD-2), and every frontend
+# (the CLI, the GUI backend) calls it instead of keeping its own copy. It must not depend on a
+# UI toolkit; `check-core-deps.sh` guards the frontends that use it.
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-elm327 = { path = "../elm327" }
+opencardev-link = { path = "../link" }
+opencardev-present = { path = "../present" }
+opencardev-services = { path = "../services" }
+# `enumeration` is on by default in the transports crate; it is named here because
+# `adapters --transport elm327` calls `list_elm327_ports`, which exists only with it.
+opencardev-transports = { path = "../transports", features = ["enumeration"] }

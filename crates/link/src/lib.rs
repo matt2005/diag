@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Link-layer framing (architecture AD-6).
 //!
 //! Turns complete messages into bus frames and back. Services above this

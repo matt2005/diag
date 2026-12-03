@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! `opencardev adapters` off Windows must say it cannot enumerate. An empty list would
 //! read as "no adapters are installed", which is a different statement.
 #![cfg(not(windows))]

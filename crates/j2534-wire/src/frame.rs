@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! One link frame: 16-byte header, payload, CRC-32.
 //!
 //! Layout: bytes 0..4 magic `J253`, 4 version (1), 5 operation, 6..8 flags,

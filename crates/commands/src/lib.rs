@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The command logic shared by the CLI and the desktop GUI backend.
+//!
+//! It holds the identity gate, the checks that must always run before a bus is touched, the
+//! adapter listings, voltage, scan and read DID, and the two functions that open a driver or a
+//! serial port. A frontend parses its input into the request types, calls these, and renders the
+//! results with `opencardev-present`. It keeps no copy of any of this.
+
+pub mod adapters;
+pub mod confirm;
+pub mod error;
+pub mod open;
+pub mod ops;
+pub mod request;
+
+pub use confirm::{Confirm, Plan, authorize, output_failure};
+pub use error::Failure;
+pub use open::{
+    elm327_read_did, open_elm327, open_elm327_stream, open_transport, open_transport_identified,
+};
+pub use request::{BusArgs, DriverArgs, Elm327Args, ReadDidArgs, ScanArgs, Target};

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Builds and tests the Android app in Docker: the Rust gate for the Android and J2534
 # crates, the UniFFI Kotlin bindings, and the Gradle unit tests and debug APK. Run it
 # from WSL (wsl -d Debian -- bash tools/docker/build-android.sh). Nothing is installed

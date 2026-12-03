@@ -1,0 +1,16 @@
+[package]
+name = "opencardev-present"
+description = "The words the CLI, the Android app and the desktop GUI show for the same result"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Text only: it depends on the core, the services (the decoders) and the ELM327 framing
+# (the adapter answers it words) and nothing else, so no UI or platform crate can reach it
+# through here (AD-1). Keep this list to those three.
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-elm327 = { path = "../elm327" }
+opencardev-services = { path = "../services" }

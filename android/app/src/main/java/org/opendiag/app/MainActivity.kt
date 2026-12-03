@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import android.os.Bundle
@@ -20,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
+import uniffi.opencardev_ffi.DtcKind
+import uniffi.opencardev_ffi.EcuIdPair
 import uniffi.opencardev_ffi.coreVersion
 
 // Every call into Rust runs on the scan worker thread, never the main thread (OD-A7).
@@ -36,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
     private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
     private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
+    private var dtcState by mutableStateOf<DtcUiState>(DtcUiState.Idle)
     private var terminalState by mutableStateOf(TerminalUiState())
     private var adapterAttached by mutableStateOf(false)
 
@@ -103,6 +107,12 @@ class MainActivity : ComponentActivity() {
                             onFind = ::runFindEcus,
                             modifier = Modifier.padding(top = 16.dp),
                         )
+                        DtcSection(
+                            state = dtcState,
+                            enabled = !usbBusy(),
+                            onRead = ::runReadDtcs,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
                         TerminalSection(
                             state = terminalState,
                             enabled = !usbBusy(),
@@ -123,7 +133,8 @@ class MainActivity : ComponentActivity() {
     private fun usbBusy(): Boolean =
         scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
             readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
-            findEcusState == FindEcusUiState.Running || terminalState.running
+            findEcusState == FindEcusUiState.Running || dtcState == DtcUiState.Running ||
+            terminalState.running
 
     /**
      * READ-ONLY. The only bytes this scan sends are the ELM327 identity check (ATI, which a port
@@ -193,12 +204,26 @@ class MainActivity : ComponentActivity() {
      * clear, session change, security access or routine path, and none may be added to this method.
      * Same bench-only rule as the scan.
      */
-    private fun runFindEcus(pairs: List<EcuPair>) = runOnAdapter(
+    private fun runFindEcus(pairs: List<EcuIdPair>) = runOnAdapter(
         markRunning = { findEcusState = FindEcusUiState.Running; true },
         notRun = { findEcusState = FindEcusUiState.NotRun(usbReason(it)) },
         work = { pipe -> findEcus(pipe, pairs) },
     ) { result ->
         findEcusState = result.getOrElse { FindEcusUiState.NotRun(usbReason(it)) }
+    }
+
+    /**
+     * READ-ONLY. Sends only OBD mode 03, 07 or 0A (stored, pending or permanent trouble codes),
+     * written by the Rust `elm327_read_dtcs` over the pipe, and only after the user confirms in
+     * the dialog. No clear (mode 04), write, session change, security access or routine path, and
+     * none may be added to this method. Same bench-only rule as the scan.
+     */
+    private fun runReadDtcs(kind: DtcKind) = runOnAdapter(
+        markRunning = { dtcState = DtcUiState.Running; true },
+        notRun = { dtcState = DtcUiState.NotRun(usbReason(it)) },
+        work = { pipe -> readDtcs(pipe, kind) },
+    ) { result ->
+        dtcState = result.getOrElse { DtcUiState.NotRun(usbReason(it)) }
     }
 
     /**

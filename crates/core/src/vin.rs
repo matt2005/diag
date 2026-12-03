@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! VIN to project code mapping (Phase 7, plan A2).
 //!
 //! The rule table is supplied by the caller (plan D1). No built-in vehicle data

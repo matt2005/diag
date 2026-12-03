@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Adapter transports (architecture AD-2, AD-7, AD-8).
 //!
 //! Each transport implements `opencardev_core::Transport` and declares its

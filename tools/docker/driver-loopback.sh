@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Phase 2, 5, 8 and 10: runs the transport, the ISO-TP link and the CLI against the real Linux J2534
 # driver and a loopback peer. Host only; no adapter is touched.
 #

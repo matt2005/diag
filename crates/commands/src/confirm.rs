@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The confirmation before any traffic reaches an ECU.
 //!
 //! The plan (device, bus, ECU IDs, action) is printed every time. `--yes` skips
@@ -5,33 +6,22 @@
 
 use std::io::Write;
 
+use opencardev_present::{ASSUME_YES_LINE, plan_lines};
+
 use crate::error::Failure;
+
+pub use opencardev_present::Plan;
 
 /// Asks the user whether to go ahead. Main answers from stdin. Tests script the answer.
 pub trait Confirm {
     fn confirm(&mut self) -> bool;
 }
 
-/// What a command is about to send, in words the user can check against the request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plan {
-    pub device: String,
-    pub bus: String,
-    /// One line per ECU, as `request 0x7E0, reply 0x7E8`.
-    pub ecus: Vec<String>,
-    pub action: String,
-}
-
-impl Plan {
-    fn render(&self, out: &mut dyn Write) -> std::io::Result<()> {
-        writeln!(out, "Device: {}", self.device)?;
-        writeln!(out, "Bus:    {}", self.bus)?;
-        writeln!(out, "ECUs:")?;
-        for ecu in &self.ecus {
-            writeln!(out, "  {ecu}")?;
-        }
-        writeln!(out, "Action: {}", self.action)
+fn render(plan: &Plan, out: &mut dyn Write) -> std::io::Result<()> {
+    for line in plan_lines(plan) {
+        writeln!(out, "{line}")?;
     }
+    Ok(())
 }
 
 /// Prints the plan, then returns whether the command may send it. With `assume_yes`
@@ -42,9 +32,9 @@ pub fn authorize(
     confirm: &mut dyn Confirm,
     out: &mut dyn Write,
 ) -> Result<bool, Failure> {
-    plan.render(out).map_err(output_failure)?;
+    render(plan, out).map_err(output_failure)?;
     if assume_yes {
-        writeln!(out, "--yes given: not asking for confirmation.").map_err(output_failure)?;
+        writeln!(out, "{ASSUME_YES_LINE}").map_err(output_failure)?;
         return Ok(true);
     }
     Ok(confirm.confirm())

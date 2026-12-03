@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! ISO 15765-2 (ISO-TP) PDU codec over classic CAN.
 //!
 //! This module only converts between payloads and the 8-byte CAN data of each

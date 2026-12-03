@@ -31,10 +31,16 @@ import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import uniffi.opencardev_ffi.DtcKind
+import uniffi.opencardev_ffi.EcuDtcs
 import uniffi.opencardev_ffi.EcuReading
+import uniffi.opencardev_ffi.FfiConverterTypeDtcKind
+import uniffi.opencardev_ffi.FfiConverterTypeEcuDtcs
 import uniffi.opencardev_ffi.FfiConverterTypeEcuReading
 import uniffi.opencardev_ffi.FfiConverterTypeFfiError
 import uniffi.opencardev_ffi.FfiException
+import uniffi.opencardev_ffi.RustBuffer as RustBufferDtcKind
+import uniffi.opencardev_ffi.RustBuffer as RustBufferEcuDtcs
 import uniffi.opencardev_ffi.RustBuffer as RustBufferEcuReading
 import uniffi.opencardev_ffi.RustBuffer as RustBufferFfiError
 
@@ -715,6 +721,12 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_opencardev_android_checksum_func_describe_adapter_info(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_describe_ecu_answer(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_describe_find_summary(
+    ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_adapter_info(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_current_data(
@@ -722,6 +734,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_opencardev_android_checksum_func_elm327_find_ecus(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_read_did(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_elm327_read_dtcs(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_elm327_scan_current_data(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_terminal_command(
     ): Int
@@ -769,6 +785,12 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_method_bytepipe_take_dropped_bytes(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_opencardev_android_fn_func_describe_adapter_info(`info`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_describe_ecu_answer(`answer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_describe_find_summary(`answers`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_adapter_info(`pipe`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_current_data(`pipe`: Long,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -776,6 +798,10 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_func_elm327_find_ecus(`pipe`: Long,`candidates`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_read_did(`pipe`: Long,`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_elm327_read_dtcs(`pipe`: Long,`kind`: RustBufferDtcKind.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_elm327_scan_current_data(`pipe`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_terminal_command(`pipe`: Long,`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -902,6 +928,15 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_opencardev_android_checksum_func_describe_adapter_info() and 0xFFFF) != 23031) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_describe_ecu_answer() and 0xFFFF) != 41651) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_describe_find_summary() and 0xFFFF) != 8232) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_adapter_info() and 0xFFFF) != 48847) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -912,6 +947,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_did() and 0xFFFF) != 32040) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_dtcs() and 0xFFFF) != 17267) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_scan_current_data() and 0xFFFF) != 19180) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_terminal_command() and 0xFFFF) != 8786) {
@@ -1194,29 +1235,6 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
-    }
-}
-
-/**
- * @suppress
- */
-public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
-    override fun lift(value: Byte): Boolean {
-        return value.toInt() != 0
-    }
-
-    override fun read(buf: ByteBuffer): Boolean {
-        return lift(buf.get())
-    }
-
-    override fun lower(value: Boolean): Byte {
-        return if (value) 1.toByte() else 0.toByte()
-    }
-
-    override fun allocationSize(value: Boolean) = 1UL
-
-    override fun write(value: Boolean, buf: ByteBuffer) {
-        buf.put(lower(value))
     }
 }
 
@@ -1779,7 +1797,7 @@ public object FfiConverterTypeAdapterInfo: FfiConverterRustBuffer<AdapterInfo> {
 
 
 /**
- * Whether a candidate ECU answered its TesterPresent request, or why it could not be
+ * What a candidate ECU answered to its TesterPresent request, or why it could not be
  * checked.
  */
 data class EcuAnswer (
@@ -1788,9 +1806,9 @@ data class EcuAnswer (
     var `responseId`: kotlin.UInt
     , 
     /**
-     * `true` when anything answered on `response_id`. Always `false` with a `failure`.
+     * What came back on `response_id`. `Silent` whenever there is a `failure`.
      */
-    var `answered`: kotlin.Boolean
+    var `reply`: TesterReply
     , 
     /**
      * Why this candidate could not be checked (a timeout, an adapter error, a lost
@@ -1815,7 +1833,7 @@ public object FfiConverterTypeEcuAnswer: FfiConverterRustBuffer<EcuAnswer> {
         return EcuAnswer(
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
-            FfiConverterBoolean.read(buf),
+            FfiConverterTypeTesterReply.read(buf),
             FfiConverterOptionalTypeFfiError.read(buf),
         )
     }
@@ -1823,14 +1841,14 @@ public object FfiConverterTypeEcuAnswer: FfiConverterRustBuffer<EcuAnswer> {
     override fun allocationSize(value: EcuAnswer) = (
             FfiConverterUInt.allocationSize(value.`requestId`) +
             FfiConverterUInt.allocationSize(value.`responseId`) +
-            FfiConverterBoolean.allocationSize(value.`answered`) +
+            FfiConverterTypeTesterReply.allocationSize(value.`reply`) +
             FfiConverterOptionalTypeFfiError.allocationSize(value.`failure`)
     )
 
     override fun write(value: EcuAnswer, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`requestId`, buf)
             FfiConverterUInt.write(value.`responseId`, buf)
-            FfiConverterBoolean.write(value.`answered`, buf)
+            FfiConverterTypeTesterReply.write(value.`reply`, buf)
             FfiConverterOptionalTypeFfiError.write(value.`failure`, buf)
     }
 }
@@ -1873,6 +1891,57 @@ public object FfiConverterTypeEcuCandidate: FfiConverterRustBuffer<EcuCandidate>
     override fun write(value: EcuCandidate, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`requestId`, buf)
             FfiConverterUInt.write(value.`responseId`, buf)
+    }
+}
+
+
+
+/**
+ * What one responding ECU delivered over a current-data scan, decoded and worded in Rust.
+ */
+data class EcuReportRecord (
+    var `id`: kotlin.UInt
+    , 
+    var `supportedPids`: kotlin.ByteArray
+    , 
+    var `values`: List<PidValueRecord>
+    , 
+    var `failures`: List<PidFailureRecord>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEcuReportRecord: FfiConverterRustBuffer<EcuReportRecord> {
+    override fun read(buf: ByteBuffer): EcuReportRecord {
+        return EcuReportRecord(
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterSequenceTypePidValueRecord.read(buf),
+            FfiConverterSequenceTypePidFailureRecord.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EcuReportRecord) = (
+            FfiConverterUInt.allocationSize(value.`id`) +
+            FfiConverterByteArray.allocationSize(value.`supportedPids`) +
+            FfiConverterSequenceTypePidValueRecord.allocationSize(value.`values`) +
+            FfiConverterSequenceTypePidFailureRecord.allocationSize(value.`failures`)
+    )
+
+    override fun write(value: EcuReportRecord, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`id`, buf)
+            FfiConverterByteArray.write(value.`supportedPids`, buf)
+            FfiConverterSequenceTypePidValueRecord.write(value.`values`, buf)
+            FfiConverterSequenceTypePidFailureRecord.write(value.`failures`, buf)
     }
 }
 
@@ -1928,6 +1997,93 @@ public object FfiConverterTypeJ2534Message: FfiConverterRustBuffer<J2534Message>
             FfiConverterUInt.write(value.`id`, buf)
             FfiConverterUInt.write(value.`timestampUs`, buf)
             FfiConverterByteArray.write(value.`data`, buf)
+    }
+}
+
+
+
+/**
+ * One PID an ECU did not deliver, with the failure already worded.
+ */
+data class PidFailureRecord (
+    var `pid`: kotlin.UByte
+    , 
+    var `failure`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePidFailureRecord: FfiConverterRustBuffer<PidFailureRecord> {
+    override fun read(buf: ByteBuffer): PidFailureRecord {
+        return PidFailureRecord(
+            FfiConverterUByte.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PidFailureRecord) = (
+            FfiConverterUByte.allocationSize(value.`pid`) +
+            FfiConverterString.allocationSize(value.`failure`)
+    )
+
+    override fun write(value: PidFailureRecord, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`pid`, buf)
+            FfiConverterString.write(value.`failure`, buf)
+    }
+}
+
+
+
+/**
+ * One decoded value on an ECU's scan card.
+ */
+data class PidValueRecord (
+    var `pid`: kotlin.UByte
+    , 
+    var `label`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePidValueRecord: FfiConverterRustBuffer<PidValueRecord> {
+    override fun read(buf: ByteBuffer): PidValueRecord {
+        return PidValueRecord(
+            FfiConverterUByte.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PidValueRecord) = (
+            FfiConverterUByte.allocationSize(value.`pid`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: PidValueRecord, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`pid`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`text`, buf)
     }
 }
 
@@ -2104,6 +2260,126 @@ public object FfiConverterTypeScanError : FfiConverterRustBuffer<ScanException> 
 
 
 
+/**
+ * What a candidate ECU did when it was sent TesterPresent (`uds::TesterPresentReply`).
+ */
+sealed class TesterReply {
+    
+    object Answered : TesterReply()
+    
+    
+    /**
+     * A negative response carrying this code. The ECU is there.
+     */
+    data class Refused(
+        val `code`: kotlin.UByte) : TesterReply()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A reply arrived but did not match the protocol.
+     */
+    data class Malformed(
+        val `reason`: kotlin.String) : TesterReply()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object Silent : TesterReply()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTesterReply : FfiConverterRustBuffer<TesterReply>{
+    override fun read(buf: ByteBuffer): TesterReply {
+        return when(buf.getInt()) {
+            1 -> TesterReply.Answered
+            2 -> TesterReply.Refused(
+                FfiConverterUByte.read(buf),
+                )
+            3 -> TesterReply.Malformed(
+                FfiConverterString.read(buf),
+                )
+            4 -> TesterReply.Silent
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: TesterReply): ULong = when(value) {
+        is TesterReply.Answered -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is TesterReply.Refused -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUByte.allocationSize(value.`code`)
+            )
+        }
+        is TesterReply.Malformed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+        }
+        is TesterReply.Silent -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: TesterReply, buf: ByteBuffer) {
+        when(value) {
+            is TesterReply.Answered -> {
+                buf.putInt(1)
+                Unit
+            }
+            is TesterReply.Refused -> {
+                buf.putInt(2)
+                FfiConverterUByte.write(value.`code`, buf)
+                Unit
+            }
+            is TesterReply.Malformed -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is TesterReply.Silent -> {
+                buf.putInt(4)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress
@@ -2204,6 +2480,34 @@ public object FfiConverterOptionalTypeFfiError: FfiConverterRustBuffer<FfiExcept
 /**
  * @suppress
  */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeEcuAnswer: FfiConverterRustBuffer<List<EcuAnswer>> {
     override fun read(buf: ByteBuffer): List<EcuAnswer> {
         val len = buf.getInt()
@@ -2260,6 +2564,34 @@ public object FfiConverterSequenceTypeEcuCandidate: FfiConverterRustBuffer<List<
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeEcuReportRecord: FfiConverterRustBuffer<List<EcuReportRecord>> {
+    override fun read(buf: ByteBuffer): List<EcuReportRecord> {
+        val len = buf.getInt()
+        return List<EcuReportRecord>(len) {
+            FfiConverterTypeEcuReportRecord.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EcuReportRecord>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEcuReportRecord.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EcuReportRecord>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEcuReportRecord.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeJ2534Message: FfiConverterRustBuffer<List<J2534Message>> {
     override fun read(buf: ByteBuffer): List<J2534Message> {
         val len = buf.getInt()
@@ -2278,6 +2610,90 @@ public object FfiConverterSequenceTypeJ2534Message: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeJ2534Message.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePidFailureRecord: FfiConverterRustBuffer<List<PidFailureRecord>> {
+    override fun read(buf: ByteBuffer): List<PidFailureRecord> {
+        val len = buf.getInt()
+        return List<PidFailureRecord>(len) {
+            FfiConverterTypePidFailureRecord.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PidFailureRecord>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePidFailureRecord.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PidFailureRecord>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePidFailureRecord.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePidValueRecord: FfiConverterRustBuffer<List<PidValueRecord>> {
+    override fun read(buf: ByteBuffer): List<PidValueRecord> {
+        val len = buf.getInt()
+        return List<PidValueRecord>(len) {
+            FfiConverterTypePidValueRecord.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PidValueRecord>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePidValueRecord.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PidValueRecord>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePidValueRecord.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEcuDtcs: FfiConverterRustBuffer<List<EcuDtcs>> {
+    override fun read(buf: ByteBuffer): List<EcuDtcs> {
+        val len = buf.getInt()
+        return List<EcuDtcs>(len) {
+            FfiConverterTypeEcuDtcs.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EcuDtcs>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEcuDtcs.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EcuDtcs>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEcuDtcs.write(it, buf)
         }
     }
 }
@@ -2314,6 +2730,10 @@ public object FfiConverterSequenceTypeEcuReading: FfiConverterRustBuffer<List<Ec
 
 
 
+
+
+
+
 object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiException> {
     override fun lift(error_buf: RustBuffer.ByValue): FfiException =
         uniffi.opencardev_ffi.FfiException.ErrorHandler.lift(
@@ -2324,6 +2744,48 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
             }
         )
 }
+        /**
+         * The adapter test's result lines, worded as the CLI words them.
+         */ fun `describeAdapterInfo`(`info`: AdapterInfo): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_describe_adapter_info(
+    
+        
+        FfiConverterTypeAdapterInfo.lower(`info`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One result line, worded as the CLI words it: what the ECU did, or why it was not checked.
+         */ fun `describeEcuAnswer`(`answer`: EcuAnswer): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_describe_ecu_answer(
+    
+        
+        FfiConverterTypeEcuAnswer.lower(`answer`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The closing line of a find-ECUs result: how many ECUs are there.
+         */ fun `describeFindSummary`(`answers`: List<EcuAnswer>): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_describe_find_summary(
+    
+        
+        FfiConverterSequenceTypeEcuAnswer.lower(`answers`),_status)
+}
+    )
+    }
+    
+
         /**
          * Identifies the ELM327 behind `pipe`. Sends only read-only queries, never a protocol
          * change or an OBD request, so it does not touch the bus. The `ATI` answer must start
@@ -2402,6 +2864,44 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterUInt.lower(`requestId`),
         FfiConverterUInt.lower(`responseId`),
         FfiConverterUShort.lower(`did`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Reads one DTC list from every ECU that answers over an ELM327 adapter behind `pipe`:
+         * stored (mode 03), pending (07) or permanent (0A). Read-only. A refused reply is that
+         * ECU's `Failed` entry. Blocks until the replies or a timeout, so call it from the
+         * worker thread.
+         */
+    @Throws(ScanException::class) fun `elm327ReadDtcs`(`pipe`: BytePipe, `kind`: DtcKind): List<EcuDtcs> {
+            return FfiConverterSequenceTypeEcuDtcs.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_read_dtcs(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterTypeDtcKind.lower(`kind`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Runs the whole current-data scan over an ELM327 adapter behind `pipe`: the supported-PID
+         * bitmap, then each PID this scan decodes that some ECU lists (`obd::scan_current_data`, the
+         * scan the desktop GUI runs too), and returns one record per ECU. Read-only. A failure of the
+         * first call is the call's failure; a later one is recorded on the ECUs that listed the PID.
+         * Blocks until the replies or a timeout, so call it from the worker thread.
+         */
+    @Throws(ScanException::class) fun `elm327ScanCurrentData`(`pipe`: BytePipe): List<EcuReportRecord> {
+            return FfiConverterSequenceTypeEcuReportRecord.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_scan_current_data(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),_status)
 }
     )
     }

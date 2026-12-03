@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! [`Elm327Transport`]: the core `Transport` port, and `FunctionalMessageLink`, over
 //! an ELM327 behind a [`ByteStream`] (D3: both on one type).
 //!

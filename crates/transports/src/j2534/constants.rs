@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! SAE J2534-1 05.00 identifiers, flags, and status codes.
 //!
 //! Values come from the SAE text (Tables 72, 73, 77, 78, 82, 84, 87) and match

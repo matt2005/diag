@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Command-line parsing. Std only: the grammar is a fixed set of flags.
 //!
 //! Targets are explicit. Nothing here adds an ECU to a list the user gave, and
@@ -5,9 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use opencardev_core::{Bus, CanIdWidth, CoreError, IsoTpAddressing};
-
-use crate::error::Failure;
+use opencardev_commands::{
+    BusArgs, DriverArgs, Elm327Args, Failure, ReadDidArgs, ScanArgs, Target,
+};
+use opencardev_core::{CanIdWidth, CoreError};
 
 pub const USAGE: &str = "\
 opencardev: vehicle diagnostics
@@ -29,7 +31,8 @@ confirmation. --yes skips the question only. It never changes the target list.
 --rx-offset is added to each request ID to give that ECU's response ID.
 voltage reads battery voltage on pin 16 and sends nothing to an ECU.
 --driver is the J2534 library to load (the i686 DLL on Windows, libopendiag.so on Linux).
---device is the device name passed to PassThruOpen. IDs are hex, with or without 0x.
+--device is the device name passed to PassThruOpen: the Name value that `adapters` lists, not
+the registry key. IDs are hex, with or without 0x.
 With --driver, voltage, scan and read-did first read the driver's version strings. Only the
 OpenDIAG driver reporting OpenDIAG firmware at protobuf wire 3 and J2534 API 05.00 is
 identified. Any other driver is refused, with the reason and the strings it reported, before
@@ -71,91 +74,6 @@ pub enum Command {
 pub enum TransportKind {
     J2534,
     Elm327,
-}
-
-/// The serial port for the ELM327 transport.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Elm327Args {
-    /// `--port`. `None` means: use the one listed OpenDIAG port on USB interface 0, or
-    /// refuse when there is not exactly one.
-    pub port: Option<String>,
-}
-
-/// The J2534 library and the device name to open.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DriverArgs {
-    /// Path to the J2534 library (`--driver`).
-    pub driver: String,
-    /// Device name given to PassThruOpen (`--device`).
-    pub device: String,
-}
-
-/// The raw CAN bus that the ISO-TP link runs on (AD-8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BusArgs {
-    pub id_width: CanIdWidth,
-    pub bitrate_bps: u32,
-}
-
-impl BusArgs {
-    pub fn bus(self) -> Bus {
-        Bus::RawCan {
-            id_width: self.id_width,
-            bitrate_bps: self.bitrate_bps,
-        }
-    }
-
-    pub fn describe(self) -> String {
-        let width = match self.id_width {
-            CanIdWidth::Bits11 => 11,
-            CanIdWidth::Bits29 => 29,
-        };
-        format!("raw CAN, {width}-bit IDs, {} bit/s", self.bitrate_bps)
-    }
-}
-
-/// One ECU: the ID the tester sends to, and the ID the ECU answers on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Target {
-    pub request_id: u32,
-    pub response_id: u32,
-}
-
-impl Target {
-    /// The ISO 15765 addressing for this ECU. The receive ID is the response ID.
-    pub fn addressing(self, id_width: CanIdWidth) -> IsoTpAddressing {
-        IsoTpAddressing {
-            id_width,
-            receive_id: self.response_id,
-            transmit_id: self.request_id,
-            extended: None,
-        }
-    }
-
-    pub fn describe(self) -> String {
-        format!(
-            "request 0x{:X}, reply 0x{:X}",
-            self.request_id, self.response_id
-        )
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScanArgs {
-    pub driver: DriverArgs,
-    pub bus: BusArgs,
-    /// The explicit ECU list from `--ids`, in the order given.
-    pub targets: Vec<Target>,
-    pub yes: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadDidArgs {
-    pub driver: DriverArgs,
-    pub bus: BusArgs,
-    pub target: Target,
-    pub did: u16,
-    pub yes: bool,
 }
 
 /// Parses the arguments after the program name.
@@ -234,9 +152,8 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
             let request = hex(options.required("--ecu")?, "--ecu")?;
             let mut targets = targets(&options, &[request], bus.id_width)?;
             let target = targets.remove(0);
-            let did = hex(options.required("--did")?, "--did")?;
-            let did = u16::try_from(did)
-                .map_err(|_| usage("--did takes one 16-bit identifier, such as F190"))?;
+            let did = opencardev_present::parse_did(options.required("--did")?, "--did")
+                .map_err(usage)?;
             Ok(Command::ReadDid(ReadDidArgs {
                 driver: driver_args(&options)?,
                 bus,
@@ -391,17 +308,9 @@ fn id_list(text: &str, name: &str) -> Result<Vec<u32>, Failure> {
     Ok(ids)
 }
 
-/// Parses one hex number, with an optional `0x` prefix.
+/// Parses one hex number, with an optional `0x` prefix. The wording is shared (`opencardev-present`).
 fn hex(text: &str, name: &str) -> Result<u32, Failure> {
-    let trimmed = text.trim();
-    let digits = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    if digits.is_empty() {
-        return Err(usage(format!("{name} needs a hex value")));
-    }
-    u32::from_str_radix(digits, 16).map_err(|_| usage(format!("{name} takes hex, not `{trimmed}`")))
+    opencardev_present::parse_hex(text, name).map_err(usage)
 }
 
 /// The flags of one command. Each flag name is listed once, so duplicates and

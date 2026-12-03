@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Unified Diagnostic Services (ISO 14229-1): typed read-only services.
 //!
 //! Each function sends one request and checks the positive response: its service
@@ -18,7 +19,7 @@ use std::time::Duration;
 use opencardev_core::CoreError;
 use opencardev_link::MessageLink;
 
-use crate::exchange::{Classified, Timing, classify_reply, exchange};
+use crate::exchange::{Classified, RESPONSE_PENDING, Timing, classify_reply, exchange};
 
 /// Diagnostic Session Control.
 pub const SID_DIAGNOSTIC_SESSION_CONTROL: u8 = 0x10;
@@ -118,6 +119,68 @@ pub fn tester_present(link: &mut dyn MessageLink, timing: Timing) -> Result<(), 
     let reply = exchange(link, &request(SID_TESTER_PRESENT, &[0x00]), timing)?;
     echo_of(body_of(&reply, SID_TESTER_PRESENT)?, &[0x00])?;
     Ok(())
+}
+
+/// What one ECU did when it was sent TesterPresent. The one result type for every path
+/// (the CLI scan and the Android find-ECUs list), so they report the same four cases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TesterPresentReply {
+    /// Positive response (`0x7E 0x00`).
+    Answered,
+    /// The ECU answered with a negative response carrying this code.
+    Refused(u8),
+    /// A reply arrived but did not match the protocol. The reason is named.
+    Malformed(&'static str),
+    /// Nothing arrived within P2.
+    Silent,
+}
+
+impl TesterPresentReply {
+    /// Whether an ECU is there: a refusal is still an answer, a malformed reply is not.
+    pub fn responded(self) -> bool {
+        matches!(self, Self::Answered | Self::Refused(_))
+    }
+
+    /// Sorts the result of [`tester_present`]. Only a failure of the transport or the
+    /// adapter stays an error; an ECU that is silent, refuses or garbles its reply is a
+    /// result.
+    pub fn from_result(result: Result<(), CoreError>) -> Result<Self, CoreError> {
+        match result {
+            Ok(()) => Ok(Self::Answered),
+            Err(CoreError::NegativeResponse { code, .. }) => Ok(Self::Refused(code)),
+            Err(CoreError::Timeout) => Ok(Self::Silent),
+            Err(CoreError::Protocol { what }) => Ok(Self::Malformed(what)),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Reads one complete message from the ECU's response ID, for a link that hands over
+    /// what arrived without waiting. `None` is traffic for some other request, which
+    /// [`tester_present`] ignores too. Response-pending is `Refused(0x78)`: the ECU is
+    /// there, but has not answered yet.
+    pub fn from_message(message: &[u8]) -> Option<Self> {
+        Some(match classify_reply(SID_TESTER_PRESENT, message) {
+            Classified::Positive => {
+                match body_of(message, SID_TESTER_PRESENT).and_then(|body| echo_of(body, &[0x00])) {
+                    Ok(_) => Self::Answered,
+                    Err(CoreError::Protocol { what }) => Self::Malformed(what),
+                    Err(_) => Self::Malformed("positive response is not a TesterPresent reply"),
+                }
+            }
+            Classified::Pending => Self::Refused(RESPONSE_PENDING),
+            Classified::Negative(code) => Self::Refused(code),
+            Classified::NegativeWithoutCode => Self::Malformed("negative response without a code"),
+            Classified::Other => return None,
+        })
+    }
+}
+
+/// Sends TesterPresent and sorts the outcome as [`TesterPresentReply::from_result`] does.
+pub fn tester_present_reply(
+    link: &mut dyn MessageLink,
+    timing: Timing,
+) -> Result<TesterPresentReply, CoreError> {
+    TesterPresentReply::from_result(tester_present(link, timing))
 }
 
 /// Requests a diagnostic session (0x10 0x01 or 0x10 0x03) and returns the ECU's timing.
@@ -332,6 +395,55 @@ mod tests {
             tester_present(&mut link, Timing::default()),
             Err(CoreError::Protocol { .. })
         ));
+    }
+
+    #[test]
+    fn tester_present_results_keep_the_four_cases_apart() {
+        let reply = |replies: &[&[u8]]| {
+            tester_present_reply(&mut ScriptedLink::with_replies(replies), Timing::default())
+        };
+        assert_eq!(reply(&[&[0x7E, 0x00]]), Ok(TesterPresentReply::Answered));
+        assert_eq!(
+            reply(&[&[0x7F, 0x3E, 0x12]]),
+            Ok(TesterPresentReply::Refused(0x12))
+        );
+        assert_eq!(reply(&[]), Ok(TesterPresentReply::Silent));
+        assert_eq!(
+            reply(&[&[0x7E, 0x01]]),
+            Ok(TesterPresentReply::Malformed(
+                "positive response echo differs from request"
+            ))
+        );
+        assert!(!TesterPresentReply::Silent.responded());
+        assert!(!TesterPresentReply::Malformed("x").responded());
+        assert!(TesterPresentReply::Refused(0x12).responded());
+        assert_eq!(
+            TesterPresentReply::from_result(Err(CoreError::Unsupported { capability: "x" })),
+            Err(CoreError::Unsupported { capability: "x" })
+        );
+    }
+
+    #[test]
+    fn a_received_message_is_sorted_like_a_waited_for_one() {
+        use TesterPresentReply as R;
+        assert_eq!(R::from_message(&[0x7E, 0x00]), Some(R::Answered));
+        assert_eq!(R::from_message(&[0x7F, 0x3E, 0x12]), Some(R::Refused(0x12)));
+        assert_eq!(R::from_message(&[0x7F, 0x3E, 0x78]), Some(R::Refused(0x78)));
+        assert_eq!(
+            R::from_message(&[0x7F, 0x3E]),
+            Some(R::Malformed("negative response without a code"))
+        );
+        assert_eq!(
+            R::from_message(&[0x7E, 0x01]),
+            Some(R::Malformed("positive response echo differs from request"))
+        );
+        assert_eq!(
+            R::from_message(&[0x7E]),
+            Some(R::Malformed("short positive response"))
+        );
+        // Traffic for another request is not a reply.
+        assert_eq!(R::from_message(&[0x62, 0xF1, 0x90]), None);
+        assert_eq!(R::from_message(&[0x7F, 0x22, 0x31]), None);
     }
 
     #[test]

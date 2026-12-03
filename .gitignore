@@ -6,3 +6,7 @@
 *.local
 .DS_Store
 OpenCarDev-Diag.zip
+/target-desktop
+/desktop/gen
+# Suggested commit messages are written here for review and are never committed.
+COMMIT_MESSAGE*

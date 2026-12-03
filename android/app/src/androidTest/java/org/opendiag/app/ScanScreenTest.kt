@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule

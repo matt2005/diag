@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Request fragmentation and response reassembly.
 //!
 //! A request goes out as fragments of at most 1024 bytes. Every one carries the

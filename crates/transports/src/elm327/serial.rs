@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The desktop serial backend of the ELM327 transport (Phase 9, step 3).
 //!
 //! [`SerialStream`] is a [`ByteStream`] over a serial port from the `serialport` crate,

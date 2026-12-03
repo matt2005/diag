@@ -1,5 +1,7 @@
 # Phase 12: Desktop GUI plan
 
+**Update 2026-12-02:** this draft predates the Android app. It is revised by `plans/2026-12-02-phase-12-desktop-gui-follows-android.md`, which makes the desktop follow Android's screens, read-only contract and Rust reuse, and reopens the Compose Multiplatform question (section 3). Where the two differ, the newer plan governs. Still a plan: nothing is built and the framework is not chosen.
+
 **DRAFT PLAN, NOT A DECISION.** Written 2026-11-22. Nothing here is built. Every recommendation below is a proposal for the user to accept or change. No code, hardware, driver, or vehicle was touched to write it. The evidence is the repository docs and source (cited inline), plus a BMAD party-mode panel discussion (section 9), which is opinion, not measurement.
 
 ## 1. Where this stands

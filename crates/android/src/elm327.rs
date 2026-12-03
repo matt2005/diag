@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The Android side of the ELM327 link. The framing, reply parsing and read-only ELM327
 //! requests live in the platform-free `opencardev-elm327` crate; this module wraps the
 //! Kotlin `BytePipe` as its `ByteStream` and keeps the Android-only J2534 mode switch.
@@ -292,6 +293,30 @@ mod tests {
     }
 
     #[test]
+    fn stored_dtcs_decode_per_ecu_and_a_refusal_stays_its_own_entry() {
+        // 43 01 33 is P0133; the 00 00 padding is skipped. The second ECU refuses mode 03.
+        let text = format!("{SETUP}03\r7E8 05 43 01 33 00 00 \r7E9 03 7F 03 12 \r\r>{DPN_A6}");
+        let pipe = ScriptedPipe::with_chunks(&text, 5);
+        let ecus = crate::elm327_read_dtcs(pipe, opencardev_ffi::DtcKind::Stored).expect("dtcs");
+        assert_eq!(ecus.len(), 2);
+        assert_eq!(
+            ecus[0].outcome,
+            opencardev_ffi::DtcOutcome::Codes {
+                codes: vec!["P0133".to_owned()]
+            }
+        );
+        assert_eq!(
+            ecus[1].outcome,
+            opencardev_ffi::DtcOutcome::Failed {
+                error: FfiError::NegativeResponse {
+                    service: 0x03,
+                    code: 0x12
+                }
+            }
+        );
+    }
+
+    #[test]
     fn no_data_is_a_silent_bus() {
         // AUTO found nothing yet (A0): not a protocol error, the bus is just silent.
         let pipe = ScriptedPipe::with_chunks(
@@ -330,7 +355,7 @@ mod tests {
             Err(ScanError::Failed {
                 error: FfiError::Adapter {
                     code: 0,
-                    description: "?".to_owned(),
+                    description: "? after 0100".to_owned(),
                 },
             })
         );
@@ -428,7 +453,7 @@ mod tests {
         push_replies(
             &pipe,
             &format!(
-                "{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{DPN_A6}{RESTORED}"
+                ">{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{DPN_A6}{RESTORED}"
             ),
         );
         let candidates = vec![
@@ -448,20 +473,28 @@ mod tests {
                 crate::EcuAnswer {
                     request_id: ECU,
                     response_id: ECU_REPLY,
-                    answered: false,
+                    reply: crate::TesterReply::Silent,
                     failure: Some(FfiError::Timeout),
                 },
                 crate::EcuAnswer {
                     request_id: 0x7E1,
                     response_id: 0x7E9,
-                    answered: true,
+                    reply: crate::TesterReply::Answered,
                     failure: None,
                 },
             ])
         );
-        // The restore still ran after the timeout, and candidate 2 was addressed afresh.
+        // The timeout desynchronised the link, so a bare CR (answered with a prompt) comes
+        // before the restore, which still ran; candidate 2 was addressed afresh.
         let mut expected = SETUP_WRITES.to_vec();
-        expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", RESTORE[0], RESTORE[1]]);
+        expected.extend([
+            "ATSH7E0\r",
+            "ATCRA7E8\r",
+            "3E00\r",
+            "\r",
+            RESTORE[0],
+            RESTORE[1],
+        ]);
         // Candidate 1's exchange never completed, so the protocol is checked after
         // candidate 2's.
         expected.extend([
@@ -502,7 +535,11 @@ mod tests {
                 .to_owned(),
         });
         assert_eq!(answers.len(), 2);
-        assert!(answers.iter().all(|a| !a.answered && a.failure == refused));
+        assert!(
+            answers
+                .iter()
+                .all(|a| a.reply == crate::TesterReply::Silent && a.failure == refused)
+        );
         let mut expected = SETUP_WRITES.to_vec();
         expected.extend([
             "ATSH7E0\r",
@@ -605,7 +642,7 @@ mod tests {
                 crate::EcuAnswer {
                     request_id: ECU,
                     response_id: ECU_REPLY,
-                    answered: false,
+                    reply: crate::TesterReply::Silent,
                     failure: Some(FfiError::Adapter {
                         code: 0,
                         description: "? after ATAR".to_owned(),
@@ -614,7 +651,7 @@ mod tests {
                 crate::EcuAnswer {
                     request_id: 0x7E1,
                     response_id: 0x7E9,
-                    answered: true,
+                    reply: crate::TesterReply::Answered,
                     failure: None,
                 },
             ]
@@ -641,7 +678,11 @@ mod tests {
             description: "? after ATAR".to_owned(),
         });
         assert_eq!(answers.len(), 2);
-        assert!(answers.iter().all(|a| !a.answered && a.failure == refused));
+        assert!(
+            answers
+                .iter()
+                .all(|a| a.reply == crate::TesterReply::Silent && a.failure == refused)
+        );
         assert!(!pipe.written.lock().unwrap().iter().any(|w| w == "0100\r"));
     }
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! A read-only J2534 session over the `BytePipe`: switch the adapter to its J2534
 //! frontend, open a listen-only CAN channel with pass filters, read one message, close
 //! everything and leave J2534 mode.

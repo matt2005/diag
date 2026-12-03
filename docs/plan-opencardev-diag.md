@@ -1,6 +1,6 @@
 # OpenCarDev-Diag plan
 
-Status as of 2026-11-30 (Phase 10 updated 2026-11-30: Phase 10-A is done, recorded in `154bee4`; BLE, 10-B, is deferred. Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
+Status as of 2026-12-03 (Phase 12 built and run on the bench, see Phase 12; earlier: Phase 14 added and Phases 3, 4, 5, 7, 8, 9, 10 and 11 closed or moved 2026-12-02, see Phase 14; Phases 7, 8 and 9 and the Android commit count updated 2026-12-01; Phase 10 updated 2026-11-30: Phase 10-A is done, recorded in `154bee4`; BLE, 10-B, is deferred. Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
 (`docs/architecture-opencardev-diag/architecture-opencardev-diag.md`). The reasoning behind each decision is in
 its memlog. Firmware and driver concerns are in `docs/j2534-review-notes.md`. This plan replaces the status
 sections that the spine previously carried.
@@ -19,19 +19,27 @@ sections that the spine previously carried.
 
 **Not done, and not run:**
 
-- No DLL has been loaded. `library.rs` is compiled but no call has reached a driver.
-- No command has reached an adapter. Hardware tests need explicit authorization (workspace rule).
-- Phase 7 and Phase 8 code exists (written 2026-11-19, found and reconciled 2026-11-21): the preflight framework in
-  `crates/core` and the `opencardev` binary in `crates/cli`. Its tests pass in the 2026-11-22 gate (Linux, host only).
-  The CLI has not been run against a real driver or adapter. A loopback test against the firmware peer (simulated) exists as of 2026-11-22 (Phase 8).
-- Phase 9 (ELM327 transport) is not done (2026-11-29). Host steps 1 to 4 are committed with simulated evidence
-  (gate 695 tests). The bench identity read (step 5) passes on COM5 after the Windows DCB fix, with one recorded
-  firmware-string difference. Step 6 (bench protocol check) passes: the adapter answers, and the transport returns a
-  named no-ECU-reply result without a hang. Step 7 is not run. See Phase 9 below.
+- Drivers have been loaded and adapters reached, on the bench and never on a vehicle: the CLI loaded the x86 OpenDIAG
+  driver (Phase 10), and the desktop window loaded the OpenDIAG x64 driver on a Windows 10 machine (2026-12-03, user
+  report). No command has reached a vehicle. Hardware tests need explicit authorization (workspace rule).
+- Phase 7 (Part A, 2026-11-29) and Phase 8 code exists: the preflight framework in `crates/core`, with no write path,
+  and the read-only `opencardev` binary in `crates/cli`. Tests passed in the 2026-11-29 gate (599 tests, host only).
+  On hardware, the Phase 10 bench steps (5 and 7) read pin 16 voltage through the driver, with no vehicle.
+  `scan` and `read-did` have not run on hardware.
+- Phase 9 (ELM327 transport) steps 1 to 6 pass. Host steps 1 to 4 are committed with simulated evidence (gate 695
+  tests). The bench identity read (step 5) and protocol check (step 6) pass on COM5, with no vehicle. Step 7 (vehicle
+  read) needs approval, so the phase is not marked done. See Phase 9 below.
+- Every task that needs a vehicle or a written approval is now in Phase 14. Phases 3, 5, 7, 8, 9, 10 and 11 are closed on host, emulator and bench evidence only, with their vehicle steps listed there. Closing a phase does not mean it was verified on a vehicle.
 - No write-class service, pin control, or programming voltage exists anywhere, so nothing consumes `Authorized<T>` yet.
-- Committed locally on `feat/initial-workspace` (no remote yet, so nothing is pushed). The Android work is in nine commits from `e291c7c` to `8638cc5`.
+- 86 commits on `main` (the branch was `feat/initial-workspace`; there is no remote yet, so nothing is pushed), up to
+  `b8cce16`. `git log` has the full list. The work after that is in the working tree and **not committed**: Phase 12
+  (the desktop window and the Rust logic moved out of the frontends for it), CLI and desktop packaging, a GitHub
+  Actions build and release workflow, the SPDX headers and these docs. See Phase 12 and
+  `docs/building-and-release.md`. The workflow has not run on GitHub.
 
-Gate run, 2026-11-22: passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 381 tests (cli 38, core 36, ffi 5, link 148, services 99, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
+Gate run, 2026-12-03: passed. Workspace gate (fmt, clippy with `-D warnings`, tests, core-deps): 966 tests. Android gate: 45 + 57 Rust tests, Gradle unit tests and the debug APK. CLI repository: fmt, clippy and 304 + 19 + 11 + 1 tests. Desktop shell: fmt, clippy, tests and both packages. Not covered: the loopback gate, the phone `androidTest`s, and the window on a Linux desktop.
+
+Gate run, 2026-11-22 (historical): passed. `tools/docker/test.sh` in the pinned rust image (linux/amd64, host only): fmt, clippy with `-D warnings`, and 381 tests (cli 38, core 36, ffi 5, link 148, services 99, transports 55), exit 0. The 2026-11-21 gate ran 299. Not covered by this run: the Windows i686 build, the `driver-loopback` and `cli-loopback` features (so the simulated loopback tests are not in this count), `hardware-readonly`, and any hardware.
 
 **Firmware and driver, read only (`opendiag-firmware`):**
 
@@ -102,14 +110,22 @@ Each action is listed and approved before it runs. In order:
 
 Exit: the evidence is recorded per bus and per adapter. Simulated and real-hardware results are reported separately.
 
-### Phase 4 — Diagnostic requests (hardware, needs approval)
+Status (2026-12-02): **closed** as far as it can go without a vehicle. Steps 1 and 2 passed. Step 3 (passive ISO-TP capture) moved to Phase 14.
+
+### Phase 4 — Diagnostic requests (hardware, needs approval) — moved to Phase 14
+
+Status (2026-12-02): **moved to Phase 14 as a whole.** Every step needs a vehicle and approval, and none has run. Nothing in this phase is authorized by being moved.
 
 Send read-only UDS or KWP requests (for example, tester present and reading a DID) to a known ECU. Settles items 12
 and 19. Writes to ECUs stay out of this phase (see Phase 7).
 
 ### Phase 5 — Link layer
 
-ISO-TP framing for `RawFrames` transports (AD-6, AD-8). Blocked on decision OD-13 (padding error as a frame flag).
+ISO-TP framing for `RawFrames` transports (AD-6, AD-8). OD-13 (padding error as a frame flag) is settled (2026-11-21).
+
+Exit condition (stated 2026-12-02): the link segments, reassembles and flow-controls ISO-TP correctly, refuses a flagged or malformed frame without keeping a partial message, and this is shown by host tests, a mutation review and a multi-frame pass through the real driver against the firmware peer's fake bus. Real-hardware evidence is not part of this exit; it is in Phase 14.
+
+Status (2026-12-02): **closed** on host and firmware-fake-bus evidence. Multi-frame and address mapping on a real bus are not shown, and moved to Phase 14 (item 1, passive ISO-TP capture, and item 5, CAN receive on hardware).
 
 Status (2026-11-19): started on OD-13's default (not a flag yet), so a padding error is not visible to the link. Done:
 - `crates/link/src/isotp.rs`: PDU codec for single, first, consecutive and flow-control frames. STmin mapping per ISO 15765-2.
@@ -145,7 +161,11 @@ Build `Authorized<T>`, the preflight module, and the `Interaction` port (AD-5). 
 Only then add pin control and programming voltage to the J2534 transport, and declare them in the profile. Until
 then the profile keeps both false. No write path ships without a test that it cannot be called without preflight.
 
-Status (2026-11-22): framework only, not done. Its core tests (33 unit, 3 compile-fail doc-tests) pass in the 2026-11-22 Linux gate. Exit condition not met.
+Status (2026-12-02): **closed for Part A.** The exit condition is redefined to what is possible without approval: the preflight framework, the session binding and the tests, which are done on the host. Part B (pin and voltage on the transport, any write service, and a test of a real write function that cannot be called without preflight) moved to Phase 14. It is not done and not authorized.
+
+Status (2026-12-01): Part A is in (`d477803`, 2026-11-29; see the update below). Part B is not started: pin and voltage on the transport, and any write service, need separate written approval. Exit condition not met.
+
+Status (2026-11-22, historical): framework only, not done. Its core tests (33 unit, 3 compile-fail doc-tests) pass in the 2026-11-22 Linux gate.
 
 Update (2026-11-29, host only, simulated): Part A of `plans/2026-11-28-phase-7-preflight-write-paths.md` is in. Session binding: `WriteAuthorisation::check` refuses a token for a different session, ECU or action (`TokenMismatch`), and a closed session returns `SessionClosed`. `WriteAction` has the six write-class variants the architecture lists (types only, no service). `ReadIdentity` is built from an ECU reply, and preflight refuses one read from a different ECU (`IdentityEcuMismatch`). A `Compatible` claim with no read counts as `Unknown`. A repeated-character part number is `Unknown`. `vin::project_code` maps a VIN over a caller-supplied rule table (`Found`, `NoRule`, `Ambiguous`, `InvalidVin`). `uds::read_identification` is a read-only 0x22 read, with the DID supplied by the caller. Still no write path, no pin or voltage call on the J2534 transport, and no caller of `authorize_write` outside tests. The write-class services stay behind approval B. Gate (`tools/docker/test.sh` in the `opencardev-rust` image, Docker in WSL Debian): 599 tests pass, up from 563 at the baseline, with fmt, clippy `-D warnings` and no warnings. Evidence: simulated only.
 - Exists (core, host only): `WriteAction` (8 gated actions) and `Authorized<T>` in `crates/core/src/authorize.rs:16,148`;
@@ -182,8 +202,14 @@ The `opencardev` binary:
 On Windows the CLI loads the i686 driver DLL (AD-11). On Linux it loads `libopendiag.so`. The J2534 transport does not
 change between the two. Only the library path differs.
 
-Status (2026-11-22): code written, partly wired, not done. Its tests pass in the 2026-11-22 gate. No command has been run against a
-driver or an adapter.
+Status (2026-12-02): **closed on simulated, emulator and bench evidence.** The exit condition is redefined to the four commands existing, tested against fakes and the firmware peer, and guarded by the identity gate. The original condition, the four commands working against a real driver, is **not met** and moved to Phase 14, along with the bench approval draft in `plans/2026-12-02-phase-8-bench-approval-scan-read-did.md` (unapproved).
+
+Status (2026-12-01): the read-only CLI is in, and the 2026-11-30 identity gate (Phase 10) guards `voltage`, `scan` and
+`read-did`. The exit condition (the four commands work against a real driver) is not met. On hardware, only the
+Phase 10 bench steps have run, and they read pin 16 voltage. `scan` and `read-did` have not run on hardware.
+
+Status (2026-11-22, historical): code written, partly wired, not done. Its tests pass in the 2026-11-22 gate. No command had been run against a
+driver or an adapter at that date.
 - Wired to a transport: `voltage`, `scan` and `read-did` reach `J2534Transport<Library>` through `open_transport`
   (`crates/cli/src/main.rs:52-65,71-80`; `Library::load` of `--driver`, `opendiag_capabilities()`). `voltage` calls
   `battery_voltage_mv` (`commands.rs:24-28`, `transport.rs:107`). `scan` sends TesterPresent and `read-did` sends 0x22
@@ -216,7 +242,9 @@ driver or an adapter.
 Serial, BLE, and classic Bluetooth on desktop. OD-6 is narrowed on 2026-11-28 to the OpenDIAG adapter only: the
 clone and serial v1.3 rows are parked, and the OpenDIAG USB CDC row is already measured. The BLE row is parked too.
 
-Status (2026-11-29): **not done.** Detailed plan: `plans/2026-11-28-phase-9-elm327-transport.md`.
+Status (2026-12-02): **closed on bench evidence, steps 1 to 6.** Step 7 (vehicle read) moved to Phase 14 and still needs its own approval.
+
+Status (2026-12-01): **not marked done.** Steps 1 to 6 pass (below). Step 7 needs approval. Detailed plan: `plans/2026-11-28-phase-9-elm327-transport.md`.
 
 - Host steps 1 to 4 are complete and committed (`110c047`, `9e72b54`, `972bc81`): the ELM327 transport, the serial
   backend, and the CLI path. Evidence is simulated streams only, gate 695 tests. No hardware was used by the tests.
@@ -241,6 +269,8 @@ USB CDC and BLE. The firmware speaks two front-ends on its link: ELM327 and J253
 RPC directly). Speaking the RPC directly means tracking `J2534_PROTOCOL_REVISION`, which the driver checks for an
 exact match. OD-12 is settled (through the J2534 driver). Detailed plan: `plans/2026-11-29-phase-10-firmware-transport.md`.
 
+Status (2026-12-02): 10-A stays closed. CAN receive on hardware and any vehicle or ECU result moved to Phase 14. BLE (10-B) stays deferred.
+
 Status (2026-11-30): **Phase 10-A is done.** Steps 1 to 7 have run and passed their exits. Step 1 (identity gate,
 `opendiag_fw`) is `9e0b588` and step 2 (CLI) is `0e6cd79`, both simulated (step 2 also emulator). Step 3 (loopback
 against the real v1.0.5 driver and the firmware and mock peers, `9a1408c`) is emulator evidence, not hardware. Step 4
@@ -261,7 +291,9 @@ Usage: the driver's data port is USB interface 00, the first CDC port, which car
 
 Kotlin and Compose. BLE, USB host, and classic Bluetooth transports pass whole frames across the FFI (AD-3).
 
-Status (2026-11-22, corrected 2026-11-30): milestones 1 to 5 done on the host or the emulator, with the evidence labelled in the detailed plan; milestone 5 is partial (the screen lists supported PIDs, decoded values and per-ECU results but no DTCs, and its one Compose test file covers only the simulated scan). Milestone 6 is built and checked on the bench without a vehicle; the vehicle check it needs has not been run. On the Pixel 8 Pro with an OpenDIAG adapter and no vehicle: USB permission, attach and detach, the adapter identity queries, and the scan reaching the adapter all work. The adapter answers `?` because nothing is on its bus, so no ECU replies have been seen yet. Milestone 7 (BLE) is parked. Not yet verified: ECU replies over the bus, and the 16 KB page-size warning. JNA and AndroidX still fail the 16 KB check; that blocks a release, not development. Nine local commits from `e291c7c` to `8638cc5` on `feat/initial-workspace`, not pushed.
+Status (2026-11-22, corrected 2026-11-30, DTC screen and ELM327 resync added 2026-12-02): milestones 1 to 5 done on the host or the emulator, with the evidence labelled in the detailed plan; milestone 5 is done on the host and in JVM tests (the screen lists supported PIDs, decoded values, per-ECU results and, since 2026-12-02, stored, pending and permanent DTCs from a read-only screen; its Compose tests, `ScanScreenTest` and `DtcSectionTest`, passed on the LDPlayer 14 emulator and on the Pixel 8 Pro on 2026-12-02, 6 of 6 each, with no adapter attached). Milestone 6 is built and checked on the bench without a vehicle; the vehicle check it needs has not been run. On the Pixel 8 Pro with an OpenDIAG adapter and no vehicle: USB permission, attach and detach, the adapter identity queries, and the scan reaching the adapter all work. The adapter answers `?` because nothing is on its bus, so no ECU replies have been seen yet. Milestone 7 (BLE) is parked. Not yet verified: ECU replies over the bus, and the 16 KB page-size warning. JNA and AndroidX still fail the 16 KB check; that blocks a release, not development. Android commits continue after `8638cc5` on `feat/initial-workspace` (2026-11-30 fixes and refactors). Not pushed.
+
+Status (2026-12-02): **milestones 1 to 5 closed** on host, emulator and phone evidence, with no adapter. M1 (ELM327 resync) and M5 (DTC export, screen and tests) are done, and the DTC export and screen stay in Phase 11. Milestone 6 on a named vehicle, including the first real ECU reply for the DTC read and the resync, moved to Phase 14. Milestone 7 (BLE) stays parked. The 16 KB page-size failure (JNA, AndroidX) stays open here as a release blocker.
 
 Detailed plan: [phase-11-android.md](phase-11-android.md).
 
@@ -269,11 +301,40 @@ Detailed plan: [phase-11-android.md](phase-11-android.md).
 
 Framework undecided (OD-4). Later.
 
+Status (2026-12-02): **planned to follow the Android app**: the same screens, the same read-only contract, and shared Rust, in two slices. Plan: `plans/2026-12-02-phase-12-desktop-gui-follows-android.md`. Still nothing implemented, and the framework (OD-4) is not chosen. Compose Desktop is reopened as an option now that Android milestones 1 to 5 are closed. Reuse rule (2026-12-02): reuse existing code, and where it cannot be reused, extend or replace it with one implementation that supports both the J2534 and ELM327 paths, so the desktop adds no second copy. Logic rule (2026-12-02): all complex code, including input parsing, confirmation and failure text and result formatting, lives in Rust; the UI only renders and forwards actions. The aim is one standard across the Android UI, the CLI and the desktop: the same input parsing, confirmation text, failure wording and result lines from one Rust implementation. Open decisions are listed at the end of that plan.
+
 Status (2026-11-22): draft plan in [phase-12-desktop-gui.md](phase-12-desktop-gui.md), written with BMAD party mode. It recommends Tauri 2 with a vanilla frontend in a new `crates/gui` leaf, with egui as the fallback, and a first read-only slice that wraps the four CLI commands and `adapters`. A local web UI is rejected because a localhost port that drives a car can be reached by a browser (CSRF). Decisions for you are OD-4 (framework) and OD-G1 to OD-G6 in that draft. Nothing is implemented.
+
+Status (2026-12-03): **built, statically tested, and run on the bench by the user; closes on host and bench evidence.** The framework is chosen (Tauri 2, vanilla frontend). Shared logic and UI text moved into Rust (`opencardev-present`, `opencardev-commands`, `opencardev-services`, `opencardev-elm327`); `opencardev-gui` is the leaf backend (12 read-only commands, plan then confirm then run); `desktop/` is the Tauri shell with its own lockfile; slice 1 (adapter list, info, voltage, DID) and slice 2 (trouble codes, current data, find ECUs, scan, terminal) are in the window. The app's display name is "OpenCarDev-Diag"; crate, binary and package file names keep the `opencardev-` prefix. Windows x64 and Linux x86_64 packages build in Docker, unsigned, with no installer. Gates, 2026-12-03: workspace 966 tests (fmt, clippy `-D warnings`, tests, core-deps), Android gate (45 + 57 Rust tests, Gradle unit tests, debug APK), CLI repository tests, the desktop shell's fmt, clippy and tests, both packages.
+
+Run on the bench by the user (no vehicle; user reports, not observed by me; details in [desktop-bench-checklist.md](desktop-bench-checklist.md)): the window starts on a Windows 10 machine; the adapter list fills `OpenDIAG` and greys out 32-bit entries; J2534 Adapter info and Read voltage work through the OpenDIAG x64 driver (05.00); ELM327 Adapter info and Read voltage work; the terminal answers `ATRV`. The 04.04 shim loads and opens the adapter and is then refused at the identity gate (OD-5, 05.00 only); the list now greys out 04.04 entries. Trouble codes, current data and find ECUs cannot return data without a vehicle: the adapter searches every protocol and finds nothing, which the fixed firmware reports as `UNABLE TO CONNECT` (it reported `?` before) and the window words as "no vehicle answered: the adapter's protocol search found nothing". Not run: any screen against a vehicle, and the Linux window. Records: `plans/2026-12-02-phase-12-step-1-findings.md`.
+
+Findings that changed other parts: the J2534 library loader no longer demands `PassThruLogicalConnect`, `PassThruLogicalDisconnect` or `PassThruQueueMsgs` (a 04.04 library has `PassThruWriteMsgs` instead); an adapter error line on a bus request names the request (`? after 0100`); and a CI workflow (`.github/workflows/build.yml`) builds the CLI, the desktop window and the Android debug APK, and publishes a release on a `v*.*.*` tag (never run on GitHub; see [building-and-release.md](building-and-release.md)).
 
 ### Phase 13 — DoIP
 
 ISO 13400 transport, after the link and services phases. The capability model already accommodates it (AD-7).
+
+Status (2026-12-02): **parked** by decision. Not started, and not touched by Phase 12 or Phase 14.
+
+### Phase 14 — Vehicle and write-path validation (needs approval)
+
+Added 2026-12-02. Every item here needs a named vehicle, a written approval, or both. Nothing here runs without them (workspace safety rules, OD-14). Moving an item here does not authorize it. Proposal: `plans/2026-12-02-phase-14-vehicle-validation-proposal.md`.
+
+Order, lowest risk first: adapter voltage read (done, bench), receive-only listening, read-only requests, then write paths.
+
+1. Passive ISO-TP capture (from Phase 3, step 3), including multi-frame ISO-TP on a real bus (Phase 5). Settles item 14, address mapping. Needs a vehicle and a known ECU address.
+2. Read-only UDS or KWP requests to a known ECU (all of Phase 4). Settles items 12 and 19.
+3. `scan` and `read-did` against a real driver, on the bench adapter and then on a vehicle (Phase 8 exit condition). The bench approval draft is `plans/2026-12-02-phase-8-bench-approval-scan-read-did.md`, unapproved.
+4. ELM327 vehicle read, step 7 (Phase 9).
+5. CAN receive on hardware, and any vehicle or ECU result (Phase 10). The bench run so far saw 0 frames with no vehicle.
+6. Android milestone 6 on a named vehicle, including the DTC read and the ELM327 resync (Phase 11).
+7. Phase 7 Part B: pin control and programming voltage on the transport, then write services, each behind preflight and tested as not callable without it. Needs the seven-item written approval.
+8. Desktop GUI on a real machine (from Phase 12, step 9): run the packaged exe, then the OpenDIAG x64 J2534 driver and the bench adapter, then a named vehicle for the read-only screens. Checklist and stages: [desktop-bench-checklist.md](desktop-bench-checklist.md). Stage 1 needs no adapter and no approval beyond running the program; installing the x64 driver changes the registry and the later stages put traffic on a bus, so each needs your approval.
+
+Each run records the vehicle, the adapter, the evidence label (vehicle), and what was sent. Exit: each item has a recorded result, or is dropped by decision.
+
+Status (2026-12-03): nothing has run on a vehicle, and no item is approved. Item 8 (the desktop window) has been run on the bench without a vehicle: stage 1 and parts of stages 2 and 3 are done on user reports (see [desktop-bench-checklist.md](desktop-bench-checklist.md)); stage 4 (a named vehicle) has not run and needs its own written approval. The adapter's firmware was flashed on 2026-12-03 for the failed-search fix; that change is in `opendiag-firmware` pull request 5.
 
 ## Decisions needed
 

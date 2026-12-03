@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Phase 3, step 1: against a real adapter, open, read the version, read the battery
 //! voltage on pin 16, and close. Read only: nothing is connected to a bus and nothing
 //! is sent.

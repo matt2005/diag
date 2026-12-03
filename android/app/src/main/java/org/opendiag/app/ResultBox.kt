@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
@@ -61,14 +62,15 @@ fun ConfirmSend(
 
 /** A single-line text field that shows [errorText] under it while [isError] is true. */
 @Composable
-fun IdField(label: String, value: String, isError: Boolean, errorText: String, onChange: (String) -> Unit) {
+/** [error] is the text Rust words for a refused value, or null while the value is accepted. */
+fun IdField(label: String, value: String, error: String?, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
         singleLine = true,
-        isError = isError,
-        supportingText = if (isError) ({ Text(errorText) }) else null,
+        isError = error != null,
+        supportingText = error?.let { { Text(it) } },
         modifier = Modifier.padding(top = 8.dp),
     )
 }

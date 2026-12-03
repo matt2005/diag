@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Platform-free diagnostic core.
 //!
 //! The core owns sessions, the transport port, and write authorization. It

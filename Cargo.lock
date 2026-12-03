@@ -333,6 +333,7 @@ dependencies = [
  "opencardev-ffi",
  "opencardev-j2534-wire",
  "opencardev-link",
+ "opencardev-present",
  "opencardev-services",
  "uniffi",
 ]
@@ -341,8 +342,22 @@ dependencies = [
 name = "opencardev-cli"
 version = "0.1.0"
 dependencies = [
+ "opencardev-commands",
  "opencardev-core",
  "opencardev-link",
+ "opencardev-present",
+ "opencardev-services",
+ "opencardev-transports",
+]
+
+[[package]]
+name = "opencardev-commands"
+version = "0.1.0"
+dependencies = [
+ "opencardev-core",
+ "opencardev-elm327",
+ "opencardev-link",
+ "opencardev-present",
  "opencardev-services",
  "opencardev-transports",
 ]
@@ -357,6 +372,7 @@ version = "0.1.0"
 dependencies = [
  "opencardev-core",
  "opencardev-link",
+ "opencardev-services",
 ]
 
 [[package]]
@@ -365,8 +381,21 @@ version = "0.1.0"
 dependencies = [
  "opencardev-core",
  "opencardev-link",
+ "opencardev-present",
  "opencardev-services",
  "uniffi",
+]
+
+[[package]]
+name = "opencardev-gui"
+version = "0.1.0"
+dependencies = [
+ "opencardev-commands",
+ "opencardev-core",
+ "opencardev-present",
+ "opencardev-services",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -379,6 +408,15 @@ version = "0.1.0"
 dependencies = [
  "opencardev-core",
  "opencardev-transports",
+]
+
+[[package]]
+name = "opencardev-present"
+version = "0.1.0"
+dependencies = [
+ "opencardev-core",
+ "opencardev-elm327",
+ "opencardev-services",
 ]
 
 [[package]]

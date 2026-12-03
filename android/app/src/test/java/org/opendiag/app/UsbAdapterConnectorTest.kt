@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -37,40 +38,44 @@ class UsbAdapterConnectorTest {
         ) as UsbSerialPort
     }
 
-    @Test
-    fun closeClearsDtrAndRtsBeforeClosingThePort() {
+    /** Records the port calls and the clear failures a connector reports; [port] hands out the fake. */
+    private inner class PortRecorder {
         val calls = mutableListOf<String>()
         val failures = mutableListOf<String>()
-        PortLink(fakePort(calls)) { line, _ -> failures += line }.close()
-        assertEquals(listOf("setDTR(false)", "setRTS(false)", "close"), calls)
-        assertTrue(failures.isEmpty())
+        val onClearFailed: (String, Exception) -> Unit = { line, _ -> failures += line }
+
+        fun port(failing: Set<String> = emptySet()): UsbSerialPort = fakePort(calls, failing)
+    }
+
+    @Test
+    fun closeClearsDtrAndRtsBeforeClosingThePort() {
+        val rec = PortRecorder()
+        PortLink(rec.port(), rec.onClearFailed).close()
+        assertEquals(listOf("setDTR(false)", "setRTS(false)", "close"), rec.calls)
+        assertTrue(rec.failures.isEmpty())
     }
 
     @Test
     fun thePipeCloseGoesThroughTheLineClear() {
-        val calls = mutableListOf<String>()
-        UsbSerialPipe(PortLink(fakePort(calls)) { _, _ -> }, startReader = false).close()
-        assertEquals(listOf("setDTR(false)", "setRTS(false)", "close"), calls)
+        val rec = PortRecorder()
+        UsbSerialPipe(PortLink(rec.port(), rec.onClearFailed), startReader = false).close()
+        assertEquals(listOf("setDTR(false)", "setRTS(false)", "close"), rec.calls)
     }
 
     @Test
     fun aFailedClearIsReportedAndThePortIsStillClosed() {
-        val calls = mutableListOf<String>()
-        val failures = mutableListOf<String>()
-        PortLink(fakePort(calls, failing = setOf("setDTR(false)"))) { line, _ -> failures += line }.close()
-        assertEquals(listOf("setDTR(false)", "setRTS(false)", "close"), calls)
-        assertEquals(listOf("DTR"), failures)
+        val rec = PortRecorder()
+        PortLink(rec.port(failing = setOf("setDTR(false)")), rec.onClearFailed).close()
+        assertEquals(listOf("setDTR(false)", "setRTS(false)", "close"), rec.calls)
+        assertEquals(listOf("DTR"), rec.failures)
     }
 
     @Test
     fun bothClearsFailingStillClose() {
-        val calls = mutableListOf<String>()
-        val failures = mutableListOf<String>()
-        clearLinesThenClose(fakePort(calls, failing = setOf("setDTR(false)", "setRTS(false)"))) { line, _ ->
-            failures += line
-        }
-        assertEquals("close", calls.last())
-        assertEquals(listOf("DTR", "RTS"), failures)
+        val rec = PortRecorder()
+        clearLinesThenClose(rec.port(failing = setOf("setDTR(false)", "setRTS(false)")), rec.onClearFailed)
+        assertEquals("close", rec.calls.last())
+        assertEquals(listOf("DTR", "RTS"), rec.failures)
     }
 
     private fun newPending() = PendingPermission<String> { a, b -> a == b }

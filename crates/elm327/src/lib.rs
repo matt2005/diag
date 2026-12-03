@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Minimal ELM327 text handling over a `ByteStream`: reply framing at the `>` prompt,
 //! echo and `SEARCHING...` removal, a functional mode 01 request, and a read-only
 //! ReadDataByIdentifier (0x22) to one ECU. Only what those reads need; this is not the
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use opencardev_core::{CoreError, TransportReason};
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder};
+use opencardev_services::uds::TesterPresentReply;
 
 /// The 11-bit functional request ID an ELM327 uses by default.
 pub const FUNCTIONAL_ID: u32 = 0x7DF;
@@ -52,6 +54,13 @@ const MAX_STANDARD_ID: u32 = 0x7FF;
 /// How long one command may take. The first OBD request makes the ELM327 search for
 /// the protocol, which takes seconds, so the service's P2 is not enough.
 const DEFAULT_REPLY_WAIT: Duration = Duration::from_secs(8);
+
+/// How long the line must stay quiet after a `>` before a resynchronisation is done.
+const RESYNC_QUIET: Duration = Duration::from_millis(100);
+
+/// How long a resynchronisation may take before it is reported as a protocol failure.
+/// The desktop transport uses the same 2 seconds.
+const RESYNC_LIMIT: Duration = Duration::from_secs(2);
 
 /// The byte stream an `Elm327Link` talks over.
 ///
@@ -153,6 +162,9 @@ pub struct Elm327Link<S: ByteStream> {
     /// The `ATI` answer that passed `verify_identity`. The link owns its stream, so the
     /// answer cannot change under it and is read once. A failed `ATI` is not stored.
     identity: Option<String>,
+    /// A command timed out or bytes were lost, so the stream may still hold part of an
+    /// old reply. The next command resynchronises first (`resync`).
+    desynced: bool,
 }
 
 impl<S: ByteStream> Elm327Link<S> {
@@ -166,6 +178,7 @@ impl<S: ByteStream> Elm327Link<S> {
             setup_done: false,
             header: HeaderState::Unknown,
             identity: None,
+            desynced: false,
         }
     }
 
@@ -195,6 +208,21 @@ impl<S: ByteStream> Elm327Link<S> {
     pub fn initialise(&mut self) -> Result<(), CoreError> {
         self.ensure_setup()?;
         self.restore_functional()
+    }
+
+    /// The whole DID read on a link that has not been set up: the IDs are checked first (11-bit
+    /// only, so a refused ID writes nothing at all), then `initialise`, then
+    /// `read_data_by_identifier`. The Android app and the desktop GUI both read a DID through
+    /// this, so they cannot differ in what they check or send.
+    pub fn initialise_and_read_did(
+        &mut self,
+        request_id: u32,
+        response_id: u32,
+        did: u16,
+    ) -> Result<Vec<u8>, CoreError> {
+        check_standard_ids(request_id, response_id)?;
+        self.initialise()?;
+        self.read_data_by_identifier(request_id, response_id, did)
     }
 
     /// The identity check, then echo off, headers on, spaces on, once per link.
@@ -317,11 +345,46 @@ impl<S: ByteStream> Elm327Link<S> {
     /// Sends one command and returns the reply lines, without the echo of the command
     /// and without `SEARCHING...`.
     fn command(&mut self, command: &str) -> Result<Vec<String>, CoreError> {
+        if self.desynced {
+            self.resync()?;
+        }
         self.framer.clear();
         // Bytes dropped before this command cannot belong to its reply.
         let _ = self.stream.take_dropped_bytes();
         self.stream.write(format!("{command}\r").as_bytes())?;
         self.read_reply(command)
+    }
+
+    /// Brings the stream back to a prompt after a timeout or lost bytes. Sends a bare CR,
+    /// the one write that is not a command, as the desktop transport does, and reads
+    /// until a `>` is the last thing received and the line has then been quiet for
+    /// `RESYNC_QUIET`. Fails if that does not happen within `RESYNC_LIMIT`; the link stays
+    /// desynced, so the next command tries again.
+    fn resync(&mut self) -> Result<(), CoreError> {
+        self.framer.clear();
+        let _ = self.stream.take_dropped_bytes();
+        self.stream.write(b"\r")?;
+        let start = Instant::now();
+        let mut at_prompt = false;
+        while start.elapsed() < RESYNC_LIMIT {
+            match self.stream.read(RESYNC_QUIET)? {
+                Some(bytes) => {
+                    // Everything here is discarded, so a drop needs only a reset.
+                    let _ = self.stream.take_dropped_bytes();
+                    if let Some(&last) = bytes.iter().rev().find(|b| !b.is_ascii_whitespace()) {
+                        at_prompt = last == b'>';
+                    }
+                }
+                None if at_prompt => {
+                    self.desynced = false;
+                    return Ok(());
+                }
+                None => {}
+            }
+        }
+        Err(CoreError::Protocol {
+            what: "ELM327 did not resynchronise after a timeout or lost bytes",
+        })
     }
 
     /// Waits for the next reply at the `>` prompt and returns its lines, minus the
@@ -332,6 +395,7 @@ impl<S: ByteStream> Elm327Link<S> {
         loop {
             let now = Instant::now();
             if now >= deadline {
+                self.desynced = true;
                 return Err(CoreError::Timeout);
             }
             let received = self.stream.read(deadline - now)?;
@@ -339,6 +403,7 @@ impl<S: ByteStream> Elm327Link<S> {
             // complete-looking reply follows.
             if self.stream.take_dropped_bytes() > 0 {
                 self.framer.clear();
+                self.desynced = true;
                 return Err(CoreError::Transport {
                     reason: TransportReason::Other,
                 });
@@ -433,6 +498,7 @@ impl<S: ByteStream> Elm327Link<S> {
         }
         spec.reply
             .parse(&replies, spec.target.map(|(_, response_id)| response_id))
+            .map_err(|error| name_request(error, request))
     }
 
     /// Writes `request` and reads its reply, then, for a DID read, each later reply while
@@ -528,20 +594,84 @@ impl<S: ByteStream> Elm327Link<S> {
         }
     }
 
-    /// Sends TesterPresent (0x3E 0x00) to the ECU at `request_id` and reports whether
-    /// anything answered on `response_id`. A positive or a negative reply both count,
-    /// because an ECU that refuses the request is still there. Read-only: TesterPresent
-    /// is the only service sent. The adapter is restored as in `read_data_by_identifier`.
-    pub fn tester_present(&mut self, request_id: u32, response_id: u32) -> Result<bool, CoreError> {
+    /// Sends TesterPresent (0x3E 0x00) to the ECU at `request_id` and reports what came
+    /// back on `response_id`, sorted as `uds::tester_present_reply` sorts it for any other
+    /// link. Read-only: TesterPresent is the only service sent. The adapter is restored as
+    /// in `read_data_by_identifier`.
+    pub fn tester_present(
+        &mut self,
+        request_id: u32,
+        response_id: u32,
+    ) -> Result<TesterPresentReply, CoreError> {
         let spec = ExchangeSpec {
             target: Some((request_id, response_id)),
             reply: ReplyKind::Presence,
             wait: self.reply_wait,
         };
         match self.exchange(&tester_present_request(), &spec)? {
-            Parsed::Answered(answered) => Ok(answered),
+            Parsed::Presence(reply) => Ok(reply),
             _ => Err(WRONG_PARSE),
         }
+    }
+}
+
+/// The most ECUs one find-ECUs call may check.
+pub const MAX_FIND_ECUS: usize = 32;
+
+/// What checking one candidate ECU found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcuProbe {
+    pub request_id: u32,
+    pub response_id: u32,
+    /// What came back on `response_id`. `Silent` whenever there is a `failure`.
+    pub reply: TesterPresentReply,
+    /// Why this candidate could not be checked (a timeout, an adapter error, a lost link).
+    /// `None` when the check completed, whether or not the ECU answered.
+    pub failure: Option<CoreError>,
+}
+
+impl EcuProbe {
+    /// Whether an ECU is there: it answered or refused the request, and the check completed.
+    pub fn responded(&self) -> bool {
+        self.failure.is_none() && self.reply.responded()
+    }
+}
+
+impl<S: ByteStream> Elm327Link<S> {
+    /// Sends TesterPresent (0x3E 0x00) to each `(request_id, response_id)` candidate in turn
+    /// and reports each. Read-only: TesterPresent is the only service sent. The list must hold
+    /// 1 to `MAX_FIND_ECUS` candidates with 11-bit IDs, and every candidate is checked before
+    /// anything is sent, so a refused list writes nothing at all. A silent ECU is a result, not
+    /// an error. A failure on one candidate is recorded against it and the next is still
+    /// checked, so the answers already gathered are kept; the call itself fails only for a
+    /// refused list or a failed adapter setup. The Android app and the desktop GUI both use
+    /// this.
+    pub fn find_ecus(&mut self, candidates: &[(u32, u32)]) -> Result<Vec<EcuProbe>, CoreError> {
+        if candidates.is_empty() || candidates.len() > MAX_FIND_ECUS {
+            return Err(CoreError::InvalidArgument {
+                what: "find-ECUs takes between 1 and 32 candidates",
+            });
+        }
+        for &(request_id, response_id) in candidates {
+            check_standard_ids(request_id, response_id)?;
+        }
+        self.initialise()?;
+        let mut probes = Vec::with_capacity(candidates.len());
+        for &(request_id, response_id) in candidates {
+            // Each check sets its own ATSH and ATCRA first, so a failed restore after one
+            // candidate does not leave the next pointed at the wrong ECU.
+            let (reply, failure) = match self.tester_present(request_id, response_id) {
+                Ok(reply) => (reply, None),
+                Err(error) => (TesterPresentReply::Silent, Some(error)),
+            };
+            probes.push(EcuProbe {
+                request_id,
+                response_id,
+                reply,
+                failure,
+            });
+        }
+        Ok(probes)
     }
 }
 
@@ -565,7 +695,7 @@ enum ReplyKind<'a> {
     /// ReadDataByIdentifier: ISO-TP messages from the target's response ID, with
     /// response-pending followed, and the data after the DID echo.
     ReadDid { did: u16 },
-    /// TesterPresent: whether any frame came from the target's response ID.
+    /// TesterPresent: the first decisive message from the target's response ID.
     Presence,
     /// A functional mode 01 request: one single-frame payload per listed responder.
     Functional {
@@ -580,7 +710,7 @@ enum ReplyKind<'a> {
 /// What `exchange` returns; one variant per `ReplyKind`.
 enum Parsed {
     Data(Vec<u8>),
-    Answered(bool),
+    Presence(TesterPresentReply),
     Replies(Vec<FunctionalReply>),
     Lines(Vec<String>),
 }
@@ -609,15 +739,33 @@ impl ReplyKind<'_> {
                 Err(CoreError::Timeout)
             }
             Self::Presence => {
-                let mut answered = false;
+                // Response-pending is not decisive: a later message may still answer.
+                let mut pending = false;
                 for line in data_lines(replies)? {
-                    if let Ok((id, _)) = parse_frame_line(line)
-                        && id == response_id
-                    {
-                        answered = true;
+                    let Ok((id, payload)) = parse_ecu_line(line) else {
+                        continue;
+                    };
+                    if id != response_id {
+                        continue;
+                    }
+                    let message = match payload {
+                        Ok(message) => message,
+                        Err(CoreError::Protocol { what }) => {
+                            return Ok(Parsed::Presence(TesterPresentReply::Malformed(what)));
+                        }
+                        Err(other) => return Err(other),
+                    };
+                    match TesterPresentReply::from_message(&message) {
+                        Some(TesterPresentReply::Refused(RESPONSE_PENDING)) => pending = true,
+                        Some(reply) => return Ok(Parsed::Presence(reply)),
+                        None => {}
                     }
                 }
-                Ok(Parsed::Answered(answered))
+                Ok(Parsed::Presence(if pending {
+                    TesterPresentReply::Refused(RESPONSE_PENDING)
+                } else {
+                    TesterPresentReply::Silent
+                }))
             }
             Self::Raw => Ok(Parsed::Lines(replies.iter().flatten().cloned().collect())),
             Self::Functional { responders } => {
@@ -793,6 +941,22 @@ fn scan_did_reply(
     Ok(None)
 }
 
+/// Converts an `ATRV` reply such as `12.6V` to volts. Digits and one decimal point, with
+/// an optional trailing `V`; anything else is not converted, so a status line is never
+/// read as a number.
+pub fn parse_battery_volts(raw: &str) -> Option<f64> {
+    let text = raw.trim();
+    let digits = text
+        .strip_suffix('V')
+        .or_else(|| text.strip_suffix('v'))
+        .unwrap_or(text)
+        .trim_end();
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    digits.parse::<f64>().ok()
+}
+
 /// The adapter's progress report on a slow bus initialisation, `BUS INIT: ...OK` or
 /// `BUS INIT: ...ERROR` (`elm327_at.c` prints it before the reply on a non-CAN protocol).
 /// It is not data from an ECU, so the request loops skip it rather than parse it as a
@@ -926,6 +1090,22 @@ pub fn adapter_error(line: &str) -> Option<CoreError> {
     })
 }
 
+/// Names the request that drew an adapter error line, in the form `check_set_reply` uses
+/// for settings (`? after 0100`), so a bare `?` on screen says which request it answered.
+/// Any other error is returned as it is.
+fn name_request(error: CoreError, request: &str) -> CoreError {
+    match error {
+        CoreError::Adapter {
+            code: 0,
+            description,
+        } if adapter_error(&description).is_some() => CoreError::Adapter {
+            code: 0,
+            description: format!("{description} after {request}"),
+        },
+        other => other,
+    }
+}
+
 /// One ECU's line with headers and spaces on: `7E8 06 41 00 BE 3E A8 13`. The ID, then
 /// the bytes, the first of which is the ISO-TP PCI byte.
 fn parse_frame_line(line: &str) -> Result<(u32, Vec<u8>), CoreError> {
@@ -998,6 +1178,19 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+
+    /// SIMULATED. The conversion accepts digits with an optional trailing V and nothing
+    /// else.
+    #[test]
+    fn battery_volts_accepts_plain_voltages_only() {
+        assert_eq!(parse_battery_volts("12.6V"), Some(12.6));
+        assert_eq!(parse_battery_volts(" 13.8v "), Some(13.8));
+        assert_eq!(parse_battery_volts("0.3V"), Some(0.3));
+        assert_eq!(parse_battery_volts("12"), Some(12.0));
+        for bad in ["", "V", ".V", "-1V", "+1V", "NaN", "12,6V", "12.6 volts"] {
+            assert_eq!(parse_battery_volts(bad), None, "{bad}");
+        }
+    }
 
     /// A scripted stream. Each write releases the next scripted reply (the text up to
     /// its `>`), cut into `size`-byte chunks handed out one per read, as an adapter
@@ -1444,9 +1637,67 @@ mod tests {
     fn a_tester_present_checks_the_protocol_once_per_link() {
         let stream = tester_present_pipe("NO DATA").with_dpn("A6");
         let mut link = link(stream.clone());
-        assert_eq!(link.tester_present(ECU, ECU_REPLY), Ok(false));
+        assert_eq!(
+            link.tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Silent)
+        );
         let written = stream.written.lock().unwrap();
         assert_eq!(written.iter().filter(|w| *w == "ATDPN\r").count(), 1);
+    }
+
+    /// SIMULATED. A refused candidate list writes nothing at all, not even the identity check.
+    #[test]
+    fn find_ecus_refuses_a_bad_list_before_writing() {
+        let too_many = vec![(ECU, ECU_REPLY); MAX_FIND_ECUS + 1];
+        for candidates in [
+            vec![],
+            too_many,
+            vec![(ECU, ECU_REPLY), (0x18DA_10F1, ECU_REPLY)],
+        ] {
+            let stream = ScriptedStream::default();
+
+            let result = link(stream.clone()).find_ecus(&candidates);
+
+            assert!(
+                matches!(result, Err(CoreError::InvalidArgument { .. })),
+                "{result:?}"
+            );
+            assert!(stream.written.lock().unwrap().is_empty());
+        }
+    }
+
+    /// SIMULATED. A silent candidate is a result, and the answered one keeps its own entry.
+    #[test]
+    fn find_ecus_reports_each_candidate_and_counts_the_ones_that_are_there() {
+        let reply = frames(ECU_REPLY, &[0x7E, 0x00]);
+        let stream = ScriptedStream::with_chunks(
+            &format!("{SETUP}{ADDRESSING}3E00\r{reply}\r>{RESTORED}"),
+            6,
+        )
+        .with_dpn("6");
+
+        let probes = link(stream).find_ecus(&[(ECU, ECU_REPLY)]).expect("probes");
+
+        assert_eq!(
+            probes,
+            [EcuProbe {
+                request_id: ECU,
+                response_id: ECU_REPLY,
+                reply: TesterPresentReply::Answered,
+                failure: None,
+            }]
+        );
+        assert!(probes[0].responded());
+        let silent = EcuProbe {
+            reply: TesterPresentReply::Silent,
+            ..probes[0].clone()
+        };
+        let failed = EcuProbe {
+            failure: Some(CoreError::Timeout),
+            ..silent.clone()
+        };
+        assert!(!silent.responded());
+        assert!(!failed.responded());
     }
 
     #[test]
@@ -1591,8 +1842,10 @@ mod tests {
 
     #[test]
     fn an_optional_query_that_times_out_is_left_out_and_identify_succeeds() {
+        // The timed-out AT@1 desynchronises the link, so a bare CR (answered `>`) precedes ATDP.
         let stream = ScriptedStream::with_chunks("ATI\rELM327 v1.5\r\r>", 4)
             .then_silent()
+            .then(">")
             .then("ATDP\rISO 15765-4 (CAN 11/500)\r\r>ATDPN\r6\r\r>ATRV\r12.6V\r\r>");
         assert_eq!(
             link(stream.clone()).identify(),
@@ -1606,16 +1859,20 @@ mod tests {
         );
         assert_eq!(
             *stream.written.lock().unwrap(),
-            ["ATI\r", "AT@1\r", "ATDP\r", "ATDPN\r", "ATRV\r"]
+            ["ATI\r", "AT@1\r", "\r", "ATDP\r", "ATDPN\r", "ATRV\r"]
         );
     }
 
     #[test]
     fn every_optional_query_timing_out_still_identifies_the_adapter() {
+        // Each timeout is followed by a resync CR, answered `>`, before the next query.
         let stream = ScriptedStream::with_chunks("ATI\rELM327 v1.5\r\r>", 4)
             .then_silent()
+            .then(">")
             .then_silent()
+            .then(">")
             .then_silent()
+            .then(">")
             .then_silent();
         assert_eq!(
             link(stream).identify(),
@@ -1655,6 +1912,52 @@ mod tests {
     }
 
     #[test]
+    fn a_late_reply_after_a_timeout_is_not_taken_as_the_next_answer() {
+        // The reply to ATI is released nothing at first, so ATI times out. The `>` that
+        // answers the resync CR follows, and then the real ATRV reply.
+        let stream = ScriptedStream::default()
+            .then_silent()
+            .then(">")
+            .then("ATRV\r12.6V\r\r>");
+        let mut link = link(stream.clone());
+        assert_eq!(link.command("ATI"), Err(CoreError::Timeout));
+        // The late reply to ATI arrives after the timeout.
+        stream
+            .chunks
+            .lock()
+            .unwrap()
+            .extend(b"ATI\rELM327 v2.3\r\r>".chunks(4).map(<[u8]>::to_vec));
+        assert_eq!(link.command("ATRV"), Ok(vec!["12.6V".to_owned()]));
+        assert_eq!(*stream.written.lock().unwrap(), ["ATI\r", "\r", "ATRV\r"]);
+    }
+
+    #[test]
+    fn dropped_bytes_also_resynchronise_before_the_next_command() {
+        let stream = ScriptedStream::with_chunks(ATI, 5)
+            .then(">")
+            .then("ATRV\r12.6V\r\r>");
+        // `command` clears the count once before writing; the read then sees the drop.
+        stream.dropped.lock().unwrap().extend([0, 1]);
+        let mut link = link(stream.clone());
+        assert_eq!(
+            link.command("ATI"),
+            Err(CoreError::Transport {
+                reason: TransportReason::Other,
+            })
+        );
+        assert_eq!(link.command("ATRV"), Ok(vec!["12.6V".to_owned()]));
+        assert_eq!(*stream.written.lock().unwrap(), ["ATI\r", "\r", "ATRV\r"]);
+    }
+
+    #[test]
+    fn a_link_that_has_not_timed_out_sends_no_resync() {
+        let stream = ScriptedStream::default().then("ATRV\r12.6V\r\r>");
+        let mut link = link(stream.clone());
+        assert_eq!(link.command("ATRV"), Ok(vec!["12.6V".to_owned()]));
+        assert_eq!(*stream.written.lock().unwrap(), ["ATRV\r"]);
+    }
+
+    #[test]
     fn multi_frame_and_foreign_lines_are_handled() {
         assert!(matches!(
             parse_ecu_line("7E8 10 14 49 02 01 31 47 31"),
@@ -1679,6 +1982,29 @@ mod tests {
         }
         assert!(adapter_error("SOMETHING ELSE").is_none());
         assert!(adapter_error("SEARCHING...").is_none());
+    }
+
+    #[test]
+    fn a_request_that_draws_an_adapter_error_is_named_and_other_errors_are_left_alone() {
+        let adapter = |text: &str| CoreError::Adapter {
+            code: 0,
+            description: text.to_owned(),
+        };
+        assert_eq!(name_request(adapter("?"), "0100"), adapter("? after 0100"));
+        assert_eq!(
+            name_request(adapter("CAN ERROR"), "0902"),
+            adapter("CAN ERROR after 0902")
+        );
+        // A refusal the link wrote itself is not an adapter line, and a coded refusal is the
+        // adapter's own status.
+        let protocol = adapter("ELM327 protocol A7 is not ISO 15765-4 CAN 11/500 (6); refused");
+        assert_eq!(name_request(protocol.clone(), "0100"), protocol);
+        let coded = CoreError::Adapter {
+            code: 7,
+            description: "?".to_owned(),
+        };
+        assert_eq!(name_request(coded.clone(), "0100"), coded);
+        assert_eq!(name_request(CoreError::Timeout, "0100"), CoreError::Timeout);
     }
 
     // The ReadDataByIdentifier frames below are hand-built, not captured from a device.
@@ -1736,25 +2062,67 @@ mod tests {
     #[test]
     fn a_positive_tester_present_reply_means_the_ecu_answered() {
         let pipe = tester_present_pipe(&frames(ECU_REPLY, &[0x7E, 0x00]));
-        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(true));
+        assert_eq!(
+            link(pipe).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Answered)
+        );
     }
 
     #[test]
-    fn a_negative_reply_still_counts_as_the_ecu_being_there() {
+    fn a_negative_reply_keeps_its_code_and_still_counts_as_the_ecu_being_there() {
         let pipe = tester_present_pipe(&frames(ECU_REPLY, &[0x7F, 0x3E, 0x12]));
-        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(true));
+        let reply = link(pipe).tester_present(ECU, ECU_REPLY);
+        assert_eq!(reply, Ok(TesterPresentReply::Refused(0x12)));
+        assert!(reply.unwrap().responded());
+    }
+
+    #[test]
+    fn a_reply_that_breaks_the_protocol_is_malformed_and_does_not_count() {
+        let wrong_echo = tester_present_pipe(&frames(ECU_REPLY, &[0x7E, 0x01]));
+        let reply = link(wrong_echo).tester_present(ECU, ECU_REPLY).unwrap();
+        assert_eq!(
+            reply,
+            TesterPresentReply::Malformed("positive response echo differs from request")
+        );
+        assert!(!reply.responded());
+        // A first frame is a multi-frame reply, which TesterPresent never sends.
+        let multi = tester_present_pipe(&format!("{ECU_REPLY:03X} 10 08 7E 00 00 00 00 00 \r"));
+        assert!(matches!(
+            link(multi).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn response_pending_is_waited_through_and_a_later_answer_wins() {
+        let pending = frames(ECU_REPLY, &[0x7F, 0x3E, 0x78]);
+        let answer = frames(ECU_REPLY, &[0x7E, 0x00]);
+        assert_eq!(
+            link(tester_present_pipe(&format!("{pending}{answer}"))).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Answered)
+        );
+        assert_eq!(
+            link(tester_present_pipe(&pending)).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Refused(0x78))
+        );
     }
 
     #[test]
     fn a_silent_ecu_is_reported_as_not_answering_not_as_an_error() {
         let pipe = tester_present_pipe("NO DATA");
-        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(false));
+        assert_eq!(
+            link(pipe).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Silent)
+        );
     }
 
     #[test]
     fn a_reply_from_another_id_does_not_count() {
         let pipe = tester_present_pipe(&frames(0x7E9, &[0x7E, 0x00]));
-        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(false));
+        assert_eq!(
+            link(pipe).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Silent)
+        );
     }
 
     #[test]
@@ -1905,7 +2273,7 @@ mod tests {
                 read(&pipe),
                 Err(CoreError::Adapter {
                     code: 0,
-                    description: text.to_owned()
+                    description: format!("{text} after 22F190")
                 })
             );
         }
@@ -1945,7 +2313,10 @@ mod tests {
     #[test]
     fn a_bus_init_line_does_not_count_as_a_tester_present_answer_or_error() {
         let pipe = tester_present_pipe("BUS INIT: ...ERROR\r");
-        assert_eq!(link(pipe).tester_present(ECU, ECU_REPLY), Ok(false));
+        assert_eq!(
+            link(pipe).tester_present(ECU, ECU_REPLY),
+            Ok(TesterPresentReply::Silent)
+        );
     }
 
     fn functional(text: &str) -> Result<Vec<FunctionalReply>, CoreError> {
@@ -1987,7 +2358,7 @@ mod tests {
             functional("0100\rBUS INIT: ...ERROR\rUNABLE TO CONNECT\r\r>"),
             Err(CoreError::Adapter {
                 code: 0,
-                description: "UNABLE TO CONNECT".to_owned(),
+                description: "UNABLE TO CONNECT after 0100".to_owned(),
             })
         );
     }

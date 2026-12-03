@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
@@ -15,8 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.EcuAnswer
+import uniffi.opencardev_android.describeEcuAnswer
+import uniffi.opencardev_android.describeFindSummary
 import uniffi.opencardev_android.EcuCandidate
 import uniffi.opencardev_android.elm327FindEcus
+import uniffi.opencardev_ffi.EcuIdPair
+import uniffi.opencardev_ffi.describeFindEcus
+import uniffi.opencardev_ffi.parseEcuPairs11bit
 
 /** One find-ECUs probe, kept apart from the scan, the adapter test and the DID read. */
 sealed interface FindEcusUiState {
@@ -33,24 +39,11 @@ sealed interface FindEcusUiState {
  * worker thread (OD-A7). Failures use the same mapping and text as the adapter test. A silent
  * ECU is reported as not answering, not as an error.
  */
-fun findEcus(pipe: BytePipe, pairs: List<EcuPair>): FindEcusUiState =
-    scanCall({ FindEcusUiState.NotRun(failureLine(it)) }) {
-        val candidates = pairs.map { EcuCandidate(it.requestId.toUInt(), it.responseId.toUInt()) }
+fun findEcus(pipe: BytePipe, pairs: List<EcuIdPair>): FindEcusUiState =
+    scanCall({ FindEcusUiState.NotRun(it) }) {
+        val candidates = pairs.map { EcuCandidate(it.requestId, it.responseId) }
         FindEcusUiState.Done(elm327FindEcus(pipe, candidates))
     }
-
-/**
- * One candidate's result line. A candidate that could not be checked shows its failure, not
- * "silent": Rust sets `answered` false whenever `failure` is set.
- */
-fun findEcusStatus(answer: EcuAnswer): String {
-    val failure = answer.failure
-    return when {
-        failure != null -> "not checked, " + failureLine(describeFailure(failure))
-        answer.answered -> "answered"
-        else -> "silent"
-    }
-}
 
 /**
  * The "Find ECUs" fields, button and result. Nothing is sent until the dialog's "Send" is pressed.
@@ -60,13 +53,14 @@ fun findEcusStatus(answer: EcuAnswer): String {
 fun FindEcusSection(
     state: FindEcusUiState,
     enabled: Boolean,
-    onFind: (pairs: List<EcuPair>) -> Unit,
+    onFind: (pairs: List<EcuIdPair>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pairsText by remember { mutableStateOf("7E0:7E8") }
     var confirming by remember { mutableStateOf(false) }
 
-    val pairs = parseEcuPairs(pairsText)
+    val parsedPairs = parsed { parseEcuPairs11bit(pairsText, "ECU pairs") }
+    val pairs = parsedPairs.valueOrNull()
     val valid = pairs != null
 
     Column(modifier = modifier) {
@@ -75,12 +69,7 @@ fun FindEcusSection(
             value = pairsText,
             onValueChange = { pairsText = it },
             label = { Text("ECU pairs (REQUEST:REPLY)") },
-            supportingText = {
-                Text(
-                    if (valid) "1 to 32 pairs, e.g. 7E0:7E8 or 7E0:7E8, 7E1:7E9"
-                    else "Enter 1 to 32 pairs as REQUEST:REPLY (11-bit hex), separated by commas or new lines",
-                )
-            },
+            supportingText = { Text(parsedPairs.errorOrNull() ?: "1 to 32 pairs, e.g. 7E0:7E8 or 7E0:7E8, 7E1:7E9") },
             isError = !valid,
             modifier = Modifier.padding(top = 8.dp),
         )
@@ -116,9 +105,8 @@ fun FindEcusSection(
 private fun FindEcusResultCard(done: FindEcusUiState.Done) {
     ResultBox("Results") {
         for (answer in done.answers) {
-            val req = "%03X".format(answer.requestId.toInt())
-            val resp = "%03X".format(answer.responseId.toInt())
-            Text("$req → $resp: ${findEcusStatus(answer)}")
+            Text(describeEcuAnswer(answer))
         }
+        Text(describeFindSummary(done.answers))
     }
 }

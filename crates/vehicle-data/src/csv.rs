@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! CSV importer for the vehicle data. Its output is stored with
 //! [`to_dir`](crate::to_dir).
 //!

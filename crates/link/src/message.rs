@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The port that services use: complete messages to and from one ECU (AD-6).
 //!
 //! A service depends on this trait, never on a transport. Each framing (ISO-TP over

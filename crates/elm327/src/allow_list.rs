@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The one read-only allow-list for ELM327 requests (plan G3).
 //!
 //! The desktop transport (`BusRequest`) and the Android terminal (`TerminalCommand`)

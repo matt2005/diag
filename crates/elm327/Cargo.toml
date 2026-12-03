@@ -12,3 +12,4 @@ publish.workspace = true
 [dependencies]
 opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
+opencardev-services = { path = "../services" }

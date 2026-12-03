@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! SAE J2534-1 05.00 pass-thru transport.
 //!
 //! [`J2534Transport`] drives any 05.00 library through the [`Api`] trait.

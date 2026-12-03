@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! UniFFI exports for Kotlin and Swift (architecture AD-9).
 //!
 //! This is the only crate that depends on `uniffi`. It maps core types onto
@@ -99,6 +100,63 @@ impl From<opencardev_core::CoreError> for FfiError {
     }
 }
 
+impl From<TransportReason> for opencardev_core::TransportReason {
+    fn from(reason: TransportReason) -> Self {
+        match reason {
+            TransportReason::Disconnected => Self::Disconnected,
+            TransportReason::PermissionDenied => Self::PermissionDenied,
+            TransportReason::RadioOff => Self::RadioOff,
+            TransportReason::Other => Self::Other,
+        }
+    }
+}
+
+impl From<RefusalReason> for opencardev_core::RefusalReason {
+    fn from(reason: RefusalReason) -> Self {
+        match reason {
+            RefusalReason::ExplicitVehicle => Self::ExplicitVehicle,
+            RefusalReason::IdentityEcuMismatch => Self::IdentityEcuMismatch,
+            RefusalReason::IdentityMismatch => Self::IdentityMismatch,
+            RefusalReason::IdentityUnknown => Self::IdentityUnknown,
+            RefusalReason::ConfirmationDeclined => Self::ConfirmationDeclined,
+            RefusalReason::TokenMismatch => Self::TokenMismatch,
+        }
+    }
+}
+
+impl<'a> From<&'a FfiError> for opencardev_present::ErrorView<'a> {
+    fn from(error: &'a FfiError) -> Self {
+        match error {
+            FfiError::Transport { reason } => Self::Transport {
+                reason: (*reason).into(),
+            },
+            FfiError::Unsupported { capability } => Self::Unsupported { capability },
+            FfiError::Adapter { code, description } => Self::Adapter {
+                code: *code,
+                description,
+            },
+            FfiError::InvalidArgument { what } => Self::InvalidArgument { what },
+            FfiError::Protocol { what } => Self::Protocol { what },
+            FfiError::NegativeResponse { service, code } => Self::NegativeResponse {
+                service: *service,
+                code: *code,
+            },
+            FfiError::Timeout => Self::Timeout,
+            FfiError::NotAuthorized { reason } => Self::NotAuthorized {
+                reason: (*reason).into(),
+            },
+            FfiError::SessionClosed => Self::SessionClosed,
+        }
+    }
+}
+
+/// The text every frontend shows for a failure. The wording is written once, in
+/// `opencardev-present`, and the CLI shows the same sentences.
+#[uniffi::export]
+pub fn describe_failure(error: FfiError) -> String {
+    opencardev_present::describe_view((&error).into())
+}
+
 /// What one ECU answered to a functional request: the data bytes, or why its reply
 /// was refused.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -142,6 +200,297 @@ pub fn functional_current_data(
             },
         })
         .collect())
+}
+
+/// Which DTC list to read: mode 03 (stored), 07 (pending) or 0A (permanent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DtcKind {
+    Stored,
+    Pending,
+    Permanent,
+}
+
+/// What one ECU's DTC list held: its codes, or why its reply was refused.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DtcOutcome {
+    Codes { codes: Vec<String> },
+    Failed { error: FfiError },
+}
+
+/// FFI form of `opencardev_services::obd::EcuDtcs`: one responding ECU.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EcuDtcs {
+    /// The response CAN ID the reply arrived on (0x7E8 to 0x7EF).
+    pub id: u32,
+    pub outcome: DtcOutcome,
+}
+
+/// Reads one DTC list from every ECU that answers. A silent bus gives an empty list; a
+/// refused reply is that ECU's `Failed` entry. Only a failure of the call itself is
+/// `Err`. Like `functional_current_data`, this is a plain function for the future link
+/// handle to call.
+pub fn functional_dtcs(
+    link: &mut dyn opencardev_link::FunctionalMessageLink,
+    kind: DtcKind,
+) -> Result<Vec<EcuDtcs>, FfiError> {
+    let replies = opencardev_services::obd::functional_dtc_list(
+        link,
+        opencardev_services::exchange::Timing::default(),
+        kind.into(),
+    )?;
+    Ok(replies
+        .into_iter()
+        .map(|reply| EcuDtcs {
+            id: reply.id,
+            outcome: match reply.codes {
+                Ok(codes) => DtcOutcome::Codes {
+                    codes: codes.into_iter().map(|dtc| dtc.code).collect(),
+                },
+                Err(error) => DtcOutcome::Failed {
+                    error: error.into(),
+                },
+            },
+        })
+        .collect())
+}
+
+impl From<DtcKind> for opencardev_present::DtcList {
+    fn from(kind: DtcKind) -> Self {
+        match kind {
+            DtcKind::Stored => Self::Stored,
+            DtcKind::Pending => Self::Pending,
+            DtcKind::Permanent => Self::Permanent,
+        }
+    }
+}
+
+/// The first two sentences of the send dialogs that may start the adapter's AUTO search.
+#[uniffi::export]
+pub fn auto_search_notice() -> String {
+    opencardev_present::AUTO_SEARCH_NOTICE.to_owned()
+}
+
+/// Why typed input was refused. `text` names the field and says what it takes, in the
+/// words the CLI uses for the same mistake.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum InputError {
+    Invalid { text: String },
+}
+
+impl std::fmt::Display for InputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self::Invalid { text } = self;
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for InputError {}
+
+fn invalid(text: String) -> InputError {
+    InputError::Invalid { text }
+}
+
+/// One ECU to probe: the CAN ID the tester sends on and the CAN ID the ECU replies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct EcuIdPair {
+    pub request_id: u32,
+    pub response_id: u32,
+}
+
+impl From<opencardev_present::EcuIdPair> for EcuIdPair {
+    fn from(pair: opencardev_present::EcuIdPair) -> Self {
+        Self {
+            request_id: pair.request_id,
+            response_id: pair.response_id,
+        }
+    }
+}
+
+impl From<EcuIdPair> for opencardev_present::EcuIdPair {
+    fn from(pair: EcuIdPair) -> Self {
+        Self {
+            request_id: pair.request_id,
+            response_id: pair.response_id,
+        }
+    }
+}
+
+/// An 11-bit CAN ID, the limit of the ELM327 path. `name` is the field's name for the error.
+#[uniffi::export]
+pub fn parse_can_id_11bit(text: String, name: String) -> Result<u32, InputError> {
+    opencardev_present::parse_id(&text, &name, opencardev_core::CanIdWidth::Bits11).map_err(invalid)
+}
+
+/// A data identifier: hex that fits 16 bits.
+#[uniffi::export]
+pub fn parse_did(text: String, name: String) -> Result<u16, InputError> {
+    opencardev_present::parse_did(&text, &name).map_err(invalid)
+}
+
+/// A read timeout in whole milliseconds, 1 to 30000.
+#[uniffi::export]
+pub fn parse_timeout_ms(text: String, name: String) -> Result<u32, InputError> {
+    opencardev_present::parse_timeout_ms(&text, &name).map_err(invalid)
+}
+
+/// `REQUEST:REPLY` pairs of 11-bit IDs, one to 32, split on commas or new lines.
+#[uniffi::export]
+pub fn parse_ecu_pairs_11bit(text: String, name: String) -> Result<Vec<EcuIdPair>, InputError> {
+    opencardev_present::parse_ecu_pairs(&text, &name, opencardev_core::CanIdWidth::Bits11)
+        .map(|pairs| pairs.into_iter().map(Into::into).collect())
+        .map_err(invalid)
+}
+
+/// The sentence the confirmation dialog shows before a ReadDataByIdentifier is sent.
+#[uniffi::export]
+pub fn describe_read_did(request_id: u32, response_id: u32, did: u16) -> String {
+    opencardev_present::describe_read_did(request_id, response_id, did)
+}
+
+/// The sentence the confirmation dialog shows before TesterPresent probes the pairs.
+#[uniffi::export]
+pub fn describe_find_ecus(pairs: Vec<EcuIdPair>) -> String {
+    let pairs: Vec<_> = pairs.into_iter().map(Into::into).collect();
+    opencardev_present::describe_find_ecus(&pairs)
+}
+
+/// The sentence the confirmation dialog shows before the adapter is switched to J2534 mode.
+#[uniffi::export]
+pub fn describe_j2534_read(request_id: u32, response_id: u32, timeout_ms: u32) -> String {
+    opencardev_present::describe_j2534_read(request_id, response_id, timeout_ms)
+}
+
+/// The heading of a DID result card.
+#[uniffi::export]
+pub fn did_title(did: u16, request_id: u32) -> String {
+    opencardev_present::did_title(did, request_id)
+}
+
+/// The body of a DID result card: size, hex bytes, and the bytes as text if printable.
+#[uniffi::export]
+pub fn did_result_lines(data: Vec<u8>) -> Vec<String> {
+    opencardev_present::did_result_lines(&data)
+}
+
+/// One CAN message from a J2534 read, as a line.
+#[uniffi::export]
+pub fn describe_j2534_message(id: u32, data: Vec<u8>) -> String {
+    opencardev_present::describe_j2534_message(id, &data)
+}
+
+/// The heading of one ECU's scan card.
+#[uniffi::export]
+pub fn ecu_title(id: u32) -> String {
+    opencardev_present::ecu_title(id)
+}
+
+/// The scan card's supported-PID line, or `None` when the ECU listed none.
+#[uniffi::export]
+pub fn supported_pids_line(pids: Vec<u8>) -> Option<String> {
+    opencardev_present::supported_pids_line(&pids)
+}
+
+/// One decoded value on the scan card.
+#[uniffi::export]
+pub fn pid_value_line(pid: u8, label: String, text: String) -> String {
+    opencardev_present::pid_value_line(pid, &label, &text)
+}
+
+/// One PID the ECU did not deliver, with its already-worded failure.
+#[uniffi::export]
+pub fn pid_failure_line(pid: u8, failure: String) -> String {
+    opencardev_present::pid_failure_line(pid, &failure)
+}
+
+/// One decoded mode 01 value, ready to show.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PidReading {
+    pub label: String,
+    pub text: String,
+}
+
+/// The PIDs a scan reads after the bitmap, in order.
+#[uniffi::export]
+pub fn decoded_pid_numbers() -> Vec<u8> {
+    opencardev_present::decoded_pid_numbers().to_vec()
+}
+
+/// The PIDs listed by a supported-PID bitmap (PID 0x00).
+#[uniffi::export]
+pub fn supported_pid_numbers(bitmap: Vec<u8>) -> Vec<u8> {
+    opencardev_present::supported_pid_numbers(&bitmap)
+}
+
+/// One PID's value as text with its unit, or `None` if the scan does not show that PID or
+/// the data is too short.
+#[uniffi::export]
+pub fn decode_pid(pid: u8, data: Vec<u8>) -> Option<PidReading> {
+    opencardev_present::decode_pid(pid, &data).map(|reading| PidReading {
+        label: reading.label.to_owned(),
+        text: reading.text,
+    })
+}
+
+/// The list name and OBD mode the buttons, dialog and result use.
+#[uniffi::export]
+pub fn dtc_kind_label(kind: DtcKind) -> String {
+    opencardev_present::dtc_list_label(kind.into()).to_owned()
+}
+
+/// The heading of a DTC result.
+#[uniffi::export]
+pub fn dtc_result_title(kind: DtcKind) -> String {
+    opencardev_present::dtc_result_title(kind.into())
+}
+
+/// The notice under the terminal.
+#[uniffi::export]
+pub fn terminal_notice() -> String {
+    opencardev_present::TERMINAL_NOTICE.to_owned()
+}
+
+/// The command as the terminal confirms it.
+#[uniffi::export]
+pub fn normalise_terminal_command(command: String) -> String {
+    opencardev_present::normalise_terminal_command(&command)
+}
+
+/// The sentence the terminal's confirmation shows.
+#[uniffi::export]
+pub fn describe_terminal_send(command: String) -> String {
+    opencardev_present::describe_terminal_send(&command)
+}
+
+/// A terminal reply as shown: the reply, or "(no reply)" when it is empty.
+#[uniffi::export]
+pub fn terminal_reply_text(reply: String) -> String {
+    if reply.is_empty() {
+        opencardev_present::NO_TERMINAL_REPLY.to_owned()
+    } else {
+        reply
+    }
+}
+
+/// The sentence the confirmation dialog shows before anything is sent.
+#[uniffi::export]
+pub fn describe_dtc_read(kind: DtcKind) -> String {
+    opencardev_present::describe_dtc_read(kind.into())
+}
+
+/// The result lines for one DTC read, one per answering ECU.
+#[uniffi::export]
+pub fn dtc_result_lines(ecus: Vec<EcuDtcs>) -> Vec<String> {
+    let views: Vec<_> = ecus
+        .iter()
+        .map(|ecu| opencardev_present::EcuCodes {
+            id: ecu.id,
+            outcome: match &ecu.outcome {
+                DtcOutcome::Codes { codes } => Ok(codes.as_slice()),
+                DtcOutcome::Failed { error } => Err(error.into()),
+            },
+        })
+        .collect();
+    opencardev_present::dtc_result_lines(&views)
 }
 
 #[cfg(test)]
@@ -225,6 +574,35 @@ mod tests {
     }
 
     #[test]
+    fn functional_dtcs_decodes_each_ecus_codes_and_keeps_its_refusal() {
+        // 01 33 is P0133; the 00 00 padding is skipped.
+        let mut link = ScriptedLink(vec![
+            reply(0x7E8, &[0x43, 0x01, 0x33, 0x00, 0x00]),
+            reply(0x7E9, &[0x7F, 0x03, 0x12]),
+        ]);
+        assert_eq!(
+            functional_dtcs(&mut link, DtcKind::Stored),
+            Ok(vec![
+                EcuDtcs {
+                    id: 0x7E8,
+                    outcome: DtcOutcome::Codes {
+                        codes: vec!["P0133".to_owned()],
+                    },
+                },
+                EcuDtcs {
+                    id: 0x7E9,
+                    outcome: DtcOutcome::Failed {
+                        error: FfiError::NegativeResponse {
+                            service: 0x03,
+                            code: 0x12,
+                        },
+                    },
+                },
+            ])
+        );
+    }
+
+    #[test]
     fn core_errors_keep_their_variant_names_across_the_boundary() {
         assert_eq!(
             FfiError::from(CoreError::Transport {
@@ -242,6 +620,142 @@ mod tests {
                 reason: RefusalReason::IdentityUnknown,
             }
         );
+    }
+
+    #[test]
+    fn an_ffi_failure_has_the_same_text_as_the_core_one() {
+        let cases = [
+            CoreError::Transport {
+                reason: CoreReason::RadioOff,
+            },
+            CoreError::Unsupported { capability: "x" },
+            CoreError::Adapter {
+                code: 7,
+                description: "bus busy".to_owned(),
+            },
+            CoreError::InvalidArgument { what: "w" },
+            CoreError::Protocol { what: "p" },
+            CoreError::NegativeResponse {
+                service: 1,
+                code: 0x12,
+            },
+            CoreError::Timeout,
+            CoreError::NotAuthorized {
+                reason: opencardev_core::RefusalReason::TokenMismatch,
+            },
+            CoreError::SessionClosed,
+        ];
+        for error in cases {
+            let text = opencardev_present::describe(&error);
+            assert_eq!(describe_failure(error.into()), text);
+        }
+    }
+
+    #[test]
+    fn dtc_lines_show_each_ecu_and_keep_a_refusal_as_its_own_failure() {
+        let lines = dtc_result_lines(vec![
+            EcuDtcs {
+                id: 0x7E8,
+                outcome: DtcOutcome::Codes {
+                    codes: vec!["P0133".to_owned(), "P0300".to_owned()],
+                },
+            },
+            EcuDtcs {
+                id: 0x7E9,
+                outcome: DtcOutcome::Failed {
+                    error: FfiError::NegativeResponse {
+                        service: 0x03,
+                        code: 0x12,
+                    },
+                },
+            },
+        ]);
+        assert_eq!(
+            lines,
+            [
+                "0x7E8: P0133, P0300",
+                "0x7E9: not read, ECU refused service 0x03 with response code 0x12"
+            ]
+        );
+        assert_eq!(dtc_result_lines(vec![]), ["No ECU answered"]);
+    }
+
+    #[test]
+    fn input_errors_carry_the_shared_text() {
+        assert_eq!(
+            parse_can_id_11bit("800".to_owned(), "request ID".to_owned()),
+            Err(InputError::Invalid {
+                text: "request ID 0x800 does not fit in 11 bits (largest 0x7FF)".to_owned()
+            })
+        );
+        assert_eq!(parse_did("F190".to_owned(), "DID".to_owned()), Ok(0xF190));
+        assert_eq!(
+            parse_timeout_ms("2000".to_owned(), "timeout".to_owned()),
+            Ok(2000)
+        );
+        assert_eq!(
+            parse_ecu_pairs_11bit("7E0:7E8".to_owned(), "pairs".to_owned()),
+            Ok(vec![EcuIdPair {
+                request_id: 0x7E0,
+                response_id: 0x7E8
+            }])
+        );
+    }
+
+    #[test]
+    fn result_lines_are_the_shared_text() {
+        assert_eq!(did_title(0xF190, 0x7E0), "DID F190 from ECU 0x7E0");
+        assert_eq!(did_result_lines(b"AB".to_vec())[1], "Hex: 41 42");
+        assert_eq!(describe_j2534_message(0x7E8, vec![0x41]), "0x7E8: 41");
+        assert_eq!(ecu_title(0x7E8), "ECU 0x7E8");
+        assert_eq!(supported_pids_line(vec![]), None);
+        assert_eq!(
+            pid_value_line(0x0C, "Engine speed".into(), "1 rpm".into()),
+            "PID 0C Engine speed: 1 rpm"
+        );
+        assert_eq!(pid_failure_line(0x0D, "x".into()), "PID 0D - x");
+    }
+
+    #[test]
+    fn the_dialogs_are_the_shared_text() {
+        assert!(describe_read_did(0x7E0, 0x7E8, 0xF190).contains("0x22 F190"));
+        assert!(describe_j2534_read(0x7E0, 0x7E8, 2000).contains("up to 2000 ms"));
+        let pairs = vec![EcuIdPair {
+            request_id: 0x7E0,
+            response_id: 0x7E8,
+        }];
+        assert!(describe_find_ecus(pairs).ends_with("0x7E0 (reply 0x7E8)."));
+    }
+
+    #[test]
+    fn pid_exports_decode_through_the_shared_crate() {
+        assert_eq!(decoded_pid_numbers(), [0x05, 0x0C, 0x0D]);
+        assert_eq!(supported_pid_numbers(vec![0x80, 0, 0, 0]), [0x01]);
+        assert_eq!(
+            decode_pid(0x0D, vec![60]),
+            Some(PidReading {
+                label: "Vehicle speed".to_owned(),
+                text: "60 km/h".to_owned()
+            })
+        );
+        assert_eq!(decode_pid(0x0D, vec![]), None);
+    }
+
+    #[test]
+    fn the_notice_is_the_one_in_the_present_crate() {
+        assert_eq!(auto_search_notice(), opencardev_present::AUTO_SEARCH_NOTICE);
+    }
+
+    #[test]
+    fn dtc_kinds_map_to_their_own_label_and_dialog() {
+        for (kind, mode) in [
+            (DtcKind::Stored, "mode 03"),
+            (DtcKind::Pending, "mode 07"),
+            (DtcKind::Permanent, "mode 0A"),
+        ] {
+            assert!(dtc_kind_label(kind).contains(mode));
+            assert!(describe_dtc_read(kind).contains(mode));
+        }
     }
 
     #[test]

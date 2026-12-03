@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Diagnostic services (architecture AD-6).
 //!
 //! Services take complete messages on a bus. They never import a transport,
