@@ -1,0 +1,49 @@
+name: Verify and upload an archive
+description: >
+  Finds the one archive that tools/docker/package.sh wrote to build/docker for a product,
+  unpacks it, checks its own SHA256SUMS, and uploads it as an artifact of its own. The repository
+  must already be checked out and the archive built.
+
+inputs:
+  product:
+    description: The product named in the archive, cli or desktop.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Verify the archive
+      id: package
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: |
+        shopt -s nullglob
+        packages=(
+          "build/docker/opencardev-$PRODUCT-"*.zip
+          "build/docker/opencardev-$PRODUCT-"*.tar.gz
+        )
+        if (( ${#packages[@]} != 1 )); then
+          echo "Expected one $PRODUCT package, found ${#packages[@]}: ${packages[*]}" >&2
+          exit 1
+        fi
+        package=${packages[0]}
+        verification_dir=$(mktemp -d)
+        trap 'rm -rf -- "$verification_dir"' EXIT
+        case "$package" in
+          *.zip) unzip -q "$package" -d "$verification_dir" ;;
+          *.tar.gz) tar -xzf "$package" -C "$verification_dir" ;;
+        esac
+        (cd "$verification_dir" && sha256sum --check SHA256SUMS)
+        echo "file=$package" >> "$GITHUB_OUTPUT"
+        echo "name=$(basename "$package")" >> "$GITHUB_OUTPUT"
+
+    # archive: false uploads the file as the artifact itself, so download-artifact returns it as a file.
+    - name: Upload the archive
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.package.outputs.name }}
+        path: ${{ steps.package.outputs.file }}
+        archive: false
+        if-no-files-found: error
+        retention-days: 30

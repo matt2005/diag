@@ -54,7 +54,7 @@ From the repo root, with the `opencardev-android` image built (`docker/android.D
 ```sh
 docker run --rm --init --platform linux/amd64 -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
   -v "$PWD":/project -v opencardev-gradle-cache:/root/.gradle -w /project/android \
-  opencardev-android ./gradlew --no-daemon assembleDebug testDebugUnitTest
+  opencardev-android sh ./gradlew --no-daemon assembleDebug testDebugUnitTest
 ```
 
 On Windows, run this inside WSL (`wsl -d Debian`).

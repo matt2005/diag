@@ -35,7 +35,7 @@ sections that the spine previously carried.
   `b8cce16`. `git log` has the full list. The work after that is in the working tree and **not committed**: Phase 12
   (the desktop window and the Rust logic moved out of the frontends for it), CLI and desktop packaging, a GitHub
   Actions build and release workflow, the SPDX headers and these docs. See Phase 12 and
-  `docs/building-and-release.md`. The workflow has not run on GitHub.
+  `docs/building-and-release.md`. The workflow has run twice on GitHub (2026-12-03): `check` and the CLI and desktop jobs pass, the Android job was being fixed, and the release job has never run.
 
 Gate run, 2026-12-03: passed. Workspace gate (fmt, clippy with `-D warnings`, tests, core-deps): 966 tests. Android gate: 45 + 57 Rust tests, Gradle unit tests and the debug APK. CLI repository: fmt, clippy and 304 + 19 + 11 + 1 tests. Desktop shell: fmt, clippy, tests and both packages. Not covered: the loopback gate, the phone `androidTest`s, and the window on a Linux desktop.
 
@@ -309,7 +309,7 @@ Status (2026-12-03): **built, statically tested, and run on the bench by the use
 
 Run on the bench by the user (no vehicle; user reports, not observed by me; details in [desktop-bench-checklist.md](desktop-bench-checklist.md)): the window starts on a Windows 10 machine; the adapter list fills `OpenDIAG` and greys out 32-bit entries; J2534 Adapter info and Read voltage work through the OpenDIAG x64 driver (05.00); ELM327 Adapter info and Read voltage work; the terminal answers `ATRV`. The 04.04 shim loads and opens the adapter and is then refused at the identity gate (OD-5, 05.00 only); the list now greys out 04.04 entries. Trouble codes, current data and find ECUs cannot return data without a vehicle: the adapter searches every protocol and finds nothing, which the fixed firmware reports as `UNABLE TO CONNECT` (it reported `?` before) and the window words as "no vehicle answered: the adapter's protocol search found nothing". Not run: any screen against a vehicle, and the Linux window. Records: `plans/2026-12-02-phase-12-step-1-findings.md`.
 
-Findings that changed other parts: the J2534 library loader no longer demands `PassThruLogicalConnect`, `PassThruLogicalDisconnect` or `PassThruQueueMsgs` (a 04.04 library has `PassThruWriteMsgs` instead); an adapter error line on a bus request names the request (`? after 0100`); and a CI workflow (`.github/workflows/build.yml`) builds the CLI, the desktop window and the Android debug APK, and publishes a release on a `v*.*.*` tag (never run on GitHub; see [building-and-release.md](building-and-release.md)).
+Findings that changed other parts: the J2534 library loader no longer demands `PassThruLogicalConnect`, `PassThruLogicalDisconnect` or `PassThruQueueMsgs` (a 04.04 library has `PassThruWriteMsgs` instead); an adapter error line on a bus request names the request (`? after 0100`); and a CI workflow (`.github/workflows/build.yml`) builds the CLI, the desktop window and the Android debug APK, and publishes a release on a `v*.*.*` tag (run twice on GitHub on 2026-12-03, not yet green end to end; see [building-and-release.md](building-and-release.md)).
 
 ### Phase 13 — DoIP
 

@@ -22,6 +22,11 @@ The Android script needs two images first: `docker build -t opencardev-android -
 and `docker build -t opencardev-test -f docker/rust.Dockerfile .`. Pass `--skip-rust`, `--skip-bindings` or
 `--skip-gradle` to leave a stage out.
 
+The scripts in `tools/docker` and `android/gradlew` are committed without the executable bit (the repository is
+committed from Windows), so every call goes through the interpreter: `bash tools/docker/<script>` and
+`sh ./gradlew`. Running one directly fails on a Linux checkout with "Permission denied" (the first two CI runs failed
+this way).
+
 `docker compose` is not installed in the WSL Debian distro this project was developed in, so the services were run
 as the equivalent `docker run` commands there (the same scripts, with the project mounted). The compose file itself
 is first exercised by the GitHub Actions workflow below.
@@ -38,16 +43,17 @@ hand. It is modelled on `opendiag-firmware`'s workflow.
 
 1. `check`: the `test` and `core-deps` services. On a tag it first checks that the tag matches `Cargo.toml`,
    `desktop/Cargo.toml` and the Android `versionName`.
-2. `package`: the four CLI and desktop services above, one job each. Each archive is unpacked and checked against
-   its own `SHA256SUMS` before it is uploaded.
-3. `android`: the Android script without its Rust stage (`check` already runs those tests), then the APK is named
-   `opencardev-android-<v>-debug.apk`.
+2. `cli` and `desktop`: one job per target in a matrix each (CLI: Linux x86_64 and Windows 32-bit; desktop: Linux
+   x86_64 and Windows x64), running the services above. The shared action `.github/actions/archive` unpacks each
+   archive and checks it against its own `SHA256SUMS` before uploading it.
+3. `mobile`: a matrix for the mobile apps, with one entry today, Android. It runs the Android script without its Rust
+   stage (`check` already runs those tests), then names the APK `opencardev-android-<v>-debug.apk`.
 4. `release`, on a tag only: downloads everything, checks it again, writes one `SHA256SUMS` and runs
    `gh release create` with generated notes and a caveats file. A tag with a `-` in it is a pre-release.
 
 To release: make the three versions agree, tag `vX.Y.Z` (or `vX.Y.Z-rc1`) and push the tag.
 
-**Limits.** The workflow has never run on GitHub (there is no remote yet). The APK is signed with the debug key; there
+**Limits.** The workflow has run on GitHub twice (2026-12-03). The first run failed in the package jobs because the build scripts are committed without the executable bit; after they were called through `bash`, `check` and the four CLI and desktop jobs passed. The Android job then failed on `./gradlew` for the same reason, which the next run has to confirm is fixed. The release job has never run: it needs a tag. The APK is signed with the debug key; there
 is no release keystore, so it is not a store build. Not built: the CLI for Windows x64 or Linux arm64, the desktop for
 macOS or arm64, the loopback gate (it needs the firmware repository's driver) and the phone `androidTest`s. There are
 no caches, so runs are slow, and the build is not checked for byte-for-byte reproducibility. The desktop image's apt

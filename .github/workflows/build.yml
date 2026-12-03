@@ -61,18 +61,16 @@ jobs:
       - name: Check the core crates' dependencies
         run: docker compose --progress plain run --rm --build -T core-deps
 
-  # The command line and the desktop window, on every target they ship for. Each service builds
-  # in Docker and packages its archive (binary, LICENSE, README, third-party notices, SHA256SUMS).
-  # The desktop Linux service also runs the shell's format check, clippy and tests.
-  package:
-    name: Build ${{ matrix.name }}
+  # The command line, on every target it ships for. Each service builds in Docker and packages
+  # its archive (binary, LICENSE, README, third-party notices, SHA256SUMS). The archive is checked
+  # and uploaded by the shared action in .github/actions/archive.
+  cli:
+    name: Build CLI (${{ matrix.name }})
     strategy:
       matrix:
         include:
-          - { name: "CLI (Linux x86_64)", service: cli-linux, product: cli }
-          - { name: "CLI (Windows 32-bit)", service: cli-windows-i686, product: cli }
-          - { name: "Desktop (Linux x86_64)", service: desktop-linux, product: desktop }
-          - { name: "Desktop (Windows x64)", service: desktop-windows, product: desktop }
+          - { name: "Linux x86_64", service: cli-linux }
+          - { name: "Windows 32-bit", service: cli-windows-i686 }
       fail-fast: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -88,45 +86,49 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
             docker compose --progress plain run --rm --build -T "${{ matrix.service }}"
 
-      - name: Verify the package
-        id: package
-        run: |
-          shopt -s nullglob
-          packages=(
-            build/docker/opencardev-${{ matrix.product }}-*.zip
-            build/docker/opencardev-${{ matrix.product }}-*.tar.gz
-          )
-          if (( ${#packages[@]} != 1 )); then
-            echo "Expected one ${{ matrix.product }} package, found ${#packages[@]}: ${packages[*]}" >&2
-            exit 1
-          fi
-          package=${packages[0]}
-          verification_dir=$(mktemp -d)
-          trap 'rm -rf -- "$verification_dir"' EXIT
-          case "$package" in
-            *.zip) unzip -q "$package" -d "$verification_dir" ;;
-            *.tar.gz) tar -xzf "$package" -C "$verification_dir" ;;
-          esac
-          (cd "$verification_dir" && sha256sum --check SHA256SUMS)
-          echo "file=$package" >> "$GITHUB_OUTPUT"
-          echo "name=$(basename "$package")" >> "$GITHUB_OUTPUT"
-
-      # archive: false uploads the file as the artifact itself, so download-artifact returns it as a file.
-      - name: Upload the package
-        uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/archive
         with:
-          name: ${{ steps.package.outputs.name }}
-          path: ${{ steps.package.outputs.file }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 30
+          product: cli
 
-  # The Android app: the native library for every shipped ABI, the UniFFI Kotlin bindings, the
-  # Gradle unit tests and the debug APK. The Rust gate for these crates already runs in `check`.
-  # The APK is signed with the debug key, not a release key: it can be installed to try, and is
-  # not a store build.
-  android:
-    name: Build Android app (debug APK)
+  # The desktop window, on every target it ships for. The Linux service also runs the shell's
+  # format check, clippy and tests before it builds.
+  desktop:
+    name: Build Desktop (${{ matrix.name }})
+    strategy:
+      matrix:
+        include:
+          - { name: "Linux x86_64", service: desktop-linux }
+          - { name: "Windows x64", service: desktop-windows }
+      fail-fast: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build and package
+        run: |
+          mkdir -p build/docker
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
+            docker compose --progress plain run --rm --build -T "${{ matrix.service }}"
+
+      - uses: ./.github/actions/archive
+        with:
+          product: desktop
+
+  # The mobile apps. Android: the native library for every shipped ABI, the UniFFI Kotlin
+  # bindings, the Gradle unit tests and the debug APK. The Rust gate for these crates already runs
+  # in `check`. The APK is signed with the debug key, not a release key: it can be installed to
+  # try, and is not a store build.
+  mobile:
+    name: Build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - { name: "Android (debug APK)", image: opencardev-android, dockerfile: docker/android.Dockerfile }
+      fail-fast: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -135,7 +137,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the image
-        run: docker build -t opencardev-android -f docker/android.Dockerfile docker
+        run: docker build -t "${{ matrix.image }}" -f "${{ matrix.dockerfile }}" docker
 
       - name: Build and test
         run: bash tools/docker/build-android.sh --skip-rust
@@ -165,7 +167,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [check, package, android]
+    needs: [check, cli, desktop, mobile]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -60,7 +60,7 @@ if [ "$RUN_GRADLE" = 1 ]; then
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
         -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle \
         -v opencardev-android-keys:/root/.android -w /project/android \
-        opencardev-android ./gradlew --no-daemon testDebugUnitTest assembleDebug
+        opencardev-android sh ./gradlew --no-daemon testDebugUnitTest assembleDebug
 fi
 
 echo "== Android build finished"
