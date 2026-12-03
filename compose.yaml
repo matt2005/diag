@@ -44,7 +44,7 @@ services:
     entrypoint:
       - bash
       - -c
-      - tools/docker/build-cli.sh x86_64-unknown-linux-gnu && tools/docker/package.sh cli x86_64-unknown-linux-gnu
+      - bash tools/docker/build-cli.sh x86_64-unknown-linux-gnu && bash tools/docker/package.sh cli x86_64-unknown-linux-gnu
     command: []
     environment:
       LANG: C.UTF-8
@@ -67,7 +67,7 @@ services:
     entrypoint:
       - bash
       - -c
-      - tools/docker/build-cli.sh i686-pc-windows-gnu && tools/docker/package.sh cli i686-pc-windows-gnu
+      - bash tools/docker/build-cli.sh i686-pc-windows-gnu && bash tools/docker/package.sh cli i686-pc-windows-gnu
     command: []
     environment:
       LANG: C.UTF-8
@@ -90,7 +90,7 @@ services:
     entrypoint:
       - bash
       - -c
-      - tools/docker/build-desktop.sh x86_64-unknown-linux-gnu && tools/docker/package-desktop.sh x86_64-unknown-linux-gnu
+      - bash tools/docker/build-desktop.sh x86_64-unknown-linux-gnu && bash tools/docker/package-desktop.sh x86_64-unknown-linux-gnu
     command: []
     environment:
       LANG: C.UTF-8
@@ -119,7 +119,7 @@ services:
     entrypoint:
       - bash
       - -c
-      - tools/docker/build-desktop.sh x86_64-pc-windows-gnu && tools/docker/package-desktop.sh x86_64-pc-windows-gnu
+      - bash tools/docker/build-desktop.sh x86_64-pc-windows-gnu && bash tools/docker/package-desktop.sh x86_64-pc-windows-gnu
     command: []
     environment:
       LANG: C.UTF-8

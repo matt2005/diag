@@ -5,4 +5,4 @@
 # archive. Usage: package-desktop.sh <rust-target>, run from the repository root.
 set -euo pipefail
 
-exec "$(dirname "$0")/package.sh" desktop "${1:?usage: package-desktop.sh <rust-target>}"
+exec bash "$(dirname "$0")/package.sh" desktop "${1:?usage: package-desktop.sh <rust-target>}"
