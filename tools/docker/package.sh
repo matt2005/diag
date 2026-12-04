@@ -29,9 +29,15 @@ case $product in
     cli)
         manifest=Cargo.toml
         readme=crates/cli/README-package.txt
-        if [[ $target == *windows* ]]; then
+        if [[ $target == i686-*windows* ]]; then
             files=(opencardev.exe)
             archive_suffix=windows-x86.zip
+        elif [[ $target == x86_64-*windows* ]]; then
+            files=(opencardev.exe)
+            archive_suffix=windows-x64.zip
+        elif [[ $target == *windows* ]]; then
+            echo "unknown Windows target for the CLI: $target (use i686-pc-windows-gnu or x86_64-pc-windows-gnu)" >&2
+            exit 2
         else
             files=(opencardev)
             archive_suffix=linux-x86_64.tar.gz

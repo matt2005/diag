@@ -13,7 +13,8 @@ script a local `docker run` would.
 | `docker compose run --rm --build test` | `cargo fmt --check`, clippy with `-D warnings`, `cargo test --workspace` | none |
 | `docker compose run --rm --build core-deps` | checks that the core crates depend on nothing platform-specific (AD-1) | none |
 | `docker compose run --rm --build cli-linux` | the `opencardev` command line, Linux x86_64, packaged | `opencardev-cli-<v>-linux-x86_64.tar.gz` |
-| `docker compose run --rm --build cli-windows-i686` | the command line for 32-bit Windows (J2534 drivers are 32-bit, AD-11), packaged | `opencardev-cli-<v>-windows-x86.zip` |
+| `docker compose run --rm --build cli-windows-i686` | the command line for 32-bit Windows, for 32-bit J2534 drivers (AD-11), packaged | `opencardev-cli-<v>-windows-x86.zip` |
+| `docker compose run --rm --build cli-windows-x64` | the command line for 64-bit Windows, for the OpenDIAG x64 driver (AD-11), packaged | `opencardev-cli-<v>-windows-x64.zip` |
 | `docker compose run --rm --build desktop-linux` | the desktop window, Linux x86_64: the shell's fmt, clippy and tests, then build and package | `opencardev-desktop-<v>-linux-x86_64.tar.gz` |
 | `docker compose run --rm --build desktop-windows` | the desktop window, Windows x64 (gnu), packaged with `WebView2Loader.dll` | `opencardev-desktop-<v>-windows-x64.zip` |
 | `bash tools/docker/build-android.sh` | the Android app: the Rust gate, the native library for arm64-v8a, armeabi-v7a, x86 and x86_64, the UniFFI Kotlin bindings, Gradle unit tests and the debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` |
@@ -43,7 +44,7 @@ hand. It is modelled on `opendiag-firmware`'s workflow.
 
 1. `check`: the `test` and `core-deps` services. On a tag it first checks that the tag matches `Cargo.toml`,
    `desktop/Cargo.toml` and the Android `versionName`.
-2. `cli` and `desktop`: one job per target in a matrix each (CLI: Linux x86_64 and Windows 32-bit; desktop: Linux
+2. `cli` and `desktop`: one job per target in a matrix each (CLI: Linux x86_64, Windows 32-bit and Windows x64; desktop: Linux
    x86_64 and Windows x64), running the services above. The shared action `.github/actions/archive` unpacks each
    archive and checks it against its own `SHA256SUMS` before uploading it.
 3. `mobile`: a matrix for the mobile apps, with one entry today, Android. It runs the Android script without its Rust
@@ -54,7 +55,7 @@ hand. It is modelled on `opendiag-firmware`'s workflow.
 To release: make the three versions agree, tag `vX.Y.Z` (or `vX.Y.Z-rc1`) and push the tag.
 
 **Limits.** The workflow has run on GitHub twice (2026-12-03). The first run failed in the package jobs because the build scripts are committed without the executable bit; after they were called through `bash`, `check` and the four CLI and desktop jobs passed. The Android job then failed on `./gradlew` for the same reason, which the next run has to confirm is fixed. The release job has never run: it needs a tag. The APK is signed with the debug key; there
-is no release keystore, so it is not a store build. Not built: the CLI for Windows x64 or Linux arm64, the desktop for
+is no release keystore, so it is not a store build. Not built: the CLI for Linux arm64, the desktop for
 macOS or arm64, the loopback gate (it needs the firmware repository's driver) and the phone `androidTest`s. There are
 no caches, so runs are slow, and the build is not checked for byte-for-byte reproducibility. The desktop image's apt
 packages are not version-pinned. `WebView2Loader.dll` is Microsoft's, under Microsoft's terms, which have not been

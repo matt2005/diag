@@ -85,10 +85,31 @@ pub struct Adapter {
 /// that fits it (the CLI names `--driver`).
 pub const UNSUPPORTED_REASON: &str = "adapter enumeration reads the Windows PassThruSupport registry keys and is not supported on this platform";
 
-/// Lists the devices in the 32-bit registry view, as the CLI does, or says why the platform
-/// cannot.
+/// The registry view a driver must be in for this program to load it: a 64-bit program cannot
+/// load a 32-bit DLL, and the other way round.
+pub const fn own_view() -> RegistryView {
+    if cfg!(target_pointer_width = "64") {
+        RegistryView::Bits64
+    } else {
+        RegistryView::Bits32
+    }
+}
+
+/// The views a listing reads, this program's own first. A 32-bit program reads the 32-bit view
+/// only, so its listing is what it always was. A 64-bit program reads both, so a machine with
+/// only 32-bit drivers shows them (labelled with their view) and not "No J2534 devices are
+/// registered"; it cannot load those, which the desktop list greys out.
+pub fn listed_views() -> &'static [RegistryView] {
+    if cfg!(target_pointer_width = "64") {
+        &[RegistryView::Bits64, RegistryView::Bits32]
+    } else {
+        &[RegistryView::Bits32]
+    }
+}
+
+/// Lists the devices in `listed_views`, or says why the platform cannot.
 pub fn list() -> Result<Vec<Adapter>, Failure> {
-    list_in(&[RegistryView::Bits32]).map_err(|failure| match failure {
+    list_in(listed_views()).map_err(|failure| match failure {
         Failure::Unsupported(text) if text == UNSUPPORTED_REASON => Failure::Unsupported(format!(
             "{text}; pass the driver path with --driver instead"
         )),
@@ -389,6 +410,22 @@ mod platform {
 mod tests {
     use super::*;
     use opencardev_transports::elm327::{PortDescription, UsbIds, opendiag_ports};
+
+    /// The view a program loads drivers from is the first it lists. A 32-bit program lists that
+    /// view alone (what the CLI always did); a 64-bit one adds the 32-bit view so the drivers it
+    /// cannot load are still shown.
+    #[test]
+    fn a_program_lists_its_own_view_first_and_only_a_64_bit_one_adds_the_other() {
+        let views = listed_views();
+        assert_eq!(views[0], own_view());
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!(own_view(), RegistryView::Bits64);
+            assert_eq!(views, [RegistryView::Bits64, RegistryView::Bits32]);
+        } else {
+            assert_eq!(own_view(), RegistryView::Bits32);
+            assert_eq!(views, [RegistryView::Bits32]);
+        }
+    }
 
     #[cfg(not(windows))]
     #[test]

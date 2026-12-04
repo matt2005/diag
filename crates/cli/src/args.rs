@@ -30,7 +30,8 @@ scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataB
 confirmation. --yes skips the question only. It never changes the target list.
 --rx-offset is added to each request ID to give that ECU's response ID.
 voltage reads battery voltage on pin 16 and sends nothing to an ECU.
---driver is the J2534 library to load (the i686 DLL on Windows, libopendiag.so on Linux).
+--driver is the J2534 library to load: on Windows a DLL of this program's own bitness (the 32-bit
+build loads 32-bit drivers, the 64-bit build 64-bit ones), libopendiag.so on Linux.
 --device is the device name passed to PassThruOpen: the Name value that `adapters` lists, not
 the registry key. IDs are hex, with or without 0x.
 With --driver, voltage, scan and read-did first read the driver's version strings. Only the

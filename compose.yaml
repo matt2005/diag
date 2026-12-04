@@ -4,6 +4,7 @@
 #   docker compose run --rm --build core-deps
 #   docker compose run --rm --build cli-linux
 #   docker compose run --rm --build cli-windows-i686
+#   docker compose run --rm --build cli-windows-x64
 #   docker compose run --rm --build desktop-linux
 #   docker compose run --rm --build desktop-windows
 services:
@@ -61,13 +62,36 @@ services:
   cli-windows-i686:
     build:
       context: .
-      dockerfile: docker/windows-i686.Dockerfile
+      dockerfile: docker/windows.Dockerfile
     platform: linux/amd64
     init: true
     entrypoint:
       - bash
       - -c
       - bash tools/docker/build-cli.sh i686-pc-windows-gnu && bash tools/docker/package.sh cli i686-pc-windows-gnu
+    command: []
+    environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+      SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+    volumes:
+      - type: bind
+        source: ./build/docker
+        target: /output
+        bind:
+          create_host_path: false
+
+  cli-windows-x64:
+    build:
+      context: .
+      dockerfile: docker/windows.Dockerfile
+    platform: linux/amd64
+    init: true
+    entrypoint:
+      - bash
+      - -c
+      - bash tools/docker/build-cli.sh x86_64-pc-windows-gnu && bash tools/docker/package.sh cli x86_64-pc-windows-gnu
     command: []
     environment:
       LANG: C.UTF-8

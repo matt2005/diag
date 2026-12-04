@@ -10,10 +10,16 @@ This is a build from the OpenCarDev-Diag source. It is not signed and has no ins
 It has not been run on a vehicle. Do not connect an adapter to a vehicle without
 authorization; use a bench setup first.
 
-Windows (32-bit, i686)
+Windows (two builds; this archive's name says which)
   File:   opencardev.exe
-  Why 32-bit: J2534 drivers are 32-bit DLLs, and a program can load only a DLL of its own
-          bitness. ELM327 needs no driver: it uses the OpenDIAG serial port.
+  A program can load only a J2534 driver DLL of its own bitness, so there are two builds:
+  windows-x86 (32-bit): loads 32-bit drivers, which is what most third-party J2534
+          drivers are, and the OpenDIAG 32-bit driver.
+  windows-x64 (64-bit): loads 64-bit drivers, such as the OpenDIAG x64 driver. Its "adapters"
+          command also lists the 32-bit drivers it finds, but it cannot load them.
+  Whichever build you use, voltage, scan and read-did refuse any driver that is not the
+  OpenDIAG driver. ELM327 needs no driver: it uses the OpenDIAG serial port, in either build.
+  The 64-bit build has not yet been run against a driver.
 
 Linux (x86_64)
   File:   opencardev

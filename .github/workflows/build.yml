@@ -71,6 +71,7 @@ jobs:
         include:
           - { name: "Linux x86_64", service: cli-linux }
           - { name: "Windows 32-bit", service: cli-windows-i686 }
+          - { name: "Windows x64", service: cli-windows-x64 }
       fail-fast: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -193,8 +194,8 @@ jobs:
           packages=(dist/opencardev-cli-*.zip dist/opencardev-cli-*.tar.gz
                     dist/opencardev-desktop-*.zip dist/opencardev-desktop-*.tar.gz)
           apks=(dist/opencardev-android-*-debug.apk)
-          if (( ${#packages[@]} != 4 )); then
-            echo "Expected four CLI and desktop packages, found ${#packages[@]}: ${packages[*]}" >&2
+          if (( ${#packages[@]} != 5 )); then
+            echo "Expected five CLI and desktop packages, found ${#packages[@]}: ${packages[*]}" >&2
             exit 1
           fi
           if (( ${#apks[@]} != 1 )); then
@@ -225,7 +226,7 @@ jobs:
           shopt -s nullglob
           assets=(dist/opencardev-* dist/SHA256SUMS)
           cat > release-notes.md <<'NOTES'
-          Builds from this tag: the `opencardev` command line (Linux x86_64, Windows 32-bit), the
+          Builds from this tag: the `opencardev` command line (Linux x86_64, Windows 32-bit and x64), the
           desktop window (Linux x86_64, Windows x64) and the Android app (debug APK).
 
           - None of these is signed, and there is no installer. The Android APK is signed with a
@@ -234,8 +235,10 @@ jobs:
             authorization; use a bench setup first.
           - Check each download against `SHA256SUMS` before you run it. Each archive also holds its
             own `SHA256SUMS` and a `THIRD-PARTY-NOTICES.txt`.
-          - The command line is 32-bit on Windows because J2534 drivers are 32-bit DLLs; the
-            desktop window is 64-bit and lists 32-bit drivers as unusable.
+          - A program loads only a J2534 driver of its own bitness. The Windows command line comes in
+            32-bit (for 32-bit drivers, most third-party ones) and 64-bit (for the OpenDIAG x64
+            driver, not yet run against it); the desktop window is 64-bit and lists 32-bit
+            drivers as unusable.
           NOTES
           release_flags=(--verify-tag --generate-notes --notes-file release-notes.md --title "$RELEASE_TAG")
           if [[ "$RELEASE_TAG" == *-* ]]; then

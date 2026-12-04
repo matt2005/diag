@@ -40,16 +40,6 @@ pub struct Listing {
     pub options: Vec<AdapterOption>,
 }
 
-/// The registry view a driver must be in for this program to load it: a 64-bit program cannot
-/// load a 32-bit DLL, and the other way round.
-const fn own_view() -> RegistryView {
-    if cfg!(target_pointer_width = "64") {
-        RegistryView::Bits64
-    } else {
-        RegistryView::Bits32
-    }
-}
-
 fn bits(view: RegistryView) -> &'static str {
     match view {
         RegistryView::Bits32 => "32-bit",
@@ -280,10 +270,10 @@ impl Platform for RealPlatform {
     /// Reads both registry views. A 32-bit driver cannot be loaded into this 64-bit program, so
     /// the list names the view of each entry and the user can tell which can be used.
     fn list_j2534(&self) -> Result<Listing, Failure> {
-        let found = adapters::list_in(&[RegistryView::Bits64, RegistryView::Bits32])?;
+        let found = adapters::list_in(adapters::listed_views())?;
         Ok(Listing {
             lines: captured(|out| adapters::render(&found, out))?,
-            options: j2534_options(&found, own_view()),
+            options: j2534_options(&found, adapters::own_view()),
         })
     }
 
