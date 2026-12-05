@@ -31,6 +31,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // One key for every build, so a new APK installs over the last without an uninstall. The key
+    // comes from the environment (a file outside the repository); without it the build signs with
+    // the machine's own debug key, which is different on every fresh machine and CI run.
+    val sharedKeystore = System.getenv("OPENCARDEV_KEYSTORE")
+    if (!sharedKeystore.isNullOrEmpty()) {
+        signingConfigs {
+            create("shared") {
+                storeFile = file(sharedKeystore)
+                storePassword = System.getenv("OPENCARDEV_KEYSTORE_PASSWORD")
+                    ?: error("OPENCARDEV_KEYSTORE is set but OPENCARDEV_KEYSTORE_PASSWORD is not")
+                keyAlias = System.getenv("OPENCARDEV_KEY_ALIAS")
+                    ?: error("OPENCARDEV_KEYSTORE is set but OPENCARDEV_KEY_ALIAS is not")
+                keyPassword = System.getenv("OPENCARDEV_KEY_PASSWORD") ?: storePassword
+            }
+        }
+        buildTypes {
+            getByName("debug") { signingConfig = signingConfigs.getByName("shared") }
+        }
+    }
+
     buildFeatures {
         compose = true
     }

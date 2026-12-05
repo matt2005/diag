@@ -10,3 +10,7 @@ OpenCarDev-Diag.zip
 /desktop/gen
 # Suggested commit messages are written here for review and are never committed.
 COMMIT_MESSAGE*
+
+# Signing keys never belong in the repository
+*.jks
+*.keystore

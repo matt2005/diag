@@ -140,7 +140,29 @@ jobs:
       - name: Build the image
         run: docker build -t "${{ matrix.image }}" -f "${{ matrix.dockerfile }}" docker
 
+      # The repository secrets hold one key, so each APK installs over the last without an
+      # uninstall. A tag build without it would ship an APK signed by a throwaway key: refuse.
+      - name: Prepare the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is not set; a release APK needs the shared signing key"
+              exit 1
+            fi
+            echo "No signing key in the secrets (a fork or a pull request): this APK gets a throwaway debug key"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/opencardev.jks"
+          echo "OPENCARDEV_KEYSTORE=$RUNNER_TEMP/opencardev.jks" >> "$GITHUB_ENV"
+
       - name: Build and test
+        env:
+          OPENCARDEV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OPENCARDEV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          OPENCARDEV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash tools/docker/build-android.sh --skip-rust
 
       - name: Name the APK

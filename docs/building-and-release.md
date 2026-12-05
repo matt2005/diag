@@ -54,8 +54,29 @@ hand. It is modelled on `opendiag-firmware`'s workflow.
 
 To release: make the three versions agree, tag `vX.Y.Z` (or `vX.Y.Z-rc1`) and push the tag.
 
-**Limits.** The workflow has run on GitHub twice (2026-12-03). The first run failed in the package jobs because the build scripts are committed without the executable bit; after they were called through `bash`, `check` and the four CLI and desktop jobs passed. The Android job then failed on `./gradlew` for the same reason, which the next run has to confirm is fixed. The release job has never run: it needs a tag. The APK is signed with the debug key; there
-is no release keystore, so it is not a store build. Not built: the CLI for Linux arm64, the desktop for
+## Signing the Android APK
+
+Android refuses to install an APK over one signed with a different key, so every build must use the same key or the
+app has to be uninstalled first. The build reads the key from the environment (`android/app/build.gradle.kts`); with
+nothing set it falls back to the machine's own debug key, which differs on every fresh machine and CI run.
+
+Make the key once, outside the repository (`*.jks` and `*.keystore` are gitignored):
+
+```sh
+keytool -genkeypair -v -keystore opencardev.jks -alias opencardev -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Locally, from WSL: `OPENCARDEV_KEYSTORE=/path/opencardev.jks OPENCARDEV_KEYSTORE_PASSWORD=... OPENCARDEV_KEY_ALIAS=opencardev bash tools/docker/build-android.sh`
+(`OPENCARDEV_KEY_PASSWORD` defaults to the store password). The file is mounted read-only into the container; the
+passwords are passed by name, not on the command line.
+
+On GitHub, set the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 opencardev.jks`),
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and, if it differs, `ANDROID_KEY_PASSWORD`. A tag build fails
+without the keystore secret; other runs without it (forks, pull requests) get a throwaway debug key. Keep a backup of
+the key: losing it means every installed copy must be uninstalled once. The APK is still a debug build, not a store
+build.
+
+**Limits.** The workflow has run on GitHub several times (2026-12-03 to 2026-12-05). The first runs failed because the build scripts are committed without the executable bit; once they were called through `bash` and `sh`, all jobs passed, and the first tag run (`v0.1.0`) passed too, including the release job, which published the five packages, the debug APK and `SHA256SUMS`. The APK is a debug build; until the signing secrets above are set it is signed with a throwaway key. Not built: the CLI for Linux arm64, the desktop for
 macOS or arm64, the loopback gate (it needs the firmware repository's driver) and the phone `androidTest`s. There are
 no caches, so runs are slow, and the build is not checked for byte-for-byte reproducibility. The desktop image's apt
 packages are not version-pinned. `WebView2Loader.dll` is Microsoft's, under Microsoft's terms, which have not been

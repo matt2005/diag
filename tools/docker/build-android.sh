@@ -56,7 +56,25 @@ fi
 
 if [ "$RUN_GRADLE" = 1 ]; then
     echo "== Gradle: unit tests and debug APK (not installed)"
+    # A shared signing key, so a new APK installs over the last one. OPENCARDEV_KEYSTORE is a
+    # host path; the passwords are passed by name so they stay out of the command line.
+    signing=()
+    if [ -n "${OPENCARDEV_KEYSTORE:-}" ]; then
+        if [ ! -f "$OPENCARDEV_KEYSTORE" ]; then
+            echo "OPENCARDEV_KEYSTORE is not a file: $OPENCARDEV_KEYSTORE" >&2
+            exit 2
+        fi
+        : "${OPENCARDEV_KEYSTORE_PASSWORD:?OPENCARDEV_KEYSTORE needs OPENCARDEV_KEYSTORE_PASSWORD}"
+        : "${OPENCARDEV_KEY_ALIAS:?OPENCARDEV_KEYSTORE needs OPENCARDEV_KEY_ALIAS}"
+        export OPENCARDEV_KEY_PASSWORD="${OPENCARDEV_KEY_PASSWORD:-$OPENCARDEV_KEYSTORE_PASSWORD}"
+        signing=(-v "$OPENCARDEV_KEYSTORE":/signing/opencardev.jks:ro -e OPENCARDEV_KEYSTORE=/signing/opencardev.jks
+                 -e OPENCARDEV_KEYSTORE_PASSWORD -e OPENCARDEV_KEY_ALIAS -e OPENCARDEV_KEY_PASSWORD)
+        echo "Signing with the key in $OPENCARDEV_KEYSTORE"
+    else
+        echo "No OPENCARDEV_KEYSTORE: signing with the debug key of this machine"
+    fi
     docker_run_checked --init --platform linux/amd64 \
+        ${signing[@]+"${signing[@]}"} \
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
         -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle \
         -v opencardev-android-keys:/root/.android -w /project/android \
