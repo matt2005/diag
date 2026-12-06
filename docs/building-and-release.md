@@ -53,7 +53,7 @@ hand. It is modelled on `opendiag-firmware`'s workflow.
    stage (`check` already runs those tests), then names the APK `opencardev-android-<v>-debug.apk`. `<v>` in every
    archive name is the `version` job's version.
 4. `release`, after everything above passes, on a push to `main` (a release), a push to `dev` (a pre-release) or a
-   `v*.*.*` tag pushed by hand: downloads everything, checks it again, tags the commit `v<version>` (CI pushes the tag
+   `v*.*.*` tag pushed by hand, or a manual run of one of those branches with the `release` input ticked: downloads everything, checks it again, tags the commit `v<version>` (CI pushes the tag
    itself, so it starts no run of its own; an existing tag is never moved, and a version that already has a release
    is skipped), writes one `SHA256SUMS` and runs `gh release create` with generated notes and a caveats file. Pushes
    to `dev` and any tag with a `-` in it are pre-releases.
