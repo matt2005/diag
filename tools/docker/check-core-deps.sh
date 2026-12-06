@@ -5,7 +5,7 @@
 # if the graph comes back empty, or if a named core crate is missing from the graph.
 set -euo pipefail
 
-core_names=(opencardev-core opencardev-link opencardev-services opencardev-elm327 opencardev-present)
+core_names=(opencardev-core opencardev-link opencardev-services opencardev-elm327 opencardev-present opencardev-monitor)
 core_packages=()
 for name in "${core_names[@]}"; do
     core_packages+=(-p "$name")

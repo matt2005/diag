@@ -13,6 +13,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 [dependencies]
 opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
+opencardev-monitor = { path = "../monitor" }
 opencardev-present = { path = "../present" }
 opencardev-services = { path = "../services" }
 uniffi = "0.32.0"

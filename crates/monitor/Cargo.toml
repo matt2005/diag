@@ -1,0 +1,24 @@
+[package]
+name = "opencardev-monitor"
+description = "Passive CAN monitoring and logging over the adapter's listen-only J2534 link, shared by the CLI, the desktop GUI and Android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Platform-free (AD-1): bytes come in through `ByteStream`, so the same code runs over the Android
+# pipe and the desktop serial port. It joins the core graph that `check-core-deps.sh` guards.
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-elm327 = { path = "../elm327" }
+opencardev-j2534-wire = { path = "../j2534-wire" }
+opencardev-present = { path = "../present" }
+
+[dev-dependencies]
+# Only to pin `WIRE_REVISION` to the transports crate's `PROFILE_WIRE_REVISION` in a test.
+opencardev-transports = { path = "../transports" }
+
+[features]
+# The scripted adapter, for the tests of crates that run the session through their own stream.
+testing = []

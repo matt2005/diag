@@ -37,9 +37,9 @@ if [ "$RUN_RUST" = 1 ]; then
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 \
         -v "$REPO":/project -v opencardev-target-gate:/project/target -w /project \
         --entrypoint bash opencardev-test -c "
-            cargo fmt -p opencardev-android -p opencardev-j2534-wire -- --check &&
-            cargo clippy -p opencardev-android -p opencardev-j2534-wire --all-targets --locked -- -D warnings &&
-            cargo test -p opencardev-android -p opencardev-j2534-wire --locked
+            cargo fmt -p opencardev-android -p opencardev-j2534-wire -p opencardev-monitor -- --check &&
+            cargo clippy -p opencardev-android -p opencardev-j2534-wire -p opencardev-monitor --all-targets --locked -- -D warnings &&
+            cargo test -p opencardev-android -p opencardev-j2534-wire -p opencardev-monitor --locked
         "
 fi
 

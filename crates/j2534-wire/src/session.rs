@@ -141,6 +141,11 @@ impl<T: Transport> Session<T> {
         &self.transport
     }
 
+    /// The transport, for a caller that sets its wait or drains it between calls.
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
     pub fn into_transport(self) -> T {
         self.transport
     }

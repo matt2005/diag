@@ -77,6 +77,20 @@ pub struct ScanArgs {
     pub yes: bool,
 }
 
+/// One CAN capture over the ELM327 serial port: where to listen, how long, and what to say the
+/// capture is. Listen-only by construction (`opencardev-monitor`), so there is no ECU list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorArgs {
+    pub port: Elm327Args,
+    pub config: opencardev_monitor::MonitorConfig,
+    /// What the user says the capture is; written to the log header, never decided here.
+    pub evidence: opencardev_monitor::Evidence,
+    pub format: opencardev_monitor::LogFormat,
+    /// The log file. `None` shows the frames and saves nothing.
+    pub out: Option<String>,
+    pub yes: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadDidArgs {
     pub driver: DriverArgs,
@@ -84,4 +98,123 @@ pub struct ReadDidArgs {
     pub target: Target,
     pub did: u16,
     pub yes: bool,
+}
+
+/// The monitor form as a frontend has it: every field as typed. An empty field takes its default,
+/// and the frontend checks none of it.
+#[derive(Debug, Clone, Default)]
+pub struct MonitorForm<'a> {
+    pub port: Option<&'a str>,
+    pub bitrate: &'a str,
+    pub seconds: &'a str,
+    pub frames: &'a str,
+    pub evidence: &'a str,
+    pub format: &'a str,
+    pub out: Option<&'a str>,
+    pub yes: bool,
+}
+
+impl MonitorArgs {
+    /// Checks a form with the shared parsers (`opencardev-monitor`). The error is the sentence the
+    /// CLI, the desktop form and the Android form all show for the same input.
+    pub fn from_form(form: &MonitorForm<'_>) -> Result<Self, String> {
+        use opencardev_monitor::{Evidence, LogFormat, MonitorConfig};
+
+        let format = match form.format.trim() {
+            "" => LogFormat::Candump,
+            text => LogFormat::parse(text)?,
+        };
+        let text = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        Ok(Self {
+            port: Elm327Args {
+                port: text(form.port),
+            },
+            config: MonitorConfig::from_text(form.bitrate, form.seconds, form.frames)?,
+            evidence: Evidence::parse(form.evidence)?,
+            format,
+            out: text(form.out),
+            yes: form.yes,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opencardev_monitor::{Evidence, LogFormat, MonitorConfig};
+
+    use super::*;
+
+    #[test]
+    fn an_empty_form_is_the_defaults() {
+        let args = MonitorArgs::from_form(&MonitorForm::default()).unwrap();
+        assert_eq!(args.port, Elm327Args { port: None });
+        assert_eq!(args.config, MonitorConfig::default());
+        assert_eq!(args.evidence, Evidence::NotStated);
+        assert_eq!(args.format, LogFormat::Candump);
+        assert_eq!((args.out, args.yes), (None, false));
+    }
+
+    #[test]
+    fn a_filled_form_is_trimmed_and_checked() {
+        let args = MonitorArgs::from_form(&MonitorForm {
+            port: Some(" COM5 "),
+            bitrate: "250000",
+            seconds: "30",
+            frames: "500",
+            evidence: "Bench",
+            format: "CSV",
+            out: Some(" run.csv "),
+            yes: true,
+        })
+        .unwrap();
+        assert_eq!(args.port.port.as_deref(), Some("COM5"));
+        assert_eq!(args.config, MonitorConfig::new(250_000, 30, 500).unwrap());
+        assert_eq!(args.evidence, Evidence::Bench);
+        assert_eq!(args.format, LogFormat::Csv);
+        assert_eq!(args.out.as_deref(), Some("run.csv"));
+        assert!(args.yes);
+        // Blank port and file fields mean none, as the other forms treat a blank port.
+        let blank = MonitorArgs::from_form(&MonitorForm {
+            port: Some("  "),
+            out: Some(""),
+            ..MonitorForm::default()
+        })
+        .unwrap();
+        assert_eq!((blank.port.port, blank.out), (None, None));
+    }
+
+    #[test]
+    fn a_refused_field_gives_the_shared_sentence() {
+        for (form, wanted) in [
+            (
+                MonitorForm {
+                    bitrate: "1",
+                    ..MonitorForm::default()
+                },
+                "bit rate takes",
+            ),
+            (
+                MonitorForm {
+                    evidence: "car",
+                    ..MonitorForm::default()
+                },
+                "evidence takes",
+            ),
+            (
+                MonitorForm {
+                    format: "pcap",
+                    ..MonitorForm::default()
+                },
+                "format takes",
+            ),
+        ] {
+            let error = MonitorArgs::from_form(&form).unwrap_err();
+            assert!(error.starts_with(wanted), "{error}");
+        }
+    }
 }

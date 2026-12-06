@@ -7,7 +7,8 @@
 use std::collections::BTreeMap;
 
 use opencardev_commands::{
-    BusArgs, DriverArgs, Elm327Args, Failure, ReadDidArgs, ScanArgs, Target,
+    BusArgs, DriverArgs, Elm327Args, Failure, MonitorArgs, MonitorForm, ReadDidArgs, ScanArgs,
+    Target,
 };
 use opencardev_core::{CanIdWidth, CoreError};
 
@@ -24,6 +25,9 @@ Usage:
                       --ids <hex,...> (--rx-offset <hex> | --rx-ids <hex,...>) [--yes]
   opencardev read-did --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
                       --ecu <hex> (--rx-offset <hex> | --rx-ids <hex>) --did <hex> [--yes]
+  opencardev monitor  --transport elm327 [--port <name>] [--bitrate <bps>] [--seconds <n>]
+                      [--frames <n>] [--out <file>] [--format <candump|csv>]
+                      [--evidence <bench|vehicle>] [--yes]
 
 scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataByIdentifier
 (0x22) to the one --ecu. Both print the bus, the ECU IDs and the action, then ask for
@@ -51,6 +55,18 @@ With --transport elm327, voltage opens --port (or the one OpenDIAG port on inter
 --port is left out), requires ATI to answer ELM327, then runs the read-only queries ATI, AT@1,
 ATDP, ATDPN and ATRV. It prints the raw ATRV reply and its conversion. ATRV is the adapter's
 own reading, not a verdict on the vehicle battery. It writes nothing else.
+monitor listens to the CAN bus without ever driving it: it opens the serial port as above,
+switches the adapter to J2534 mode, requires firmware at protobuf wire 3, and opens a
+listen-only channel for 11-bit and 29-bit IDs. The adapter does not acknowledge frames, send
+error frames or transmit, and no request is sent to any ECU. It prints each frame as it
+arrives and, with --out, writes the same frames to a new file (an existing file is never
+overwritten) in the candump layout (can-utils) or as CSV, behind '#' header lines. The
+capture ends at --seconds (default 10, at most 3600) or --frames (default 2000, at most
+100000), whichever comes first. --seconds alone is a timed capture: it runs for that many
+seconds (the frame limit becomes 100000). A busy bus can lose frames; the capture says so. --evidence
+writes what you say the capture is into the log header; without it the header says `not
+stated`. The adapter returns to ELM327 mode when the port closes. Bench only: do not connect
+the adapter to a vehicle without written authorization (OD-14).
 
 Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
 
@@ -67,6 +83,8 @@ pub enum Command {
     Elm327Voltage(Elm327Args),
     Scan(ScanArgs),
     ReadDid(ReadDidArgs),
+    /// `monitor`: a listen-only CAN capture over the ELM327 serial port.
+    Monitor(MonitorArgs),
 }
 
 /// Which adapter path a command takes (`--transport`). J2534 is the default, so a
@@ -162,6 +180,42 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
                 did,
                 yes: options.has("--yes"),
             }))
+        }
+        "monitor" => {
+            let options = Options::parse(
+                rest,
+                &[
+                    "--transport",
+                    "--port",
+                    "--bitrate",
+                    "--seconds",
+                    "--frames",
+                    "--out",
+                    "--format",
+                    "--evidence",
+                ],
+                &["--yes"],
+            )?;
+            // The capture runs over the serial port, the one path the CLI, the desktop window
+            // and the phone share. A J2534 driver is not accepted, and no flag is ignored.
+            if options.value("--transport") == Some("j2534") {
+                return Err(usage("monitor takes --transport elm327 only"));
+            }
+            transport_kind(&options)?;
+            let text = |flag| options.value(flag).unwrap_or("");
+            let form = MonitorForm {
+                port: options.value("--port"),
+                bitrate: text("--bitrate"),
+                seconds: text("--seconds"),
+                frames: text("--frames"),
+                evidence: text("--evidence"),
+                format: text("--format"),
+                out: options.value("--out"),
+                yes: options.has("--yes"),
+            };
+            Ok(Command::Monitor(
+                MonitorArgs::from_form(&form).map_err(usage)?,
+            ))
         }
         other => Err(usage(format!("unknown command `{other}`"))),
     }
@@ -367,6 +421,8 @@ impl Options {
 
 #[cfg(test)]
 mod tests {
+    use opencardev_monitor::{Evidence, LogFormat, MonitorConfig};
+
     use super::*;
 
     fn words(line: &str) -> Vec<String> {
@@ -590,6 +646,7 @@ mod tests {
             "voltage",
             "scan",
             "read-did",
+            "monitor",
             "--yes",
             "Exit codes",
         ] {
@@ -819,6 +876,74 @@ mod tests {
             "opens no port",
         ] {
             assert!(USAGE.contains(text), "USAGE lacks {text}");
+        }
+    }
+
+    #[test]
+    fn monitor_defaults_to_the_elm327_port_and_the_default_limits() {
+        for line in ["monitor", "monitor --transport elm327"] {
+            match parse(&words(line)).expect("monitor") {
+                Command::Monitor(args) => {
+                    assert_eq!(args.port, Elm327Args { port: None });
+                    assert_eq!(args.config, MonitorConfig::default());
+                    assert_eq!(args.evidence, Evidence::NotStated);
+                    assert_eq!(args.format, LogFormat::Candump);
+                    assert_eq!((args.out, args.yes), (None, false));
+                }
+                other => panic!("expected monitor, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn monitor_takes_every_option() {
+        let line = "monitor --transport elm327 --port COM5 --bitrate 250000 --seconds 30 \
+                    --frames 500 --out run.csv --format csv --evidence bench --yes";
+        match parse(&words(line)).expect("monitor") {
+            Command::Monitor(args) => {
+                assert_eq!(args.port.port.as_deref(), Some("COM5"));
+                assert_eq!(args.config, MonitorConfig::new(250_000, 30, 500).unwrap());
+                assert_eq!(args.evidence, Evidence::Bench);
+                assert_eq!(args.format, LogFormat::Csv);
+                assert_eq!(args.out.as_deref(), Some("run.csv"));
+                assert!(args.yes);
+            }
+            other => panic!("expected monitor, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn monitor_refuses_what_it_cannot_do_and_never_ignores_a_flag() {
+        for (line, wanted) in [
+            ("monitor --transport j2534", "elm327 only"),
+            ("monitor --transport usb", "j2534 or elm327"),
+            ("monitor --driver x.dll", "unknown"),
+            ("monitor --bitrate 400000", "bit rate"),
+            ("monitor --seconds 0", "time limit"),
+            ("monitor --frames 100001", "frame limit"),
+            ("monitor --evidence car", "bench"),
+            ("monitor --format pcap", "candump"),
+            ("monitor --seconds 5 --seconds 6", "more than once"),
+        ] {
+            let failure = parse(&words(line)).expect_err(line);
+            assert!(failure.is_usage(), "{line}");
+            assert!(failure.to_string().contains(wanted), "{line}: {failure}");
+        }
+    }
+
+    #[test]
+    fn usage_documents_the_monitor_rules() {
+        for text in [
+            "monitor",
+            "never overwritten",
+            "does not acknowledge",
+            "Bench only",
+            "OD-14",
+        ] {
+            assert!(
+                USAGE.replace('\n', " ").contains(text),
+                "USAGE lacks {text}"
+            );
         }
     }
 }

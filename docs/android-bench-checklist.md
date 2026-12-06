@@ -37,6 +37,15 @@ After the reflash, with authorization:
 2. Then, on the vehicle, with the authorized request and reply IDs. Record the message count and the IDs seen.
 3. After each read, confirm an ELM327 command works again. If it does not, stop and record it.
 
+## CAN monitor steps (need firmware with the listen-only Connect)
+
+The `opendiag-firmware` source in this workspace has it (wire 3, `J2534_CONNECT_LISTEN_ONLY`); which build your adapter runs is not recorded here, so check it. The capture checks the wire revision itself and refuses another before connecting anything, and a firmware that rejects the listen-only bit fails at Connect and is closed again. Bench first, with no vehicle:
+
+1. Open **CAN monitor**, leave the fields empty, choose **bench** and **candump**, press **Start capture** and confirm. With a CAN source on the adapter's pins, frames should appear; press **Stop capture** and confirm the summary says it was stopped by the user. Record the frame count and the lost-frames line, if any.
+2. Open the log file named under the result (`Android/data/org.opendiag.app/files/`) and check its header says `evidence: bench`, and that it opens in can-utils or SavvyCAN.
+3. Confirm an ELM327 command (Test adapter) works again after the capture. If it does not, stop and record it.
+4. Do not run it on a vehicle without written OD-14 approval.
+
 ## Not run on a vehicle, or not built
 
 - **Find ECUs** (TesterPresent to a list of candidate IDs): now in the app (`FindEcusSection.kt`, `elm327_find_ecus`), but not run on any adapter or vehicle. The CLI's `scan` command does the same.

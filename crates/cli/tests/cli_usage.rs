@@ -151,3 +151,49 @@ fn help_documents_the_elm327_transport() {
         assert!(result.stdout.contains(text), "{text}: {}", result.stdout);
     }
 }
+
+/// SIMULATED. A monitor limit outside its range is refused at parse time: exit 2 with the
+/// shared wording, before any serial port is listed or opened.
+#[test]
+fn a_monitor_limit_out_of_range_exits_two_and_opens_nothing() {
+    let result = run(&["monitor", "--seconds", "3601"]);
+    assert_eq!(result.code, Some(2));
+    assert!(
+        result
+            .stderr
+            .contains("time limit takes whole seconds, 1 to 3600"),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+}
+
+/// SIMULATED. Monitoring over a J2534 driver is refused, not guessed at.
+#[test]
+fn monitor_over_a_j2534_driver_exits_two() {
+    let result = run(&["monitor", "--transport", "j2534"]);
+    assert_eq!(result.code, Some(2));
+    assert!(
+        result
+            .stderr
+            .contains("monitor takes --transport elm327 only"),
+        "{}",
+        result.stderr
+    );
+}
+
+/// SIMULATED. The help says the capture is listen-only and bench only.
+#[test]
+fn help_documents_the_monitor() {
+    let result = run(&["--help"]);
+    assert_eq!(result.code, Some(0));
+    let help = result.stdout.replace('\n', " ");
+    for text in [
+        "opencardev monitor",
+        "does not acknowledge frames",
+        "never overwritten",
+        "Bench only",
+    ] {
+        assert!(help.contains(text), "{text}: {help}");
+    }
+}

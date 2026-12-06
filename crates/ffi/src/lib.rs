@@ -360,6 +360,112 @@ pub fn describe_j2534_read(request_id: u32, response_id: u32, timeout_ms: u32) -
     opencardev_present::describe_j2534_read(request_id, response_id, timeout_ms)
 }
 
+/// What the user says a capture is. The monitor never decides this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MonitorEvidence {
+    NotStated,
+    Bench,
+    Vehicle,
+}
+
+impl From<MonitorEvidence> for opencardev_monitor::Evidence {
+    fn from(evidence: MonitorEvidence) -> Self {
+        match evidence {
+            MonitorEvidence::NotStated => Self::NotStated,
+            MonitorEvidence::Bench => Self::Bench,
+            MonitorEvidence::Vehicle => Self::Vehicle,
+        }
+    }
+}
+
+/// The two log layouts a capture can be saved in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MonitorLogFormat {
+    Candump,
+    Csv,
+}
+
+impl From<MonitorLogFormat> for opencardev_monitor::LogFormat {
+    fn from(format: MonitorLogFormat) -> Self {
+        match format {
+            MonitorLogFormat::Candump => Self::Candump,
+            MonitorLogFormat::Csv => Self::Csv,
+        }
+    }
+}
+
+/// The checked settings of one capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MonitorSettings {
+    pub bitrate_bps: u32,
+    pub seconds: u32,
+    pub max_frames: u32,
+}
+
+impl MonitorSettings {
+    /// The core's checked form. The values came from `parse_monitor_settings`, but a caller
+    /// may build the record by hand, so the core checks them again.
+    pub fn config(&self) -> Result<opencardev_monitor::MonitorConfig, opencardev_core::CoreError> {
+        opencardev_monitor::MonitorConfig::new(self.bitrate_bps, self.seconds, self.max_frames)
+    }
+}
+
+/// The monitor form: bit rate, time limit and frame limit as typed. An empty field takes its
+/// default. Each refusal names the field, with the words the CLI uses.
+#[uniffi::export]
+pub fn parse_monitor_settings(
+    bitrate: String,
+    seconds: String,
+    frames: String,
+) -> Result<MonitorSettings, InputError> {
+    opencardev_monitor::MonitorConfig::from_text(&bitrate, &seconds, &frames)
+        .map(|config| MonitorSettings {
+            bitrate_bps: config.bitrate_bps(),
+            seconds: config.seconds(),
+            max_frames: config.max_frames(),
+        })
+        .map_err(invalid)
+}
+
+/// The sentence the confirmation dialog shows before a capture starts.
+#[uniffi::export]
+pub fn describe_monitor(settings: MonitorSettings) -> Result<String, InputError> {
+    settings
+        .config()
+        .map(|config| opencardev_monitor::describe_monitor(&config))
+        .map_err(|error| invalid(opencardev_present::describe(&error)))
+}
+
+/// The hint under the monitor form: the defaults, and that seconds alone is a timed capture.
+#[uniffi::export]
+pub fn monitor_form_hint() -> String {
+    opencardev_monitor::FORM_HINT.to_owned()
+}
+
+/// The file extension for a log in `format`, without the dot.
+#[uniffi::export]
+pub fn monitor_log_extension(format: MonitorLogFormat) -> String {
+    opencardev_monitor::LogFormat::from(format)
+        .extension()
+        .to_owned()
+}
+
+/// The words for an evidence choice, as the log header states it.
+#[uniffi::export]
+pub fn monitor_evidence_label(evidence: MonitorEvidence) -> String {
+    opencardev_monitor::Evidence::from(evidence)
+        .label()
+        .to_owned()
+}
+
+/// The name of a log layout, as the CLI's `--format` takes it.
+#[uniffi::export]
+pub fn monitor_log_format_label(format: MonitorLogFormat) -> String {
+    opencardev_monitor::LogFormat::from(format)
+        .name()
+        .to_owned()
+}
+
 /// The heading of a DID result card.
 #[uniffi::export]
 pub fn did_title(did: u16, request_id: u32) -> String {
@@ -725,6 +831,44 @@ mod tests {
             response_id: 0x7E8,
         }];
         assert!(describe_find_ecus(pairs).ends_with("0x7E0 (reply 0x7E8)."));
+    }
+
+    #[test]
+    fn the_monitor_form_is_checked_and_worded_by_the_shared_crate() {
+        let defaults = parse_monitor_settings(String::new(), String::new(), String::new());
+        assert_eq!(
+            defaults,
+            Ok(MonitorSettings {
+                bitrate_bps: 500_000,
+                seconds: 10,
+                max_frames: 2_000
+            })
+        );
+        assert_eq!(
+            parse_monitor_settings("400000".to_owned(), String::new(), String::new()),
+            Err(InputError::Invalid {
+                text: "bit rate takes 50000, 125000, 250000, 500000 or 1000000".to_owned()
+            })
+        );
+        let text = describe_monitor(defaults.unwrap()).unwrap();
+        assert!(text.contains("Listen-only"));
+        assert!(text.contains("500000 bit/s"));
+        assert!(
+            describe_monitor(MonitorSettings {
+                bitrate_bps: 1,
+                seconds: 1,
+                max_frames: 1
+            })
+            .is_err()
+        );
+        assert_eq!(monitor_log_extension(MonitorLogFormat::Csv), "csv");
+        assert_eq!(monitor_log_extension(MonitorLogFormat::Candump), "log");
+        assert_eq!(
+            monitor_evidence_label(MonitorEvidence::NotStated),
+            "not stated"
+        );
+        assert_eq!(monitor_log_format_label(MonitorLogFormat::Csv), "csv");
+        assert!(monitor_form_hint().contains("timed capture"));
     }
 
     #[test]

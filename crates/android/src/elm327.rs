@@ -1,67 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Android side of the ELM327 link. The framing, reply parsing and read-only ELM327
 //! requests live in the platform-free `opencardev-elm327` crate; this module wraps the
-//! Kotlin `BytePipe` as its `ByteStream` and keeps the Android-only J2534 mode switch.
+//! Kotlin `BytePipe` as its `ByteStream`. The J2534 mode switch is in `opencardev-monitor`.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use opencardev_core::{CoreError, TransportReason};
+use opencardev_core::CoreError;
 pub use opencardev_elm327::check_standard_ids;
-use opencardev_elm327::{ByteStream, Elm327Link, adapter_error};
+use opencardev_elm327::{ByteStream, Elm327Link};
 
 use crate::BytePipe;
-
-/// The documented command that selects the J2534 frontend. The firmware drops the
-/// spaces before it matches, so this is the form the manual gives.
-const ENTER_J2534: &[u8] = b"AT VIF PASSTHRU\r";
 
 /// The one place a `Duration` becomes the pipe's `u32` milliseconds. `as_millis` is a
 /// `u128`, so a long timeout saturates instead of wrapping.
 pub(crate) fn pipe_millis(duration: Duration) -> u32 {
     u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
-}
-
-/// Reads spent clearing left-over input before a request.
-const DRAIN_READS: usize = 64;
-
-/// Drops what is waiting in the pipe, so a late reply is not mistaken for the next
-/// request's answer. Each read waits up to `wait_ms`; the loop stops at the first read
-/// that returns nothing (or fails), or after `DRAIN_READS`. Then the pipe's drop count is
-/// cleared, since those bytes were thrown away on purpose.
-pub(crate) fn drain_pipe(pipe: &dyn BytePipe, wait_ms: u32) {
-    for _ in 0..DRAIN_READS {
-        if !matches!(pipe.read(wait_ms), Ok(Some(_))) {
-            break;
-        }
-    }
-    let _ = pipe.take_dropped_bytes();
-}
-
-/// What one deadline-bounded pipe read produced.
-pub(crate) enum Chunk {
-    /// The deadline had already passed; nothing was read.
-    Expired,
-    /// A read finished before the deadline: bytes, or `None` for a quiet pipe.
-    Bytes(Option<Vec<u8>>),
-}
-
-/// One pipe read that waits no longer than `deadline`. A failed read is its error, and
-/// so is a read after which the pipe reports dropped bytes, because a message cut by a
-/// drop cannot be trusted (`Transport`, `Other`). The deadline loop around it is the
-/// caller's, since what an expired deadline means differs per caller.
-pub(crate) fn read_chunk(pipe: &dyn BytePipe, deadline: Instant) -> Result<Chunk, CoreError> {
-    let now = Instant::now();
-    if now >= deadline {
-        return Ok(Chunk::Expired);
-    }
-    let received = pipe.read(pipe_millis(deadline - now))?;
-    if pipe.take_dropped_bytes() > 0 {
-        return Err(CoreError::Transport {
-            reason: TransportReason::Other,
-        });
-    }
-    Ok(Chunk::Bytes(received))
 }
 
 /// A `BytePipe` seen as a `ByteStream`.
@@ -106,51 +60,6 @@ pub fn pipe_link(pipe: Arc<dyn BytePipe>) -> PipeLink {
     Elm327Link::new(PipeStream::new(pipe))
 }
 
-/// Switches the adapter's data link to the J2534 binary frontend with
-/// `AT VIF PASSTHRU` and requires `OK` (`opendiag-firmware/docs/at_commands.md`),
-/// waiting up to `reply_wait`.
-///
-/// The firmware answers `OK\r` and nothing else: no second CR and no `>` prompt
-/// (`elm327_at_command_handler` in `elm327_at.c`), so this does not use the link's
-/// command path, which waits for the prompt. A line only counts once its terminator has
-/// arrived. After `OK` the pipe carries J2534 frames, not ELM327 text. A `Timeout` or a
-/// transport error leaves it unknown whether the adapter switched.
-///
-/// This works on the pipe directly and is not part of the platform-free crate: it is
-/// Android J2534 work, and the desktop ELM327 transport must not be able to send it.
-pub fn enter_j2534_mode(pipe: &dyn BytePipe, reply_wait: Duration) -> Result<(), CoreError> {
-    // Left-over replies must not be mistaken for this command's `OK`.
-    drain_pipe(pipe, 0);
-    pipe.write(ENTER_J2534.to_vec())?;
-    let deadline = Instant::now() + reply_wait;
-    let mut text: Vec<u8> = Vec::new();
-    loop {
-        let Chunk::Bytes(received) = read_chunk(pipe, deadline)? else {
-            return Err(CoreError::Timeout);
-        };
-        if let Some(bytes) = received {
-            text.extend_from_slice(&bytes);
-        }
-        let Some(end) = text.iter().rposition(|&b| b == b'\r' || b == b'\n') else {
-            continue;
-        };
-        let complete = String::from_utf8_lossy(&text[..end]);
-        // An echo of the command, if echo is on, is neither OK nor an error.
-        for line in complete
-            .split(['\r', '\n'])
-            .map(|line| line.trim().trim_start_matches('>').trim())
-            .filter(|line| !line.is_empty())
-        {
-            if line == "OK" {
-                return Ok(());
-            }
-            if let Some(error) = adapter_error(line) {
-                return Err(error);
-            }
-        }
-    }
-}
-
 // The framing tests moved to `opencardev-elm327`. These are the ones that need UniFFI
 // exports, `ScanError`, `FfiError`, the services crate or `PipeError`, and they run the
 // link through `PipeStream`, so the wrapper's drop-count and timeout behaviour is covered.
@@ -159,13 +68,13 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
+    use super::*;
+    use crate::{PipeError, ScanError};
+    use opencardev_core::TransportReason;
     use opencardev_ffi::{EcuOutcome, EcuReading, FfiError};
     use opencardev_link::FunctionalMessageLink;
     use opencardev_services::exchange::Timing;
     use opencardev_services::obd::obd_responders;
-
-    use super::*;
-    use crate::{PipeError, ScanError};
 
     /// A scripted pipe. Each write releases the next scripted reply (the text up to
     /// its `>`), cut into `size`-byte chunks handed out one per read, as an adapter

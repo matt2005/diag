@@ -15,8 +15,12 @@ publish.workspace = true
 opencardev-core = { path = "../core" }
 opencardev-elm327 = { path = "../elm327" }
 opencardev-link = { path = "../link" }
+opencardev-monitor = { path = "../monitor" }
 opencardev-present = { path = "../present" }
 opencardev-services = { path = "../services" }
 # `enumeration` is on by default in the transports crate; it is named here because
 # `adapters --transport elm327` calls `list_elm327_ports`, which exists only with it.
 opencardev-transports = { path = "../transports", features = ["enumeration"] }
+
+[dev-dependencies]
+opencardev-monitor = { path = "../monitor", features = ["testing"] }

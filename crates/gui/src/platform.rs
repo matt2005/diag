@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::cmp::Reverse;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use opencardev_commands::adapters::{self, Adapter, Elm327Port, PortRole, RegistryView};
 use opencardev_commands::request::{
-    BusArgs, DriverArgs, Elm327Args, ReadDidArgs, ScanArgs, Target,
+    BusArgs, DriverArgs, Elm327Args, MonitorArgs, ReadDidArgs, ScanArgs, Target,
 };
 use opencardev_commands::{
-    Failure, elm327_read_did, open_elm327, open_elm327_stream, open_transport,
-    open_transport_identified, ops,
+    Failure, elm327_read_did, monitor, open_elm327, open_elm327_stream, open_elm327_stream_named,
+    open_transport, open_transport_identified, ops,
 };
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
@@ -174,6 +176,9 @@ pub enum Request {
         port: Elm327Args,
         command: String,
     },
+    /// A listen-only CAN capture over ELM327, as confirmed. The GUI plan is the confirmation, so
+    /// `yes` is set and the capture itself never asks.
+    Monitor(MonitorArgs),
 }
 
 impl Request {
@@ -186,6 +191,7 @@ impl Request {
             Self::FindEcus { .. } => "Find ECUs".to_owned(),
             Self::Scan { .. } => "Scan".to_owned(),
             Self::Terminal { command, .. } => format!("Terminal: {command}"),
+            Self::Monitor(_) => "CAN monitor".to_owned(),
         }
     }
 }
@@ -218,6 +224,26 @@ fn j2534_args(driver: &DriverArgs, request: &ReadRequest) -> ReadDidArgs {
     }
 }
 
+/// Asks the operation that is running to end early. Only a capture honours it (it stops at its
+/// next frame or quiet read and still closes the adapter's channel); every other operation is a
+/// short request and runs to its end. The backend clears it before each run.
+#[derive(Debug, Clone, Default)]
+pub struct StopFlag(Arc<AtomicBool>);
+
+impl StopFlag {
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// What the backend needs from the machine: opening a driver or a serial port and running the
 /// shared command on it. Each method returns the finished result lines, worded by the shared
 /// crates. The real implementation loads drivers and opens ports; the tests script it.
@@ -242,7 +268,7 @@ pub trait Platform: Send + Sync + 'static {
     fn plan(&self, request: &Request) -> Result<Vec<String>, Failure>;
     /// Runs `request` and returns its result lines. Opens the adapter again and repeats every
     /// check, so a plan made earlier never runs on an adapter that has changed.
-    fn run(&self, request: &Request) -> Result<Vec<String>, Failure>;
+    fn run(&self, request: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure>;
 }
 
 /// The output of a shared command, which writes lines to a sink, as separate lines.
@@ -326,10 +352,17 @@ impl Platform for RealPlatform {
                 Ok(plan_lines(&plan))
             }
             Request::Terminal { command, .. } => Ok(vec![describe_terminal_send(command)]),
+            Request::Monitor(args) => Ok(monitor::plan_lines(
+                args.port
+                    .port
+                    .as_deref()
+                    .unwrap_or("the OpenDIAG serial port"),
+                args,
+            )),
         }
     }
 
-    fn run(&self, request: &Request) -> Result<Vec<String>, Failure> {
+    fn run(&self, request: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure> {
         match request {
             Request::ReadDid(request) => read_did(request).map(|data| did_result_lines(&data)),
             Request::ReadDtcs { port, list } => {
@@ -350,8 +383,26 @@ impl Platform for RealPlatform {
             Request::Terminal { port, command } => {
                 ops::terminal_on_stream(open_elm327_stream(port)?, command)
             }
+            Request::Monitor(args) => run_monitor(args, stop),
         }
     }
+}
+
+/// A confirmed capture: the port is opened and identified as for every ELM327 operation, the
+/// capture runs through the shared command, and its screen lines are the result. The log file,
+/// when one is named, is written by the shared command too.
+fn run_monitor(args: &MonitorArgs, stop: &StopFlag) -> Result<Vec<String>, Failure> {
+    let (stream, adapter) = open_elm327_stream_named(&args.port)?;
+    let mut out: Vec<u8> = Vec::new();
+    monitor::run_on_stream(
+        stream,
+        &adapter,
+        args,
+        &monitor::Timing::default(),
+        &mut out,
+        &mut || !stop.is_set(),
+    )?;
+    Ok(lines_of(out))
 }
 
 /// A DID read's plan: over J2534 the driver is opened for the identity gate and the checks and

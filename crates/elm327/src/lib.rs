@@ -83,6 +83,22 @@ pub trait ByteStream: Send {
     fn take_dropped_bytes(&mut self) -> u32;
 }
 
+/// A borrowed stream is a stream, so a caller can run one exchange on it (the `ATI` identity check,
+/// say) and keep the stream for the next.
+impl<S: ByteStream + ?Sized> ByteStream for &mut S {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), CoreError> {
+        (**self).write(bytes)
+    }
+
+    fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, CoreError> {
+        (**self).read(timeout)
+    }
+
+    fn take_dropped_bytes(&mut self) -> u32 {
+        (**self).take_dropped_bytes()
+    }
+}
+
 /// What an ELM327 reports about itself, from read-only queries. Optional fields are
 /// `None` when the adapter did not answer that query.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,7 +293,7 @@ impl<S: ByteStream> Elm327Link<S> {
     /// the adapter (`ensure_setup`, which `initialise` and `exchange` call, and
     /// `identify`) goes through this, so none can send more than `ATI` to another device.
     /// A refusal or a failure is not cached: the next call sends `ATI` again.
-    fn verify_identity(&mut self) -> Result<&str, CoreError> {
+    pub fn verify_identity(&mut self) -> Result<&str, CoreError> {
         if self.identity.is_none() {
             let version = self.query("ATI")?.ok_or(NO_IDENTITY)?;
             check_identity_answer(Some(&version))?;

@@ -17,13 +17,6 @@ pub trait Confirm {
     fn confirm(&mut self) -> bool;
 }
 
-fn render(plan: &Plan, out: &mut dyn Write) -> std::io::Result<()> {
-    for line in plan_lines(plan) {
-        writeln!(out, "{line}")?;
-    }
-    Ok(())
-}
-
 /// Prints the plan, then returns whether the command may send it. With `assume_yes`
 /// the question is skipped and the plan is still printed.
 pub fn authorize(
@@ -32,7 +25,20 @@ pub fn authorize(
     confirm: &mut dyn Confirm,
     out: &mut dyn Write,
 ) -> Result<bool, Failure> {
-    render(plan, out).map_err(output_failure)?;
+    authorize_lines(&plan_lines(plan), assume_yes, confirm, out)
+}
+
+/// `authorize` for a plan that is already worded as lines, such as the monitor's, which has no
+/// ECU list. One implementation of the print, the `--yes` line and the question.
+pub fn authorize_lines(
+    lines: &[String],
+    assume_yes: bool,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<bool, Failure> {
+    for line in lines {
+        writeln!(out, "{line}").map_err(output_failure)?;
+    }
     if assume_yes {
         writeln!(out, "{ASSUME_YES_LINE}").map_err(output_failure)?;
         return Ok(true);

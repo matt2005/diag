@@ -5,8 +5,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use opencardev_gui::{
-    Backend, FindEcusInput, GuiError, Lines, Listing, PlanView, ReadCurrentDataInput, ReadDidInput,
-    ReadDtcsInput, RunResult, ScanInput, TerminalCheck, TerminalInput, TransportSpec,
+    Backend, FindEcusInput, GuiError, Lines, Listing, MonitorInput, PlanView, ReadCurrentDataInput,
+    ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck, TerminalInput, TransportSpec,
 };
 use tauri::State;
 
@@ -67,6 +67,14 @@ async fn plan_find_ecus(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn plan_monitor(
+    backend: State<'_, Backend>,
+    input: MonitorInput,
+) -> Result<PlanView, GuiError> {
+    backend.plan_monitor(&input)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn plan_scan(backend: State<'_, Backend>, input: ScanInput) -> Result<PlanView, GuiError> {
     backend.plan_scan(&input)
 }
@@ -98,6 +106,12 @@ async fn discard_plan(backend: State<'_, Backend>, plan_id: String) -> Result<()
     Ok(())
 }
 
+#[tauri::command(rename_all = "snake_case")]
+async fn stop_run(backend: State<'_, Backend>) -> Result<(), GuiError> {
+    backend.stop_run();
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Backend::new())
@@ -109,11 +123,13 @@ fn main() {
             plan_read_dtcs,
             plan_current_data,
             plan_find_ecus,
+            plan_monitor,
             plan_scan,
             terminal_refusal,
             plan_terminal,
             run_plan,
             discard_plan,
+            stop_run,
         ])
         .run(tauri::generate_context!())
         .expect("the OpenCarDev-Diag window failed to start");

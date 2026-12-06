@@ -17,6 +17,7 @@ path = "src/main.rs"
 opencardev-commands = { path = "../commands" }
 opencardev-core = { path = "../core" }
 opencardev-link = { path = "../link" }
+opencardev-monitor = { path = "../monitor" }
 opencardev-present = { path = "../present" }
 opencardev-services = { path = "../services" }
 # `enumeration` is on by default in the transports crate; it is named here because

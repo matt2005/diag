@@ -12,8 +12,10 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
 use opencardev_commands::{
-    Confirm, Failure, adapters, open_elm327, open_transport, ops, output_failure,
+    Confirm, Failure, adapters, monitor, open_elm327, open_elm327_stream_named, open_transport,
+    ops, output_failure,
 };
+use opencardev_monitor::Timing as MonitorTiming;
 use opencardev_services::exchange::Timing;
 
 use args::{Command, USAGE};
@@ -68,6 +70,18 @@ fn run(command: Command) -> Result<(), Failure> {
             let transport = open_transport(&args.driver)?;
             let mut confirm = StdinConfirm;
             ops::read_did(transport, &args, Timing::default(), &mut confirm, &mut out)?;
+        }
+        Command::Monitor(args) => {
+            let (stream, adapter) = open_elm327_stream_named(&args.port)?;
+            let mut confirm = StdinConfirm;
+            monitor::monitor(
+                stream,
+                &adapter,
+                &args,
+                &MonitorTiming::default(),
+                &mut confirm,
+                &mut out,
+            )?;
         }
     }
     Ok(())

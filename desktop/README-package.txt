@@ -2,7 +2,7 @@ OpenCarDev-Diag desktop (read-only)
 ===================================
 
 A window for reading from an OpenDIAG adapter: adapter info and voltage, a data
-identifier (DID), trouble codes, current data, find ECUs, a scan, and a terminal.
+identifier (DID), trouble codes, current data, find ECUs, a scan, a listen-only CAN monitor, and a terminal.
 It never clears codes, writes, flashes or resets anything. Every send is shown to you
 first and runs only after you confirm it.
 

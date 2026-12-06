@@ -2,7 +2,8 @@ OpenCarDev-Diag command line (opencardev)
 =========================================
 
 The opencardev command: adapter listing, battery voltage, a TesterPresent scan and a
-ReadDataByIdentifier read over an OpenDIAG adapter (J2534 or ELM327). Every send is shown to
+ReadDataByIdentifier read over an OpenDIAG adapter (J2534 or ELM327), and a listen-only CAN monitor
+over the ELM327 serial port ("opencardev monitor"). Every send is shown to
 you first and runs only after you confirm it (--yes skips the question, not the target list).
 Run "opencardev --help" for every command and flag.
 

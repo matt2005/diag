@@ -63,6 +63,14 @@ pub fn open_elm327_stream(args: &Elm327Args) -> Result<SerialStream, Failure> {
     Ok(open_elm327_serial(args)?.stream)
 }
 
+/// `open_elm327_stream`, and the adapter text for the plan and the log header: the port name and
+/// the `ATI` answer, as `open_elm327` words them.
+pub fn open_elm327_stream_named(args: &Elm327Args) -> Result<(SerialStream, String), Failure> {
+    let port = open_elm327_serial(args)?;
+    let adapter = format!("{} ({})", port.name, port.version);
+    Ok((port.stream, adapter))
+}
+
 /// Reads one DID over the ELM327 serial port: an ID that does not fit in 11 bits is refused
 /// before the port is opened, then the port is chosen and opened as for every ELM327 command,
 /// and the read runs through `ops::read_did_on_stream`. Read-only: ReadDataByIdentifier is the

@@ -13,7 +13,9 @@ pub mod j2534;
 use std::sync::Arc;
 
 use opencardev_core::{CoreError, TransportReason};
-use opencardev_ffi::{DtcKind, EcuDtcs, EcuReading, FfiError};
+use opencardev_ffi::{
+    DtcKind, EcuDtcs, EcuReading, FfiError, MonitorEvidence, MonitorLogFormat, MonitorSettings,
+};
 use opencardev_present::{EcuCheck, ErrorView};
 use opencardev_services::uds::TesterPresentReply;
 
@@ -356,6 +358,75 @@ pub fn j2534_read_messages(
         timeout_ms,
         &j2534::Timing::default(),
     )?)
+}
+
+/// Where a capture's lines go. Kotlin implements it and keeps a bounded queue; Rust calls it from
+/// the worker thread that runs the capture, so the methods must return quickly.
+#[uniffi::export(with_foreign)]
+pub trait MonitorListener: Send + Sync {
+    /// One line for the screen, already worded and aligned in Rust.
+    fn screen_line(&self, line: String);
+
+    /// One line for the log file, in the format chosen for the capture.
+    fn log_line(&self, line: String);
+
+    /// Asked after every frame and every read that returned nothing. `false` stops the capture.
+    fn keep_going(&self) -> bool;
+}
+
+/// What a finished capture reports.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MonitorOutcome {
+    pub frames: u32,
+    /// Frames were lost, so the capture is not complete.
+    pub lost: bool,
+    /// The closing line, as the screen and the log show it.
+    pub summary: String,
+}
+
+/// Listens on the OBD-II CAN bus through the adapter's J2534 mode, listen-only, and hands each
+/// frame to `listener` as a screen line and a log line until a limit of `settings` is reached or
+/// the listener stops it. The log lines start with the header (`adapter` names what Kotlin
+/// opened, `evidence` is what the user said the capture is) and end with the summary.
+///
+/// Read-only and listen-only: the adapter does not acknowledge frames, send error frames or
+/// transmit, and only Capabilities, Open, Connect, pass filters, Read, Disconnect and Close are
+/// sent. The wire revision is checked before the channel is opened. A second call while one is
+/// open fails with an `Adapter` error, code 14. Blocks for the length of the capture, so call it
+/// from the worker thread.
+///
+/// The adapter stays in J2534 mode after this returns. The caller must close the byte pipe; the
+/// link then reverts to ELM327 (`opendiag-firmware/docs/manual.md`, "Switching modes").
+#[uniffi::export]
+pub fn can_monitor(
+    pipe: Arc<dyn BytePipe>,
+    settings: MonitorSettings,
+    evidence: MonitorEvidence,
+    format: MonitorLogFormat,
+    adapter: String,
+    listener: Arc<dyn MonitorListener>,
+) -> Result<MonitorOutcome, ScanError> {
+    let capture = opencardev_monitor::Capture {
+        program: opencardev_core::VERSION,
+        adapter: &adapter,
+        config: settings.config()?,
+        evidence: evidence.into(),
+        format: format.into(),
+    };
+    let summary = j2534::capture(
+        pipe,
+        &j2534::SESSION_OPEN,
+        &capture,
+        &j2534::Timing::default(),
+        &mut |line| listener.screen_line(line.to_owned()),
+        &mut |line| listener.log_line(line.to_owned()),
+        &mut || listener.keep_going(),
+    )?;
+    Ok(MonitorOutcome {
+        frames: summary.frames,
+        lost: summary.lost,
+        summary: opencardev_monitor::describe_summary(&summary),
+    })
 }
 
 /// What an ELM327 reports about itself, from read-only queries. Optional fields are

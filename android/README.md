@@ -4,7 +4,7 @@ A single-activity Compose app (application id `org.opendiag.app`). It shows the 
 `core_version()`, a header that reads "Adapter connected" or "No adapter connected" from USB attach
 and detach, and a scan screen. It has USB serial code (`UsbSerialPipe`, `UsbAdapterConnector`, over
 usb-serial-for-android) for the OpenDIAG adapter, and sections for Test adapter, Scan over USB, read
-data identifier, find ECUs, trouble codes (read-only, modes 03, 07 and 0A), J2534 read and a
+data identifier, find ECUs, trouble codes (read-only, modes 03, 07 and 0A), J2534 read, CAN monitor and a
 read-only terminal. The scan can also run over
 hand-written ELM327 text (`RecordedElm327`). Bytes pass through `QueuedBytePipe`, a fixed-capacity
 byte queue that counts drops. There is no Bluetooth code. All calls into Rust run on one worker
@@ -39,6 +39,9 @@ show the same text for the same input:
   `parseEcuPairs11bit`; a rejected field shows Rust's error text) and the confirmation dialog
   sentences (`describeReadDid`, `describeFindEcus`, `describeJ2534Read`);
 - the supported-PID bitmap and the PID decoders (`supportedPidNumbers`, `decodePid`);
+- the CAN monitor: its form checks and confirmation sentence (`parseMonitorSettings`, `describeMonitor`)
+  and every screen and log line of a capture (`canMonitor` hands them to Kotlin, which only shows the
+  newest 500 and writes the log file);
 - the Find ECUs result (`describeEcuAnswer`, `describeFindSummary`: answered, refused with its
   code, malformed, silent, or not checked), the DID card, J2534 lines, scan card text and the
   adapter-test lines (`describeAdapterInfo`).

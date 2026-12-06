@@ -2182,6 +2182,7 @@ dependencies = [
  "opencardev-core",
  "opencardev-elm327",
  "opencardev-link",
+ "opencardev-monitor",
  "opencardev-present",
  "opencardev-services",
  "opencardev-transports",
@@ -2221,10 +2222,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "opencardev-j2534-wire"
+version = "0.0.0"
+
+[[package]]
 name = "opencardev-link"
 version = "0.0.0"
 dependencies = [
  "opencardev-core",
+]
+
+[[package]]
+name = "opencardev-monitor"
+version = "0.0.0"
+dependencies = [
+ "opencardev-core",
+ "opencardev-elm327",
+ "opencardev-j2534-wire",
+ "opencardev-present",
 ]
 
 [[package]]

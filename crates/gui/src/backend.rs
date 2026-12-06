@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use opencardev_commands::Failure;
-use opencardev_commands::request::{DriverArgs, Elm327Args, Target};
+use opencardev_commands::request::{DriverArgs, Elm327Args, MonitorArgs, MonitorForm, Target};
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
     TERMINAL_NOTICE, normalise_terminal_command, parse_ecu_pairs, parse_read_did_fields,
@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorKind, GuiError};
 use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
-use crate::platform::{AdapterChoice, Listing, Platform, ReadRequest, RealPlatform, Request};
+use crate::platform::{
+    AdapterChoice, Listing, Platform, ReadRequest, RealPlatform, Request, StopFlag,
+};
 use crate::worker::Worker;
 
 /// Which adapter path a call uses, as the webview sends it.
@@ -83,6 +85,20 @@ pub struct ScanInput {
     pub pairs: String,
 }
 
+/// A listen-only CAN capture over the ELM327 serial port, every field as typed. An empty field takes
+/// its default; the backend checks them with the shared parsers and the webview checks nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MonitorInput {
+    pub port: Option<String>,
+    pub bitrate: String,
+    pub seconds: String,
+    pub frames: String,
+    pub evidence: String,
+    pub format: String,
+    /// The log file to create. Empty means the frames are shown and nothing is saved.
+    pub out: Option<String>,
+}
+
 /// One terminal command over ELM327, as typed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TerminalInput {
@@ -128,6 +144,7 @@ pub struct Backend<P: Platform = RealPlatform, C: Clock = SystemClock> {
     worker: Worker,
     platform: Arc<P>,
     plans: PlanStore<Request, C>,
+    stop: StopFlag,
 }
 
 impl Backend<RealPlatform, SystemClock> {
@@ -217,6 +234,7 @@ impl<P: Platform, C: Clock> Backend<P, C> {
             worker: Worker::start(),
             platform: Arc::new(platform),
             plans: PlanStore::with_clock(clock),
+            stop: StopFlag::default(),
         }
     }
 
@@ -361,6 +379,24 @@ impl<P: Platform, C: Clock> Backend<P, C> {
         })
     }
 
+    /// Validates a capture and describes it. The plan says the adapter will only listen, names the
+    /// limits and the log file, and carries the bench-only notice. Opens no adapter.
+    pub fn plan_monitor(&self, input: &MonitorInput) -> Result<PlanView, GuiError> {
+        let args = MonitorArgs::from_form(&MonitorForm {
+            port: input.port.as_deref(),
+            bitrate: &input.bitrate,
+            seconds: &input.seconds,
+            frames: &input.frames,
+            evidence: &input.evidence,
+            format: &input.format,
+            out: input.out.as_deref(),
+            // The plan the user confirms in the window is the confirmation.
+            yes: true,
+        })
+        .map_err(|text| GuiError::new(ErrorKind::Usage, text))?;
+        self.plan(Request::Monitor(args))
+    }
+
     /// Why the read-only allow-list refuses a terminal command, or `None` when it lets it
     /// through, with the terminal's notice. Pure: nothing is sent, so the page can show it
     /// while the user types.
@@ -395,10 +431,23 @@ impl<P: Platform, C: Clock> Backend<P, C> {
         let request = self.plans.take(&PlanId::from_text(plan_id))?;
         let title = request.title();
         let platform = Arc::clone(&self.platform);
+        let stop = self.stop.clone();
+        // A stop asked for before this run started belongs to an earlier one.
+        stop.clear();
         let lines = self
             .worker
-            .run(move || platform.run(&request).map_err(stale_if_refused))?;
+            .run(move || platform.run(&request, &stop).map_err(stale_if_refused))?;
         Ok(RunResult { title, lines })
+    }
+
+    /// Asks the running capture to end at its next frame or quiet read. It never waits for the
+    /// run: the run's own call returns when the capture has closed the adapter's channel, with
+    /// the frames it had. Nothing running, or an operation that is not a capture, means nothing
+    /// happens. Never refused as busy, because it is how a busy adapter is released.
+    pub fn stop_run(&self) {
+        if self.worker.is_busy() {
+            self.stop.set();
+        }
     }
 
     /// Drops a plan the user cancelled. Nothing was sent for it, and nothing is left behind.
@@ -507,7 +556,7 @@ pub(crate) mod tests {
                 other => self.answer(&format!("plan {other:?}"), &["Action: planned"]),
             }
         }
-        fn run(&self, request: &Request) -> Result<Vec<String>, Failure> {
+        fn run(&self, request: &Request, _stop: &StopFlag) -> Result<Vec<String>, Failure> {
             let (call, lines) = match request {
                 Request::ReadDid(request) => (
                     format!(
@@ -1068,7 +1117,7 @@ pub(crate) mod tests {
             fn plan(&self, _: &Request) -> Result<Vec<String>, Failure> {
                 Ok(vec!["plan".to_owned()])
             }
-            fn run(&self, _: &Request) -> Result<Vec<String>, Failure> {
+            fn run(&self, _: &Request, _: &StopFlag) -> Result<Vec<String>, Failure> {
                 Ok(did_result_lines(&[0x41]))
             }
         }
@@ -1100,5 +1149,155 @@ pub(crate) mod tests {
             backend.run_plan(plan.plan_id.as_str()).expect("run").lines[1],
             "Hex: 41"
         );
+    }
+
+    fn monitor_form() -> MonitorInput {
+        MonitorInput {
+            port: Some(" COM5 ".to_owned()),
+            bitrate: String::new(),
+            seconds: "5".to_owned(),
+            frames: String::new(),
+            evidence: "bench".to_owned(),
+            format: "csv".to_owned(),
+            out: Some(String::new()),
+        }
+    }
+
+    /// A capture is planned and confirmed like every other operation: the plan is made from the
+    /// checked form, and `run_plan` runs what the backend holds, with the port trimmed and an
+    /// empty log field meaning no log.
+    #[test]
+    fn a_capture_is_planned_then_run_from_the_backends_own_copy() {
+        let (backend, script) = backend();
+
+        let plan = backend.plan_monitor(&monitor_form()).expect("plan");
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "CAN monitor");
+        let calls = script.names();
+        assert!(
+            calls[0].starts_with("plan Monitor(MonitorArgs"),
+            "{calls:?}"
+        );
+        assert!(calls[0].contains("port: Some(\"COM5\")"), "{calls:?}");
+        assert!(calls[0].contains("out: None"), "{calls:?}");
+        assert!(calls[0].contains("yes: true"), "{calls:?}");
+        assert!(calls[1].starts_with("run Monitor("), "{calls:?}");
+        // The same plan cannot be run twice.
+        assert_eq!(
+            backend.run_plan(plan.plan_id.as_str()).unwrap_err().kind,
+            ErrorKind::PlanUnknown
+        );
+    }
+
+    /// A refused field is a usage error with the shared sentence, and nothing is planned or run.
+    #[test]
+    fn a_capture_form_that_the_shared_parsers_refuse_makes_no_plan() {
+        let (backend, script) = backend();
+        let mut input = monitor_form();
+        input.seconds = "3601".to_owned();
+
+        let error = backend.plan_monitor(&input).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Usage);
+        assert_eq!(error.text, "time limit takes whole seconds, 1 to 3600");
+        assert_eq!(backend.pending_plans(), 0);
+        assert!(script.names().is_empty());
+    }
+
+    /// The real platform plans a capture without touching an adapter: the plan says the adapter
+    /// only listens, names the limits and the log, and carries the bench-only notice.
+    #[test]
+    fn the_real_platform_words_the_capture_plan_without_opening_a_port() {
+        let backend = Backend::new();
+
+        let plan = backend.plan_monitor(&monitor_form()).expect("plan");
+
+        assert_eq!(plan.lines[0], "Device: COM5");
+        assert_eq!(
+            plan.lines[1],
+            "Bus:    CAN, 11-bit and 29-bit IDs, 500000 bit/s"
+        );
+        assert!(plan.lines[2].contains("5 seconds, without transmitting"));
+        assert_eq!(plan.lines[3], "Log:    not saved");
+        assert!(plan.lines[4].contains("Bench only"));
+        let unnamed = backend
+            .plan_monitor(&MonitorInput {
+                port: None,
+                ..monitor_form()
+            })
+            .expect("plan");
+        assert_eq!(unnamed.lines[0], "Device: the OpenDIAG serial port");
+    }
+
+    /// A capture that is waiting for a stop: it runs until the flag is set, as a real one runs
+    /// until its limits or a stop.
+    struct Waiting {
+        started: Mutex<Option<mpsc::Sender<()>>>,
+        frames_seen: Mutex<Vec<bool>>,
+    }
+
+    impl Platform for Waiting {
+        fn list_j2534(&self) -> Result<Listing, Failure> {
+            unreachable!()
+        }
+        fn list_elm327(&self) -> Result<Listing, Failure> {
+            unreachable!()
+        }
+        fn j2534_info(&self, _: &DriverArgs) -> Result<Vec<String>, Failure> {
+            unreachable!()
+        }
+        fn j2534_voltage(&self, _: &DriverArgs) -> Result<Vec<String>, Failure> {
+            unreachable!()
+        }
+        fn elm327_info(&self, _: &Elm327Args) -> Result<Vec<String>, Failure> {
+            unreachable!()
+        }
+        fn elm327_voltage(&self, _: &Elm327Args) -> Result<Vec<String>, Failure> {
+            unreachable!()
+        }
+        fn plan(&self, _: &Request) -> Result<Vec<String>, Failure> {
+            Ok(vec!["Action: listen".to_owned()])
+        }
+        fn run(&self, _: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure> {
+            if let Some(started) = self.started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            self.frames_seen.lock().unwrap().push(stop.is_set());
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !stop.is_set() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(vec!["stopped".to_owned()])
+        }
+    }
+
+    /// Stop ends a running capture early, is never refused as busy, and a stop that arrives when
+    /// nothing runs is forgotten, so it cannot end the next capture before it starts.
+    #[test]
+    fn stop_ends_the_running_capture_and_is_forgotten_afterwards() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let backend = Arc::new(Backend::with_platform(Waiting {
+            started: Mutex::new(Some(started_tx)),
+            frames_seen: Mutex::default(),
+        }));
+        // Nothing is running: this stop is dropped.
+        backend.stop_run();
+        let plan = backend.plan_monitor(&monitor_form()).expect("plan");
+        let run = {
+            let backend = Arc::clone(&backend);
+            let id = plan.plan_id.as_str().to_owned();
+            std::thread::spawn(move || backend.run_plan(&id))
+        };
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("capture started");
+
+        backend.stop_run();
+
+        let result = run.join().unwrap().expect("run");
+        assert_eq!(result.lines, ["stopped"]);
+        // The early stop did not carry into the run, and the flag is quiet again for the next.
+        assert_eq!(*backend.platform.frames_seen.lock().unwrap(), [false]);
     }
 }

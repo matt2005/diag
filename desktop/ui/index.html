@@ -97,7 +97,35 @@
     </section>
 
     <section>
+      <h2>CAN monitor</h2>
+      <p class="hint">Needs the ELM327 serial adapter. Listens to the bus without acknowledging or sending anything, and shows the frames when the capture ends. Empty fields take their defaults. Seconds alone is a timed capture: it listens for that long. Stop ends a capture early.</p>
+      <div class="row">
+        <label>Bit rate <input id="monitor-bitrate" type="text" size="10" spellcheck="false" placeholder="default"></label>
+        <label>Seconds <input id="monitor-seconds" type="text" size="6" spellcheck="false" placeholder="default"></label>
+        <label>Frames <input id="monitor-frames" type="text" size="8" spellcheck="false" placeholder="default"></label>
+      </div>
+      <div class="row">
+        <label>This capture is
+          <select id="monitor-evidence">
+            <option value="">not stated</option>
+            <option value="bench">bench</option>
+            <option value="vehicle">vehicle</option>
+          </select>
+        </label>
+        <label>Log format
+          <select id="monitor-format">
+            <option value="candump">candump</option>
+            <option value="csv">csv</option>
+          </select>
+        </label>
+        <label>Save to file (empty: do not save) <input id="monitor-out" type="text" size="30" spellcheck="false"></label>
+        <button id="plan-monitor" type="button" data-needs="elm327">Review capture</button>
+      </div>
+    </section>
+
+    <section>
       <h2>Output</h2>
+      <div class="row"><button id="stop-run" type="button" disabled>Stop capture</button></div>
       <div id="status" role="status"></div>
       <h3 id="output-title"></h3>
       <pre id="output"></pre>

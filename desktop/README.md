@@ -1,7 +1,8 @@
 # OpenCarDev-Diag desktop
 
 A Tauri 2 window over the `opencardev-gui` backend. Read-only: adapter list, info and voltage, a DID
-read, trouble codes, current data, find ECUs, a TesterPresent scan and a terminal limited to the
+read, trouble codes, current data, find ECUs, a TesterPresent scan, a listen-only CAN monitor with a log
+(`docs/can-monitoring.md`) and a terminal limited to the
 read-only allow-list. Every send is planned by the backend, shown in a dialog and run only after
 the user confirms, by plan id.
 
@@ -21,7 +22,7 @@ docker compose run --rm --build desktop-windows    # x86_64 Windows (gnu): build
 
 The archives land in `build/docker/`: `opencardev-desktop-<version>-linux-x86_64.tar.gz` and
 `opencardev-desktop-<version>-windows-x64.zip` (the exe, `WebView2Loader.dll`, `LICENSE`, `README.txt`,
-`THIRD-PARTY-NOTICES.txt`, `SHA256SUMS`). They are unsigned and have no installer. The scripts are
+`THIRD-PARTY-NOTICES.txt`, `SHA256SUMS`). They have no installer, and the Windows programs are signed only when the build had a signing certificate (see `docs/building-and-release.md`). The scripts are
 `tools/docker/build-desktop.sh` and `tools/docker/package.sh` (`package-desktop.sh` calls it); `desktop/Cargo.lock` changes only
 with `OPENCARDEV_UNLOCKED=1`.
 

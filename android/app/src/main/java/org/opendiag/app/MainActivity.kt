@@ -20,9 +20,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_ffi.DtcKind
 import uniffi.opencardev_ffi.EcuIdPair
+import uniffi.opencardev_ffi.MonitorEvidence
+import uniffi.opencardev_ffi.MonitorLogFormat
+import uniffi.opencardev_ffi.MonitorSettings
+import uniffi.opencardev_ffi.monitorLogExtension
 import uniffi.opencardev_ffi.coreVersion
 
 // Every call into Rust runs on the scan worker thread, never the main thread (OD-A7).
@@ -38,6 +45,8 @@ class MainActivity : ComponentActivity() {
     private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
     private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
     private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
+    private var monitorState by mutableStateOf<MonitorUiState>(MonitorUiState.Idle)
+    private var monitorSession: MonitorSession? = null
     private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
     private var dtcState by mutableStateOf<DtcUiState>(DtcUiState.Idle)
     private var terminalState by mutableStateOf(TerminalUiState())
@@ -101,6 +110,13 @@ class MainActivity : ComponentActivity() {
                             onRead = ::runJ2534Read,
                             modifier = Modifier.padding(top = 16.dp),
                         )
+                        MonitorSection(
+                            state = monitorState,
+                            enabled = !usbBusy(),
+                            onStart = ::runMonitorCapture,
+                            onStop = ::stopMonitorCapture,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
                         FindEcusSection(
                             state = findEcusState,
                             enabled = !usbBusy(),
@@ -133,6 +149,7 @@ class MainActivity : ComponentActivity() {
     private fun usbBusy(): Boolean =
         scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
             readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
+            monitorState is MonitorUiState.Running ||
             findEcusState == FindEcusUiState.Running || dtcState == DtcUiState.Running ||
             terminalState.running
 
@@ -196,6 +213,60 @@ class MainActivity : ComponentActivity() {
         work = { pipe -> readJ2534(pipe, requestId, responseId, timeoutMs) },
     ) { result ->
         j2534State = result.getOrElse { J2534UiState.NotRun(usbReason(it)) }
+    }
+
+    /**
+     * LISTEN-ONLY, READ-ONLY. Switches the adapter to J2534 mode and listens to the CAN bus through
+     * the Rust `can_monitor`, only after the user confirms in the dialog. The adapter does not
+     * acknowledge frames, send error frames or transmit. No write, clear, programming or periodic-
+     * message path, and none may be added to this method. Rust words and aligns every line; this
+     * only shows the newest ones and writes the log file. Leaving the `use` block in runOnAdapter
+     * closes the pipe, which returns the adapter to ELM327 mode. Same bench-only rule as the scan.
+     */
+    private fun runMonitorCapture(
+        settings: MonitorSettings,
+        evidence: MonitorEvidence,
+        format: MonitorLogFormat,
+    ) {
+        val session = MonitorSession(newLogFile(format), publish = { lines ->
+            mainHandler.post {
+                val current = monitorState
+                if (current is MonitorUiState.Running) monitorState = current.copy(lines = lines)
+            }
+        })
+        runOnAdapter(
+            markRunning = {
+                monitorSession = session
+                monitorState = MonitorUiState.Running()
+                true
+            },
+            notRun = {
+                monitorSession = null
+                monitorState = MonitorUiState.NotRun(usbReason(it))
+            },
+            work = { pipe -> runMonitor(pipe, settings, evidence, format, session) },
+        ) { result ->
+            monitorSession = null
+            monitorState = result.getOrElse { MonitorUiState.NotRun(usbReason(it)) }
+        }
+    }
+
+    /** Asks the running capture to end; it stops at its next frame or quiet read. */
+    private fun stopMonitorCapture() {
+        monitorSession?.stop()
+        val current = monitorState
+        if (current is MonitorUiState.Running) monitorState = current.copy(stopping = true)
+    }
+
+    /**
+     * A new log file in the app's own storage, named by the start time and the format's extension
+     * (from Rust). Two captures in one second would clash, and the second is refused rather than
+     * overwriting the first (`MonitorSession.open`).
+     */
+    private fun newLogFile(format: MonitorLogFormat): java.io.File {
+        val directory = getExternalFilesDir(null) ?: filesDir
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return java.io.File(directory, "monitor-$stamp.${monitorLogExtension(format)}")
     }
 
     /**

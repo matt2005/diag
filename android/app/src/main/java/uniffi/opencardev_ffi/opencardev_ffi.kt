@@ -692,6 +692,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_describe_j2534_read(
     ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_monitor(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_describe_read_did(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_describe_terminal_send(
@@ -708,6 +710,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_ecu_title(
     ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_monitor_evidence_label(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_monitor_form_hint(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_monitor_log_extension(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_monitor_log_format_label(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_normalise_terminal_command(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_parse_can_id_11bit(
@@ -715,6 +725,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_opencardev_ffi_checksum_func_parse_did(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_parse_ecu_pairs_11bit(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_parse_monitor_settings(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_parse_timeout_ms(
     ): Int
@@ -763,6 +775,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_j2534_read(`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_monitor(`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_read_did(`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_terminal_send(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -779,6 +793,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_ecu_title(`id`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_monitor_evidence_label(`evidence`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_monitor_form_hint(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_monitor_log_extension(`format`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_monitor_log_format_label(`format`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_normalise_terminal_command(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_parse_can_id_11bit(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -786,6 +808,8 @@ internal object UniffiLib {
     external fun uniffi_opencardev_ffi_fn_func_parse_did(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun uniffi_opencardev_ffi_fn_func_parse_ecu_pairs_11bit(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_parse_monitor_settings(`bitrate`: RustBuffer.ByValue,`seconds`: RustBuffer.ByValue,`frames`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_parse_timeout_ms(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
@@ -947,6 +971,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_j2534_read() and 0xFFFF) != 46804) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_monitor() and 0xFFFF) != 59298) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_read_did() and 0xFFFF) != 38710) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -971,6 +998,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_ffi_checksum_func_ecu_title() and 0xFFFF) != 49601) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_evidence_label() and 0xFFFF) != 9468) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_form_hint() and 0xFFFF) != 1140) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_log_extension() and 0xFFFF) != 47053) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_log_format_label() and 0xFFFF) != 29121) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_ffi_checksum_func_normalise_terminal_command() and 0xFFFF) != 19100) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -981,6 +1020,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_parse_ecu_pairs_11bit() and 0xFFFF) != 56569) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_monitor_settings() and 0xFFFF) != 33686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_parse_timeout_ms() and 0xFFFF) != 25056) {
@@ -1376,6 +1418,52 @@ public object FfiConverterTypeEcuReading: FfiConverterRustBuffer<EcuReading> {
     override fun write(value: EcuReading, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`id`, buf)
             FfiConverterTypeEcuOutcome.write(value.`outcome`, buf)
+    }
+}
+
+
+
+/**
+ * The checked settings of one capture.
+ */
+data class MonitorSettings (
+    var `bitrateBps`: kotlin.UInt
+    , 
+    var `seconds`: kotlin.UInt
+    , 
+    var `maxFrames`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMonitorSettings: FfiConverterRustBuffer<MonitorSettings> {
+    override fun read(buf: ByteBuffer): MonitorSettings {
+        return MonitorSettings(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MonitorSettings) = (
+            FfiConverterUInt.allocationSize(value.`bitrateBps`) +
+            FfiConverterUInt.allocationSize(value.`seconds`) +
+            FfiConverterUInt.allocationSize(value.`maxFrames`)
+    )
+
+    override fun write(value: MonitorSettings, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`bitrateBps`, buf)
+            FfiConverterUInt.write(value.`seconds`, buf)
+            FfiConverterUInt.write(value.`maxFrames`, buf)
     }
 }
 
@@ -1932,6 +2020,81 @@ public object FfiConverterTypeInputError : FfiConverterRustBuffer<InputException
 
 
 /**
+ * What the user says a capture is. The monitor never decides this.
+ */
+
+enum class MonitorEvidence {
+    
+    NOT_STATED,
+    BENCH,
+    VEHICLE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMonitorEvidence: FfiConverterRustBuffer<MonitorEvidence> {
+    override fun read(buf: ByteBuffer) = try {
+        MonitorEvidence.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MonitorEvidence) = 4UL
+
+    override fun write(value: MonitorEvidence, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * The two log layouts a capture can be saved in.
+ */
+
+enum class MonitorLogFormat {
+    
+    CANDUMP,
+    CSV;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMonitorLogFormat: FfiConverterRustBuffer<MonitorLogFormat> {
+    override fun read(buf: ByteBuffer) = try {
+        MonitorLogFormat.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MonitorLogFormat) = 4UL
+
+    override fun write(value: MonitorLogFormat, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * FFI form of `opencardev_core::RefusalReason`.
  */
 
@@ -2286,6 +2449,21 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
     
 
         /**
+         * The sentence the confirmation dialog shows before a capture starts.
+         */
+    @Throws(InputException::class) fun `describeMonitor`(`settings`: MonitorSettings): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(InputException) { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_monitor(
+    
+        
+        FfiConverterTypeMonitorSettings.lower(`settings`),_status)
+}
+    )
+    }
+    
+
+        /**
          * The sentence the confirmation dialog shows before a ReadDataByIdentifier is sent.
          */ fun `describeReadDid`(`requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `did`: kotlin.UShort): kotlin.String {
             return FfiConverterString.lift(
@@ -2401,6 +2579,61 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
     
 
         /**
+         * The words for an evidence choice, as the log header states it.
+         */ fun `monitorEvidenceLabel`(`evidence`: MonitorEvidence): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_monitor_evidence_label(
+    
+        
+        FfiConverterTypeMonitorEvidence.lower(`evidence`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The hint under the monitor form: the defaults, and that seconds alone is a timed capture.
+         */ fun `monitorFormHint`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_monitor_form_hint(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * The file extension for a log in `format`, without the dot.
+         */ fun `monitorLogExtension`(`format`: MonitorLogFormat): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_monitor_log_extension(
+    
+        
+        FfiConverterTypeMonitorLogFormat.lower(`format`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The name of a log layout, as the CLI's `--format` takes it.
+         */ fun `monitorLogFormatLabel`(`format`: MonitorLogFormat): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_monitor_log_format_label(
+    
+        
+        FfiConverterTypeMonitorLogFormat.lower(`format`),_status)
+}
+    )
+    }
+    
+
+        /**
          * The command as the terminal confirms it.
          */ fun `normaliseTerminalCommand`(`command`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
@@ -2457,6 +2690,24 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
         
         FfiConverterString.lower(`text`),
         FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The monitor form: bit rate, time limit and frame limit as typed. An empty field takes its
+         * default. Each refusal names the field, with the words the CLI uses.
+         */
+    @Throws(InputException::class) fun `parseMonitorSettings`(`bitrate`: kotlin.String, `seconds`: kotlin.String, `frames`: kotlin.String): MonitorSettings {
+            return FfiConverterTypeMonitorSettings.lift(
+    uniffiRustCallWithError(InputException) { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_parse_monitor_settings(
+    
+        
+        FfiConverterString.lower(`bitrate`),
+        FfiConverterString.lower(`seconds`),
+        FfiConverterString.lower(`frames`),_status)
 }
     )
     }

@@ -14,10 +14,10 @@ details, by phase, are in [docs/plan-opencardev-diag.md](docs/plan-opencardev-di
 
 | Part | Where | What it is |
 |---|---|---|
-| `opencardev` | `crates/cli` | the command line: `adapters`, `voltage`, `scan`, `read-did` |
+| `opencardev` | `crates/cli` | the command line: `adapters`, `voltage`, `scan`, `read-did`, `monitor` |
 | Android app | `android/`, `crates/android` | a Compose app over USB serial (application id `org.opendiag.app`) |
 | Desktop window | `desktop/`, `crates/gui` | a Tauri 2 window, "OpenCarDev-Diag" (read-only) |
-| Shared Rust | `crates/core`, `link`, `transports`, `elm327`, `services`, `commands`, `present`, `ffi`, `vehicle-data` | the one implementation of the logic, parsing, wording and decoding that the three frontends render |
+| Shared Rust | `crates/core`, `link`, `transports`, `elm327`, `services`, `commands`, `present`, `monitor`, `ffi`, `vehicle-data` | the one implementation of the logic, parsing, wording and decoding that the three frontends render |
 
 The frontends only render and forward; parsing, validation, confirmation text, failure wording and result decoding
 live in Rust, so the same input gives the same text everywhere.

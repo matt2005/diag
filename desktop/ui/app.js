@@ -34,7 +34,10 @@ function unavailable(button) {
 }
 
 function updateButtons() {
-  buttons.forEach((button) => { button.disabled = busy || unavailable(button); });
+  // Stop is how a running capture is ended, so it is the one button that waits for the run.
+  buttons.forEach((button) => {
+    button.disabled = button.id === "stop-run" ? !busy : busy || unavailable(button);
+  });
 }
 
 function showTransport() {
@@ -168,6 +171,17 @@ $("plan-find").addEventListener("click", planning("plan_find_ecus", () => ({
 $("plan-scan").addEventListener("click", planning("plan_scan", () => ({
   input: { driver: $("driver").value, device: $("device").value, pairs: $("scan-pairs").value },
 })));
+$("plan-monitor").addEventListener("click", planning("plan_monitor", () => ({
+  input: {
+    port: port(),
+    bitrate: $("monitor-bitrate").value,
+    seconds: $("monitor-seconds").value,
+    frames: $("monitor-frames").value,
+    evidence: $("monitor-evidence").value,
+    format: $("monitor-format").value,
+    out: $("monitor-out").value,
+  },
+})));
 $("plan-terminal").addEventListener("click", planning("plan_terminal", () => ({
   input: { port: port(), command: $("terminal-command").value },
 })));
@@ -190,6 +204,15 @@ async function finishPlan(confirmed) {
     setStatus("", "");
   });
 }
+
+// Asks the backend to end the running capture. The run that is waiting returns its frames.
+$("stop-run").addEventListener("click", async () => {
+  try {
+    await invoke("stop_run");
+  } catch (error) {
+    showError(error);
+  }
+});
 
 $("confirm-run").addEventListener("click", () => finishPlan(true));
 $("confirm-cancel").addEventListener("click", () => finishPlan(false));
