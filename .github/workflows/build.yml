@@ -163,6 +163,8 @@ jobs:
       fail-fast: false
     runs-on: ubuntu-24.04
     needs: version
+    outputs:
+      shared_key: ${{ steps.signing.outputs.shared_key }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
@@ -175,6 +177,7 @@ jobs:
       # The repository secrets hold one key, so each APK installs over the last without an
       # uninstall. A tag build without it would ship an APK signed by a throwaway key: refuse.
       - name: Prepare the signing key
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -184,11 +187,13 @@ jobs:
               exit 1
             fi
             echo "No signing key in the secrets (a fork or a pull request): this APK gets a throwaway debug key"
+            echo "shared_key=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/opencardev.jks"
           echo "OPENCARDEV_KEYSTORE=$RUNNER_TEMP/opencardev.jks" >> "$GITHUB_ENV"
+          echo "shared_key=true" >> "$GITHUB_OUTPUT"
 
       - name: Build and test
         env:
@@ -323,24 +328,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          SHARED_KEY: ${{ needs.mobile.outputs.shared_key }}
         run: |
           shopt -s nullglob
           assets=(dist/opencardev-* dist/SHA256SUMS)
-          cat > release-notes.md <<'NOTES'
-          Builds from this tag: the `opencardev` command line (Linux x86_64, Windows 32-bit and x64), the
-          desktop window (Linux x86_64, Windows x64) and the Android app (debug APK).
-
-          - None of these is signed, and there is no installer. The Android APK is signed with a
-            debug key and is for trying the app, not a store build.
-          - Nothing here has been run on a vehicle. Do not connect an adapter to a vehicle without
-            authorization; use a bench setup first.
-          - Check each download against `SHA256SUMS` before you run it. Each archive also holds its
-            own `SHA256SUMS` and a `THIRD-PARTY-NOTICES.txt`.
-          - A program loads only a J2534 driver of its own bitness. The Windows command line comes in
-            32-bit (for 32-bit drivers, most third-party ones) and 64-bit (for the OpenDIAG x64
-            driver, not yet run against it); the desktop window is 64-bit and lists 32-bit
-            drivers as unusable.
-          NOTES
+          # The notes are written from this run's own facts, so they cannot drift from what shipped.
+          {
+            echo "## $RELEASE_TAG"
+            echo
+            if [[ "$GITHUB_REF" == refs/heads/dev ]]; then
+              channel="Pre-release from the dev branch"
+            elif [[ "$RELEASE_TAG" == *-* ]]; then
+              channel="Pre-release"
+            else
+              channel="Release"
+            fi
+            echo "$channel, built from \`${GITHUB_SHA:0:7}\` (\`$GITHUB_REF_NAME\`). Every program in it reports version \`${RELEASE_TAG#v}\`."
+            echo
+            echo "| File | Size | SHA-256 |"
+            echo "|---|---|---|"
+            for asset in dist/opencardev-*; do
+              echo "| \`$(basename "$asset")\` | $(du -h "$asset" | cut -f1) | \`$(sha256sum "$asset" | cut -c1-16)…\` |"
+            done
+            echo
+            echo "- The full checksums are in \`SHA256SUMS\`; check each download against it before you run it."
+            echo "  Each archive also holds its own \`SHA256SUMS\` and a \`THIRD-PARTY-NOTICES.txt\`."
+            echo "- Nothing here is signed except the Android APK, and there is no installer."
+            if [[ "$SHARED_KEY" == true ]]; then
+              echo "- The APK is a debug build signed with the project's shared key, so it installs over the"
+              echo "  previous build signed with it."
+            else
+              echo "- The APK is a debug build signed with a **throwaway key** (this run had no signing secrets): it"
+              echo "  will not install over an earlier build. Uninstall that one first."
+            fi
+            echo "- Nothing here has been run on a vehicle. Do not connect an adapter to a vehicle without"
+            echo "  authorization; use a bench setup first."
+            echo "- A program loads only a J2534 driver of its own bitness. The Windows command line comes in 32-bit"
+            echo "  (for 32-bit drivers, most third-party ones) and 64-bit (for the OpenDIAG x64 driver); the"
+            echo "  desktop window is 64-bit and lists 32-bit drivers as unusable."
+          } > release-notes.md
           release_flags=(--verify-tag --generate-notes --notes-file release-notes.md --title "$RELEASE_TAG")
           if [[ "$RELEASE_TAG" == *-* || "$GITHUB_REF" == refs/heads/dev ]]; then
             release_flags+=(--prerelease)
