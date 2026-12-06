@@ -9,7 +9,7 @@ uniffi::setup_scaffolding!();
 /// The core version, so the Android app can check it matches its bindings.
 #[uniffi::export]
 pub fn core_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
+    opencardev_core::VERSION.to_string()
 }
 
 /// FFI form of `opencardev_core::TransportReason`.
@@ -759,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn core_version_matches_the_crate_version() {
-        assert_eq!(core_version(), env!("CARGO_PKG_VERSION"));
+    fn core_version_is_the_shared_build_version() {
+        assert_eq!(core_version(), opencardev_core::VERSION);
     }
 }

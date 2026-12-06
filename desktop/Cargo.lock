@@ -2177,7 +2177,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opencardev-commands"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-core",
  "opencardev-elm327",
@@ -2189,11 +2189,11 @@ dependencies = [
 
 [[package]]
 name = "opencardev-core"
-version = "0.1.0"
+version = "0.0.0"
 
 [[package]]
 name = "opencardev-desktop"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-gui",
  "tauri",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "opencardev-elm327"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-core",
  "opencardev-link",
@@ -2211,7 +2211,7 @@ dependencies = [
 
 [[package]]
 name = "opencardev-gui"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-commands",
  "opencardev-core",
@@ -2222,14 +2222,14 @@ dependencies = [
 
 [[package]]
 name = "opencardev-link"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-core",
 ]
 
 [[package]]
 name = "opencardev-present"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-core",
  "opencardev-elm327",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "opencardev-services"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "opencardev-core",
  "opencardev-link",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "opencardev-transports"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "libloading 0.8.9",
  "opencardev-core",

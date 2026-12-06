@@ -21,6 +21,11 @@ if [[ ! -d "$output_dir" || ! -w "$output_dir" ]]; then
 fi
 
 cd desktop
+# The window's own version (the Windows file properties) follows the shared build version; without
+# it Tauri uses the version in desktop/Cargo.toml.
+if [[ -n ${OPENCARDEV_VERSION:-} ]]; then
+    export TAURI_CONFIG="{\"version\":\"$OPENCARDEV_VERSION\"}"
+fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/project/target-desktop}
 
 if [[ $target == x86_64-unknown-linux-gnu ]]; then

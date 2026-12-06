@@ -38,7 +38,7 @@ fn run(command: Command) -> Result<(), Failure> {
     let mut out = stdout.lock();
     match command {
         Command::Version => {
-            writeln!(out, "opencardev {}", env!("CARGO_PKG_VERSION")).map_err(output_failure)?;
+            writeln!(out, "opencardev {}", opencardev_core::VERSION).map_err(output_failure)?;
         }
         Command::Help => {
             writeln!(out, "{USAGE}").map_err(output_failure)?;
@@ -96,7 +96,7 @@ impl Confirm for StdinConfirm {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn version_comes_from_the_workspace() {
-        assert!(!env!("CARGO_PKG_VERSION").is_empty());
+    fn version_is_the_shared_build_version() {
+        assert!(!opencardev_core::VERSION.is_empty());
     }
 }

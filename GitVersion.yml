@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# How GitVersion numbers the builds (see docs/building-and-release.md). main: every commit is a
+# release, so the version is the next patch after the latest tag, with no pre-release part. dev:
+# a pre-release, such as 0.1.1-dev.3. The CI tags each released commit v<version>, which is what
+# moves the next commit on to the following patch.
+workflow: GitHubFlow/v1
+branches:
+  main:
+    label: ''
+    mode: ContinuousDeployment
+    increment: Patch
+  dev:
+    regex: ^dev$
+    label: dev
+    mode: ContinuousDelivery
+    increment: Patch
+    source-branches: [main]
+    is-main-branch: false

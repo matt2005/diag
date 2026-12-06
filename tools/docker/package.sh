@@ -50,7 +50,8 @@ case $product in
         ;;
 esac
 
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest" | head -1)
+# GitVersion's version when CI or a release sets it; otherwise the manifest's own.
+version=${OPENCARDEV_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest" | head -1)}
 archive="opencardev-$product-$version-$archive_suffix"
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT

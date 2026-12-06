@@ -35,7 +35,7 @@ sections that the spine previously carried.
   `b8cce16`. `git log` has the full list. The work after that is in the working tree and **not committed**: Phase 12
   (the desktop window and the Rust logic moved out of the frontends for it), CLI and desktop packaging, a GitHub
   Actions build and release workflow, the SPDX headers and these docs. See Phase 12 and
-  `docs/building-and-release.md`. The workflow has run twice on GitHub (2026-12-03): `check` and the CLI and desktop jobs pass, the Android job was being fixed, and the release job has never run.
+  `docs/building-and-release.md`. The workflow has run on GitHub (2026-12-03 to 2026-12-05): all jobs pass, and the tag `v0.1.0` run published a release. The APK signing key comes from repository secrets (see the signing section there).
 
 Gate run, 2026-12-03: passed. Workspace gate (fmt, clippy with `-D warnings`, tests, core-deps): 966 tests. Android gate: 45 + 57 Rust tests, Gradle unit tests and the debug APK. CLI repository: fmt, clippy and 304 + 19 + 11 + 1 tests. Desktop shell: fmt, clippy, tests and both packages. Not covered: the loopback gate, the phone `androidTest`s, and the window on a Linux desktop.
 

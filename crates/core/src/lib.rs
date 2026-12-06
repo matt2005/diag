@@ -13,6 +13,7 @@ mod interaction;
 mod preflight;
 mod session;
 mod transport;
+mod version;
 mod vin;
 
 pub use authorize::{
@@ -29,4 +30,5 @@ pub use transport::{
     BitRates, Bus, BusCapability, BusKind, CanIdWidth, Capabilities, ExtendedAddress, Frame,
     Framing, IsoTpAddressing, KLines, KwpInit, Transport,
 };
+pub use version::VERSION;
 pub use vin::{ProjectLookup, VinRule, is_valid_vin, project_code};

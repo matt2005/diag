@@ -42,17 +42,40 @@ archive; `desktop/Cargo.lock` changes only with `OPENCARDEV_UNLOCKED=1`.
 `.github/workflows/build.yml` runs on pushes to `main` and `dev`, on pull requests to them, on tags `v*.*.*` and by
 hand. It is modelled on `opendiag-firmware`'s workflow.
 
-1. `check`: the `test` and `core-deps` services. On a tag it first checks that the tag matches `Cargo.toml`,
-   `desktop/Cargo.toml` and the Android `versionName`.
+0. `version`: GitVersion 6 (the `gittools/actions` setup and execute steps, as in `crankshaft-core`'s CI) computes the
+   version from the git history and tags. On a tag it fails unless the tag is exactly that version. It also gives the
+   commit count, used as the Android `versionCode`.
+1. `check`: the `test` and `core-deps` services.
 2. `cli` and `desktop`: one job per target in a matrix each (CLI: Linux x86_64, Windows 32-bit and Windows x64; desktop: Linux
    x86_64 and Windows x64), running the services above. The shared action `.github/actions/archive` unpacks each
    archive and checks it against its own `SHA256SUMS` before uploading it.
 3. `mobile`: a matrix for the mobile apps, with one entry today, Android. It runs the Android script without its Rust
-   stage (`check` already runs those tests), then names the APK `opencardev-android-<v>-debug.apk`.
-4. `release`, on a tag only: downloads everything, checks it again, writes one `SHA256SUMS` and runs
-   `gh release create` with generated notes and a caveats file. A tag with a `-` in it is a pre-release.
+   stage (`check` already runs those tests), then names the APK `opencardev-android-<v>-debug.apk`. `<v>` in every
+   archive name is the `version` job's version.
+4. `release`, after everything above passes, on a push to `main` (a release), a push to `dev` (a pre-release) or a
+   `v*.*.*` tag pushed by hand: downloads everything, checks it again, tags the commit `v<version>` (CI pushes the tag
+   itself, so it starts no run of its own; an existing tag is never moved, and a version that already has a release
+   is skipped), writes one `SHA256SUMS` and runs `gh release create` with generated notes and a caveats file. Pushes
+   to `dev` and any tag with a `-` in it are pre-releases.
 
-To release: make the three versions agree, tag `vX.Y.Z` (or `vX.Y.Z-rc1`) and push the tag.
+Every push to `main` is a release and every push to `dev` a pre-release, tagged with the computed version. To release by hand, push a tag `vX.Y.Z` (or `vX.Y.Z-rc1`); the `version` job fails the run if the tag is not the version GitVersion computes for that commit. There is no version to bump in the tree.
+
+## Versions
+
+The version is GitVersion's, from the git tags and `GitVersion.yml`. On `main` it is the next patch after the latest
+tag (a commit after `v0.1.0` is `0.1.1`; once CI tags it, the next is `0.1.2`); on `dev` it is a pre-release of that,
+such as `0.1.1-dev.3`. A tagged commit is the tag's version. CI and releases pass it to every build as
+`OPENCARDEV_VERSION`:
+
+- Rust: `opencardev_core::VERSION` reads it at compile time and falls back to the crate version. The command line
+  (`opencardev --version`) and the Android app (`core_version()`) both report it.
+- Android: `versionName` is `OPENCARDEV_VERSION` and `versionCode` is `OPENCARDEV_VERSION_CODE` (the commit count).
+- Desktop: `build-desktop.sh` hands it to Tauri as the window's version.
+- `tools/docker/package.sh` names each archive with it.
+
+The `0.0.0` in `Cargo.toml`, `desktop/Cargo.toml` and `build.gradle.kts` is only what a local build without
+`OPENCARDEV_VERSION` reports; it is not the release version. To get CI's version locally, run GitVersion (or set
+the variable by hand) before the build script, for example `OPENCARDEV_VERSION=0.1.1-dev.3 bash tools/docker/build-android.sh`.
 
 ## Signing the Android APK
 

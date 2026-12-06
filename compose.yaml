@@ -21,6 +21,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
 
   core-deps:
     build:
@@ -35,6 +36,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
 
   cli-linux:
     build:
@@ -52,6 +54,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
     volumes:
       - type: bind
         source: ./build/docker
@@ -75,6 +78,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
     volumes:
       - type: bind
         source: ./build/docker
@@ -98,6 +102,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
     volumes:
       - type: bind
         source: ./build/docker
@@ -121,6 +126,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
       CARGO_BUILD_JOBS: "2"
     volumes:
       - type: bind
@@ -150,6 +156,7 @@ services:
       LC_ALL: C.UTF-8
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+      OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
       CARGO_BUILD_JOBS: "2"
     volumes:
       - type: bind

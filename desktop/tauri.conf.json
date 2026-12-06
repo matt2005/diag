@@ -1,6 +1,5 @@
 {
   "productName": "OpenCarDev-Diag",
-  "version": "0.1.0",
   "identifier": "org.opendiag.opencardev",
   "build": { "frontendDist": "./ui" },
   "app": {

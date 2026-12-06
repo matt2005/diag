@@ -1,7 +1,8 @@
 [package]
 name = "opencardev-desktop"
 description = "The OpenCarDev-Diag desktop shell: a Tauri window over the opencardev-gui backend"
-version = "0.1.0"
+# Not the release version: CI and releases set OPENCARDEV_VERSION from GitVersion (the git tags).
+version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.97"

@@ -26,8 +26,10 @@ android {
         applicationId = "org.opendiag.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI and releases pass GitVersion's version (OPENCARDEV_VERSION) and the commit count
+        // (OPENCARDEV_VERSION_CODE, which only rises on a branch); a local build is 0.0.0.
+        versionCode = System.getenv("OPENCARDEV_VERSION_CODE")?.takeIf { it.isNotEmpty() }?.toInt() ?: 1
+        versionName = System.getenv("OPENCARDEV_VERSION")?.takeIf { it.isNotEmpty() } ?: "0.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

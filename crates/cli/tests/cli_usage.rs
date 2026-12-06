@@ -45,12 +45,12 @@ fn no_arguments_print_help_and_exit_zero() {
 }
 
 #[test]
-fn version_prints_the_package_version() {
+fn version_prints_the_shared_build_version() {
     let result = run(&["--version"]);
     assert_eq!(result.code, Some(0));
     assert_eq!(
         result.stdout.trim(),
-        format!("opencardev {}", env!("CARGO_PKG_VERSION"))
+        format!("opencardev {}", opencardev_core::VERSION)
     );
 }
 
