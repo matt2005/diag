@@ -7,7 +7,9 @@ over the ELM327 serial port ("opencardev monitor"). Every send is shown to
 you first and runs only after you confirm it (--yes skips the question, not the target list).
 Run "opencardev --help" for every command and flag.
 
-This is a build from the OpenCarDev-Diag source. It is not signed and has no installer.
+This is a build from the OpenCarDev-Diag source and has no installer. A Windows program is digitally
+signed only if it was built with the project's signing certificate (right-click the .exe, Properties,
+Digital Signatures); without that signature Windows SmartScreen may warn when you start it.
 It has not been run on a vehicle. Do not connect an adapter to a vehicle without
 authorization; use a bench setup first.
 

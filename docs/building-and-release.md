@@ -34,7 +34,7 @@ is first exercised by the GitHub Actions workflow below.
 
 Each archive holds the binary (and `WebView2Loader.dll` for the Windows desktop), `LICENSE`, a README,
 `THIRD-PARTY-NOTICES.txt` and `SHA256SUMS`. They are reproducible given `SOURCE_DATE_EPOCH` (the workflow sets it to
-the commit time), unsigned, and have no installer. `tools/docker/package.sh <desktop|cli> <target>` builds the
+the commit time, apart from a signature's timestamp) and have no installer; the Windows programs are signed when a certificate is supplied (see Signing the Windows programs below). `tools/docker/package.sh <desktop|cli> <target>` builds the
 archive; `desktop/Cargo.lock` changes only with `OPENCARDEV_UNLOCKED=1`.
 
 ## GitHub Actions
@@ -98,6 +98,29 @@ On GitHub, set the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 ope
 without the keystore secret; other runs without it (forks, pull requests) get a throwaway debug key. Keep a backup of
 the key: losing it means every installed copy must be uninstalled once. The APK is still a debug build, not a store
 build.
+
+## Signing the Windows programs
+
+`package.sh` signs `opencardev.exe` and `opencardev-desktop.exe` with `osslsigncode` (in the Windows images) when it
+is given a code-signing key; `WebView2Loader.dll` is Microsoft's and is left alone. It signs before it writes
+`SHA256SUMS`, so the checksums cover the signed programs, and it checks that a signature is present. The signature is
+SHA-256 with an RFC 3161 timestamp (`http://timestamp.digicert.com` unless `OPENCARDEV_SIGN_TIMESTAMP_URL` says
+otherwise), so it stays valid after the certificate expires. The timestamp is the one thing that makes a signed archive
+differ between builds. Without a key the programs are built unsigned and nothing fails.
+
+The key is a PKCS#12 (`.pfx`) file and its password:
+
+- Locally, from WSL: `OPENCARDEV_SIGN_PFX=/path/codesign.pfx OPENCARDEV_SIGN_PASSWORD=... docker compose run --rm --build cli-windows-x64`.
+  The file is mounted read-only at `/signing/codesign.pfx` (compose mounts `/dev/null` there when none is set).
+- On GitHub, the repository secrets `WINDOWS_SIGN_PFX_BASE64` (`base64 -w0 codesign.pfx`) and `WINDOWS_SIGN_PASSWORD`.
+  Pull requests never get them. The release notes say whether the Windows programs were signed.
+
+**Not chosen yet: the certificate.** Nothing is signed on GitHub until one exists. A self-signed certificate proves the
+mechanism but does not remove the SmartScreen warning. Most certificate authorities now issue code-signing keys only
+on hardware tokens or in their cloud, so they will not give you a `.pfx`; a cloud signing service (for example Azure
+Artifact Signing, or SignPath for open-source projects) would need a different signing step in place of `osslsigncode`.
+The mechanism is checked on a throwaway self-signed certificate (see the commit that added it); it has not signed a real
+release.
 
 **Limits.** The workflow has run on GitHub several times (2026-12-03 to 2026-12-05). The first runs failed because the build scripts are committed without the executable bit; once they were called through `bash` and `sh`, all jobs passed, and the first tag run (`v0.1.0`) passed too, including the release job, which published the five packages, the debug APK and `SHA256SUMS`. The APK is a debug build; until the signing secrets above are set it is signed with a throwaway key. Not built: the CLI for Linux arm64, the desktop for
 macOS or arm64, the loopback gate (it needs the firmware repository's driver) and the phone `androidTest`s. There are

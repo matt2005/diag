@@ -107,9 +107,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The Windows code-signing certificate (a PKCS#12 file, base64 in a secret). Pull requests never
+      # get it. Without it the Windows programs are built unsigned, and the release notes say so.
+      - name: Prepare the code-signing key
+        if: github.event_name != 'pull_request'
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+        run: |
+          if [[ -z "$SIGN_PFX_BASE64" ]]; then
+            echo "No WINDOWS_SIGN_PFX_BASE64 secret: the Windows programs are built unsigned"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$SIGN_PFX_BASE64" | base64 -d > "$RUNNER_TEMP/codesign.pfx"
+          echo "OPENCARDEV_SIGN_PFX=$RUNNER_TEMP/codesign.pfx" >> "$GITHUB_ENV"
+
       - name: Build and package
         env:
           OPENCARDEV_VERSION: ${{ needs.version.outputs.version }}
+          OPENCARDEV_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
         run: |
           mkdir -p build/docker
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
@@ -138,9 +154,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The Windows code-signing certificate (a PKCS#12 file, base64 in a secret). Pull requests never
+      # get it. Without it the Windows programs are built unsigned, and the release notes say so.
+      - name: Prepare the code-signing key
+        if: github.event_name != 'pull_request'
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+        run: |
+          if [[ -z "$SIGN_PFX_BASE64" ]]; then
+            echo "No WINDOWS_SIGN_PFX_BASE64 secret: the Windows programs are built unsigned"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$SIGN_PFX_BASE64" | base64 -d > "$RUNNER_TEMP/codesign.pfx"
+          echo "OPENCARDEV_SIGN_PFX=$RUNNER_TEMP/codesign.pfx" >> "$GITHUB_ENV"
+
       - name: Build and package
         env:
           OPENCARDEV_VERSION: ${{ needs.version.outputs.version }}
+          OPENCARDEV_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
         run: |
           mkdir -p build/docker
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
@@ -329,6 +361,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
           SHARED_KEY: ${{ needs.mobile.outputs.shared_key }}
+          WINDOWS_SIGNED: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 != '' }}
         run: |
           shopt -s nullglob
           assets=(dist/opencardev-* dist/SHA256SUMS)
@@ -353,7 +386,14 @@ jobs:
             echo
             echo "- The full checksums are in \`SHA256SUMS\`; check each download against it before you run it."
             echo "  Each archive also holds its own \`SHA256SUMS\` and a \`THIRD-PARTY-NOTICES.txt\`."
-            echo "- Nothing here is signed except the Android APK, and there is no installer."
+            echo "- There is no installer."
+            if [[ "$WINDOWS_SIGNED" == true ]]; then
+              echo "- The Windows programs (\`opencardev.exe\`, \`opencardev-desktop.exe\`) are digitally signed and"
+              echo "  timestamped; check Properties, Digital Signatures. \`WebView2Loader.dll\` is Microsoft's own."
+            else
+              echo "- The Windows programs are **not signed** (this run had no code-signing certificate), so Windows"
+              echo "  SmartScreen may warn when you start them."
+            fi
             if [[ "$SHARED_KEY" == true ]]; then
               echo "- The APK is a debug build signed with the project's shared key, so it installs over the"
               echo "  previous build signed with it."

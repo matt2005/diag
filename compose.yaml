@@ -79,7 +79,10 @@ services:
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
       OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
+      OPENCARDEV_SIGN_PASSWORD: ${OPENCARDEV_SIGN_PASSWORD:-}
     volumes:
+      # The code-signing key, if the caller has one; an empty file (/dev/null) means unsigned.
+      - ${OPENCARDEV_SIGN_PFX:-/dev/null}:/signing/codesign.pfx:ro
       - type: bind
         source: ./build/docker
         target: /output
@@ -103,7 +106,10 @@ services:
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
       OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
+      OPENCARDEV_SIGN_PASSWORD: ${OPENCARDEV_SIGN_PASSWORD:-}
     volumes:
+      # The code-signing key, if the caller has one; an empty file (/dev/null) means unsigned.
+      - ${OPENCARDEV_SIGN_PFX:-/dev/null}:/signing/codesign.pfx:ro
       - type: bind
         source: ./build/docker
         target: /output
@@ -157,8 +163,11 @@ services:
       TZ: UTC
       SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
       OPENCARDEV_VERSION: ${OPENCARDEV_VERSION:-}
+      OPENCARDEV_SIGN_PASSWORD: ${OPENCARDEV_SIGN_PASSWORD:-}
       CARGO_BUILD_JOBS: "2"
     volumes:
+      # The code-signing key, if the caller has one; an empty file (/dev/null) means unsigned.
+      - ${OPENCARDEV_SIGN_PFX:-/dev/null}:/signing/codesign.pfx:ro
       - type: bind
         source: .
         target: /project

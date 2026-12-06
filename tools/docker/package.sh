@@ -3,7 +3,8 @@
 # Packages one program that build-desktop.sh or build-cli.sh exported for one Rust target into an
 # archive in /output: a zip for Windows, a tar.gz for Linux. The archive holds the binary (and the
 # WebView2 loader for the desktop on Windows), LICENSE, a README, THIRD-PARTY-NOTICES.txt and
-# SHA256SUMS. It is not signed and there is no installer. The archive is reproducible: member
+# SHA256SUMS. There is no installer, and the Windows programs are signed only when a key is supplied
+# (see below). The archive is reproducible: member
 # times come from SOURCE_DATE_EPOCH (default 0), the order is fixed, and the modes are fixed.
 # Usage: package.sh <desktop|cli> <rust-target>, run from the repository root after the build.
 set -euo pipefail
@@ -59,6 +60,41 @@ trap 'rm -rf "$staging"' EXIT
 for file in "${files[@]}"; do
     cp "$output_dir/$target/$file" "$staging/$file"
 done
+
+# Sign the Windows programs when a code-signing key is supplied: a PKCS#12 file at
+# OPENCARDEV_SIGN_PFX (compose mounts it at /signing/codesign.pfx; an empty file means none) with
+# its password in OPENCARDEV_SIGN_PASSWORD. This runs before SHA256SUMS, so the checksums cover the
+# signed programs. WebView2Loader.dll is Microsoft's and is left as it is. The signature carries
+# an RFC 3161 timestamp so it stays valid after the certificate expires; that timestamp is the one
+# thing that makes a signed archive differ between builds. OPENCARDEV_SIGN_TIMESTAMP_URL=none skips
+# it and is only for a local test of this script.
+sign_key=${OPENCARDEV_SIGN_PFX:-/signing/codesign.pfx}
+if [[ $target == *windows* && -s $sign_key ]]; then
+    : "${OPENCARDEV_SIGN_PASSWORD:?OPENCARDEV_SIGN_PFX needs OPENCARDEV_SIGN_PASSWORD}"
+    timestamp_url=${OPENCARDEV_SIGN_TIMESTAMP_URL:-http://timestamp.digicert.com}
+    timestamp_args=(-ts "$timestamp_url")
+    if [[ $timestamp_url == none ]]; then
+        echo "WARNING: signing without a timestamp; the signature ends with the certificate" >&2
+        timestamp_args=()
+    fi
+    password_file=$(mktemp)
+    trap 'rm -rf "$staging" "$password_file"' EXIT
+    printf '%s' "$OPENCARDEV_SIGN_PASSWORD" > "$password_file"
+    for file in "${files[@]}"; do
+        [[ $file == *.exe ]] || continue
+        osslsigncode sign -pkcs12 "$sign_key" -readpass "$password_file" -h sha256 \
+            -n "OpenCarDev-Diag" -i "https://github.com/matt2005/diag" "${timestamp_args[@]}" \
+            -in "$staging/$file" -out "$staging/$file.signed"
+        mv "$staging/$file.signed" "$staging/$file"
+        # Fails if the program carries no signature.
+        osslsigncode extract-signature -in "$staging/$file" -out "$staging/$file.sig" >/dev/null
+        rm -f "$staging/$file.sig"
+        echo "Signed $file"
+    done
+else
+    echo "Not signing (no code-signing key for this build or target)"
+fi
+
 cp LICENSE "$staging/LICENSE"
 cp "$readme" "$staging/README.txt"
 python3 tools/docker/third_party_notices.py "${notices[@]}" > "$staging/THIRD-PARTY-NOTICES.txt"
