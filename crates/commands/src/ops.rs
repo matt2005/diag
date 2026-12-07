@@ -1294,7 +1294,7 @@ mod tests {
     /// the shared lines.
     #[test]
     fn dtc_lines_on_stream_reads_mode_03_and_words_the_result() {
-        let (stream, written) = elm("7E8 03 43 01 33 AA AA AA");
+        let (stream, written) = elm("7E8 04 43 01 01 33 AA AA AA");
 
         let lines = dtc_lines_on_stream(stream, DtcList::Stored).expect("read");
 

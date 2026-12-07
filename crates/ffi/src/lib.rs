@@ -713,9 +713,9 @@ mod tests {
 
     #[test]
     fn functional_dtcs_decodes_each_ecus_codes_and_keeps_its_refusal() {
-        // 01 33 is P0133; the 00 00 padding is skipped.
+        // 43 01 01 33 is one code, P0133 (a count byte comes first on CAN).
         let mut link = ScriptedLink(vec![
-            reply(0x7E8, &[0x43, 0x01, 0x33, 0x00, 0x00]),
+            reply(0x7E8, &[0x43, 0x01, 0x01, 0x33]),
             reply(0x7E9, &[0x7F, 0x03, 0x12]),
         ]);
         assert_eq!(

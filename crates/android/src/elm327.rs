@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn stored_dtcs_decode_per_ecu_and_a_refusal_stays_its_own_entry() {
-        // 43 01 33 is P0133; the 00 00 padding is skipped. The second ECU refuses mode 03.
-        let text = format!("{SETUP}03\r7E8 05 43 01 33 00 00 \r7E9 03 7F 03 12 \r\r>{DPN_A6}");
+        // 43 01 01 33 is one code, P0133 (ISO 15765-4 sends a count byte). The second ECU refuses mode 03.
+        let text = format!("{SETUP}03\r7E8 04 43 01 01 33 \r7E9 03 7F 03 12 \r\r>{DPN_A6}");
         let pipe = ScriptedPipe::with_chunks(&text, 5);
         let ecus = crate::elm327_read_dtcs(pipe, opencardev_ffi::DtcKind::Stored).expect("dtcs");
         assert_eq!(ecus.len(), 2);

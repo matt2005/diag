@@ -592,15 +592,27 @@ fn functional_dtcs(
         .collect())
 }
 
-/// Decodes a DTC reply body. Each code is two bytes with no count byte. A `0000` code is
-/// padding and is skipped.
+/// Decodes a DTC reply body as ISO 15765-4 (CAN) sends it: a count byte, then that many
+/// two-byte codes (SAE J1979, modes 03, 07 and 0A). Every caller is on CAN, where the count byte
+/// is always there; a reply with no codes is the single byte `00`. Bytes after the counted codes
+/// must be zero padding. A `0000` code is padding and is skipped.
 fn dtcs_from_bytes(data: &[u8]) -> Result<Vec<Dtc>, CoreError> {
-    if !data.len().is_multiple_of(2) {
+    let Some((&count, rest)) = data.split_first() else {
         return Err(CoreError::Protocol {
-            what: "OBD DTC reply has an odd number of bytes",
+            what: "OBD DTC reply has no count byte",
+        });
+    };
+    let Some((codes, padding)) = rest.split_at_checked(usize::from(count) * 2) else {
+        return Err(CoreError::Protocol {
+            what: "OBD DTC reply is shorter than its count",
+        });
+    };
+    if padding.iter().any(|&byte| byte != 0) {
+        return Err(CoreError::Protocol {
+            what: "OBD DTC reply is longer than its count",
         });
     }
-    Ok(data
+    Ok(codes
         .chunks_exact(2)
         .filter(|pair| pair[0] != 0 || pair[1] != 0)
         .map(|pair| Dtc {
@@ -985,7 +997,7 @@ mod tests {
 
     #[test]
     fn stored_dtcs_sends_mode_03() {
-        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x01, 0x33]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x01, 0x01, 0x33]]);
         let codes = stored_dtcs(&mut link, Timing::default()).expect("stored");
         assert_eq!(link.sent, vec![vec![0x03]]);
         assert_eq!(
@@ -998,7 +1010,7 @@ mod tests {
 
     #[test]
     fn pending_dtcs_sends_mode_07() {
-        let mut link = ScriptedLink::with_replies(&[&[0x47, 0x01, 0x33]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x47, 0x01, 0x01, 0x33]]);
         let codes = pending_dtcs(&mut link, Timing::default()).expect("pending");
         assert_eq!(link.sent, vec![vec![0x07]]);
         assert_eq!(
@@ -1011,7 +1023,7 @@ mod tests {
 
     #[test]
     fn permanent_dtcs_sends_mode_0a() {
-        let mut link = ScriptedLink::with_replies(&[&[0x4A, 0x01, 0x33]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x4A, 0x01, 0x01, 0x33]]);
         let codes = permanent_dtcs(&mut link, Timing::default()).expect("permanent");
         assert_eq!(link.sent, vec![vec![0x0A]]);
         assert_eq!(
@@ -1036,8 +1048,9 @@ mod tests {
         // Digit 3 and hex digits in the last three positions.
         assert_eq!(dtc_code(0x3F, 0xFF), "P3FFF");
 
-        let mut link =
-            ScriptedLink::with_replies(&[&[0x43, 0x01, 0x33, 0x41, 0x23, 0x81, 0x00, 0xC0, 0x01]]);
+        let mut link = ScriptedLink::with_replies(&[&[
+            0x43, 0x04, 0x01, 0x33, 0x41, 0x23, 0x81, 0x00, 0xC0, 0x01,
+        ]]);
         let codes = stored_dtcs(&mut link, Timing::default()).expect("stored");
         let codes: Vec<String> = codes.into_iter().map(|dtc| dtc.code).collect();
         assert_eq!(codes, vec!["P0133", "C0123", "B0100", "U0001"]);
@@ -1045,7 +1058,7 @@ mod tests {
 
     #[test]
     fn dtc_reply_skips_zero_padding() {
-        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x01, 0x33, 0x00, 0x00]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x02, 0x01, 0x33, 0x00, 0x00]]);
         let codes = stored_dtcs(&mut link, Timing::default()).expect("stored");
         assert_eq!(
             codes,
@@ -1055,15 +1068,34 @@ mod tests {
         );
     }
 
+    /// VEHICLE (2026-12-07, bug B2): an ECU with no codes answers `43 00`, which the old parser
+    /// refused as an odd number of bytes.
     #[test]
-    fn odd_length_dtc_reply_is_a_protocol_error() {
-        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x01, 0x33, 0x41]]);
-        assert_eq!(
-            stored_dtcs(&mut link, Timing::default()),
-            Err(CoreError::Protocol {
-                what: "OBD DTC reply has an odd number of bytes",
-            })
-        );
+    fn a_reply_with_no_codes_is_the_count_byte_alone() {
+        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x00]]);
+        assert_eq!(stored_dtcs(&mut link, Timing::default()), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_dtc_reply_that_disagrees_with_its_count_is_a_protocol_error() {
+        for (reply, what) in [
+            (
+                &[0x43, 0x02, 0x01, 0x33][..],
+                "OBD DTC reply is shorter than its count",
+            ),
+            (
+                &[0x43, 0x01, 0x01, 0x33, 0x41, 0x23][..],
+                "OBD DTC reply is longer than its count",
+            ),
+            (&[0x43][..], "OBD DTC reply has no count byte"),
+        ] {
+            let mut link = ScriptedLink::with_replies(&[reply]);
+            assert_eq!(
+                stored_dtcs(&mut link, Timing::default()),
+                Err(CoreError::Protocol { what }),
+                "{reply:02X?}"
+            );
+        }
     }
 
     #[test]
@@ -1533,15 +1565,15 @@ mod tests {
         freeze_frame(&mut link, timing, 0x0C, 0x00).expect("freeze frame");
         record(&link);
 
-        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x01, 0x33]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x43, 0x01, 0x01, 0x33]]);
         stored_dtcs(&mut link, timing).expect("stored");
         record(&link);
 
-        let mut link = ScriptedLink::with_replies(&[&[0x47, 0x01, 0x33]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x47, 0x01, 0x01, 0x33]]);
         pending_dtcs(&mut link, timing).expect("pending");
         record(&link);
 
-        let mut link = ScriptedLink::with_replies(&[&[0x4A, 0x01, 0x33]]);
+        let mut link = ScriptedLink::with_replies(&[&[0x4A, 0x01, 0x01, 0x33]]);
         permanent_dtcs(&mut link, timing).expect("permanent");
         record(&link);
 
