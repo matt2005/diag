@@ -25,15 +25,15 @@ pub use config::{
     MAX_SECONDS, MonitorConfig,
 };
 pub use format::{
-    FORM_HINT, LOST_LINE, LogFormat, LogHeader, MONITOR_NOTICE, MonitorFrame, StopReason, Summary,
-    describe_monitor, describe_summary, log_header, log_lines, plan_lines, screen_line,
-    screen_lines, utc_text,
+    FORM_HINT, LOST_LINE, LOST_NOTICE, LogFormat, LogHeader, MONITOR_NOTICE, MonitorFrame,
+    StopReason, Summary, describe_monitor, describe_summary, log_header, log_lines, plan_lines,
+    screen_line, screen_lines, utc_text,
 };
 pub use session::{
-    CONNECT_LISTEN_ONLY, MAX_READ_TIMEOUT_MS, ReadMessage, Sink, Timing, WIRE_REVISION,
+    ACCEPTED_WIRE_REVISIONS, CONNECT_LISTEN_ONLY, MAX_READ_TIMEOUT_MS, ReadMessage, Sink, Timing,
     check_read_arguments, monitor, read_messages,
 };
-pub use sink::{Capture, LineSink, run_capture};
+pub use sink::{Capture, CaptureCallbacks, LineSink, run_capture};
 
 #[cfg(test)]
 mod session_tests;

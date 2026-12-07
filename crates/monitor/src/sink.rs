@@ -15,14 +15,16 @@ use crate::format::{
 };
 use crate::session::{Sink, Timing, monitor};
 
-/// A [`Sink`] that renders each frame and hands the lines to three callbacks. The capture
-/// stops when `keep_going` returns `false`, which it is asked after every frame and every read
-/// that returned nothing.
+/// A [`Sink`] that renders each frame and hands the lines to three callbacks, and tells a fourth how many
+/// frames it has seen so far. The capture stops when `keep_going` returns `false`, which it is asked
+/// after every frame and every read that returned nothing.
 pub struct LineSink<'a> {
     format: LogFormat,
     screen: &'a mut dyn FnMut(&str),
     log: &'a mut dyn FnMut(&str),
     keep_going: &'a mut dyn FnMut() -> bool,
+    frames: &'a mut dyn FnMut(u32),
+    count: u32,
 }
 
 impl<'a> LineSink<'a> {
@@ -31,12 +33,15 @@ impl<'a> LineSink<'a> {
         screen: &'a mut dyn FnMut(&str),
         log: &'a mut dyn FnMut(&str),
         keep_going: &'a mut dyn FnMut() -> bool,
+        frames: &'a mut dyn FnMut(u32),
     ) -> Self {
         Self {
             format,
             screen,
             log,
             keep_going,
+            frames,
+            count: 0,
         }
     }
 }
@@ -49,12 +54,23 @@ impl Sink for LineSink<'_> {
         for line in log_lines(frame, self.format) {
             (self.log)(&line);
         }
+        self.count += 1;
+        (self.frames)(self.count);
         (self.keep_going)()
     }
 
     fn idle(&mut self) -> bool {
         (self.keep_going)()
     }
+}
+
+/// Where a capture's output goes: the screen, the log, the question "keep going?" and the running
+/// frame count. One value, so a frontend names its four callbacks once.
+pub struct CaptureCallbacks<'a> {
+    pub screen: &'a mut dyn FnMut(&str),
+    pub log: &'a mut dyn FnMut(&str),
+    pub keep_going: &'a mut dyn FnMut() -> bool,
+    pub frames: &'a mut dyn FnMut(u32),
 }
 
 /// What a capture is, as a frontend states it.
@@ -70,17 +86,21 @@ pub struct Capture<'a> {
 }
 
 /// Runs one capture over `stream`. The log gets its header first, every frame as it arrives,
-/// and the summary last (as a comment); the screen gets every frame and the summary. A
+/// and the summary last (as a comment); the screen gets every frame and the summary; `frames` hears the running frame count. A
 /// failure is written to the log as a comment and returned, so a log is never left looking
 /// like a complete empty capture.
 pub fn run_capture<S: ByteStream>(
     stream: S,
     capture: &Capture<'_>,
     timing: &Timing,
-    screen: &mut dyn FnMut(&str),
-    log: &mut dyn FnMut(&str),
-    keep_going: &mut dyn FnMut() -> bool,
+    callbacks: CaptureCallbacks<'_>,
 ) -> Result<Summary, CoreError> {
+    let CaptureCallbacks {
+        screen,
+        log,
+        keep_going,
+        frames,
+    } = callbacks;
     let header = LogHeader {
         program: capture.program,
         adapter: capture.adapter,
@@ -91,7 +111,7 @@ pub fn run_capture<S: ByteStream>(
     for line in log_header(&header, capture.format) {
         log(&line);
     }
-    let mut sink = LineSink::new(capture.format, screen, log, keep_going);
+    let mut sink = LineSink::new(capture.format, screen, log, keep_going, frames);
     let outcome = monitor(stream, &capture.config, timing, &mut sink);
     match &outcome {
         Ok(summary) => {

@@ -442,6 +442,38 @@ pub fn monitor_form_hint() -> String {
     opencardev_monitor::FORM_HINT.to_owned()
 }
 
+/// The line under a running capture: how many frames so far, and when it stops.
+#[uniffi::export]
+pub fn monitor_progress_line(frames: u32, settings: MonitorSettings) -> String {
+    format!(
+        "{frames} frames so far. It stops at {} frames or {} seconds, or when you stop it.",
+        settings.max_frames, settings.seconds
+    )
+}
+
+/// The adapter status shown on every screen: attached or not, and what holds it if something does.
+#[uniffi::export]
+pub fn adapter_chip_text(attached: bool, busy_with: Option<String>) -> String {
+    match (attached, busy_with) {
+        (_, Some(what)) => format!("Adapter busy: {what}"),
+        (true, None) => "Adapter connected".to_owned(),
+        (false, None) => "No adapter connected".to_owned(),
+    }
+}
+
+/// The banner shown over a finished capture that lost frames.
+#[uniffi::export]
+pub fn monitor_lost_notice() -> String {
+    opencardev_monitor::LOST_NOTICE.to_owned()
+}
+
+/// Why a button is disabled while `what` holds the adapter. The adapter has one port, so one section
+/// at a time uses it.
+#[uniffi::export]
+pub fn adapter_busy_line(what: String) -> String {
+    format!("Waiting: {what} is using the adapter. It has one port, so one thing runs at a time.")
+}
+
 /// The file extension for a log in `format`, without the dot.
 #[uniffi::export]
 pub fn monitor_log_extension(format: MonitorLogFormat) -> String {
@@ -869,6 +901,26 @@ mod tests {
         );
         assert_eq!(monitor_log_format_label(MonitorLogFormat::Csv), "csv");
         assert!(monitor_form_hint().contains("timed capture"));
+        assert!(monitor_lost_notice().contains("not complete"));
+        let settings = MonitorSettings {
+            bitrate_bps: 500000,
+            seconds: 30,
+            max_frames: 100000,
+        };
+        assert_eq!(
+            monitor_progress_line(12, settings),
+            "12 frames so far. It stops at 100000 frames or 30 seconds, or when you stop it."
+        );
+        assert_eq!(adapter_chip_text(true, None), "Adapter connected");
+        assert_eq!(adapter_chip_text(false, None), "No adapter connected");
+        assert_eq!(
+            adapter_chip_text(true, Some("Scan".to_owned())),
+            "Adapter busy: Scan"
+        );
+        assert_eq!(
+            adapter_busy_line("CAN monitor".to_owned()),
+            "Waiting: CAN monitor is using the adapter. It has one port, so one thing runs at a time."
+        );
     }
 
     #[test]

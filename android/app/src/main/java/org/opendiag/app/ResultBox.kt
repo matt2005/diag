@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun ResultBox(heading: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = Modifier.padding(top = 8.dp)) {
+    Card {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(heading, style = MaterialTheme.typography.titleMedium)
             content()
@@ -60,9 +60,11 @@ fun ConfirmSend(
     )
 }
 
-/** A single-line text field that shows [errorText] under it while [isError] is true. */
+/**
+ * A single-line text field. [error] is the text Rust words for a refused value, or null while the value
+ * is accepted.
+ */
 @Composable
-/** [error] is the text Rust words for a refused value, or null while the value is accepted. */
 fun IdField(label: String, value: String, error: String?, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
@@ -71,6 +73,5 @@ fun IdField(label: String, value: String, error: String?, onChange: (String) -> 
         singleLine = true,
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
-        modifier = Modifier.padding(top = 8.dp),
     )
 }

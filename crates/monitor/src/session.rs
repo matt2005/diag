@@ -25,7 +25,7 @@ use opencardev_core::{CoreError, TransportReason};
 use opencardev_elm327::ByteStream;
 use opencardev_j2534_wire::operation::{Rpc, status};
 use opencardev_j2534_wire::protobuf::{
-    Connect, Filter, FilterType, Message, Read, Request, Response,
+    BATCH_MAX, Connect, Filter, FilterType, Message, Read, Request, Response,
 };
 use opencardev_j2534_wire::session::{Session, SessionError, TransportError};
 
@@ -46,11 +46,16 @@ const CAN_29BIT_ID: u32 = 0x0000_0100;
 /// `J2534_RX_OVERFLOW`: frames were lost before this message.
 const RX_OVERFLOW: u32 = 64;
 
-/// The wire revision the firmware must report before anything is connected. It is the
-/// revision `CONNECT_LISTEN_ONLY` was read from; a firmware at another revision may give the
-/// bit another meaning, so it never gets a Connect. A test pins this to the transports
-/// crate's `PROFILE_WIRE_REVISION`.
-pub const WIRE_REVISION: u32 = 3;
+/// The wire revisions the firmware may report before anything is connected: a set, not a range.
+/// `CONNECT_LISTEN_ONLY` was read from revision 3 and revision 4 keeps it; a firmware at any
+/// other revision may give the bit another meaning, so it never gets a Connect. A test pins this
+/// to the transports crate's `PROFILE_WIRE_REVISIONS`.
+pub const ACCEPTED_WIRE_REVISIONS: [u32; 2] = [3, 4];
+
+/// The first revision that can answer a `Read` with several frames. A device reporting it, and a
+/// `read_batch_max` above 1, is read in batches; at any other accepted revision, or without
+/// `read_batch_max`, every `Read` asks for one message, exactly as revision 3 does.
+const BATCH_WIRE_REVISION: u32 = 4;
 
 /// `J2534_CAN`, the only protocol the firmware connects on a physical channel.
 const PROTOCOL_CAN: u32 = 5;
@@ -221,6 +226,12 @@ pub(crate) struct Exchange<S: ByteStream> {
     channel: Option<u32>,
     /// A `Read` was sent and its answer has not come.
     read_pending: bool,
+    /// How many frames a capture's `Read` asks for: 1 until the capabilities say the device
+    /// batches (`check_wire`).
+    batch_max: u32,
+    /// The receive buffer the device granted the channel (`Response.rx_queue_bytes` of the
+    /// Connect), 0 when it did not say.
+    rx_queue_bytes: u32,
 }
 
 impl<S: ByteStream> Exchange<S> {
@@ -231,6 +242,8 @@ impl<S: ByteStream> Exchange<S> {
             device: None,
             channel: None,
             read_pending: false,
+            batch_max: 1,
+            rx_queue_bytes: 0,
         }
     }
 
@@ -253,14 +266,23 @@ impl<S: ByteStream> Exchange<S> {
         Ok(response)
     }
 
-    /// The identity gate: the adapter must report the pinned wire revision before anything is
-    /// opened. It fails closed: a reply with no capabilities, or another revision, stops here.
+    /// The identity gate: the adapter must report one of the accepted wire revisions before
+    /// anything is opened. It fails closed: a reply with no capabilities, or another revision,
+    /// stops here. It also decides how a capture reads: in batches only at revision 4 and when
+    /// the device offers more than one frame per `Read`.
     fn check_wire(&mut self) -> Result<(), CoreError> {
         let response = self.call_ok(&Request::Capabilities)?;
         match response.capabilities {
-            Some(capabilities) if capabilities.wire_version == WIRE_REVISION => Ok(()),
+            Some(capabilities) if ACCEPTED_WIRE_REVISIONS.contains(&capabilities.wire_version) => {
+                self.batch_max = if capabilities.wire_version >= BATCH_WIRE_REVISION {
+                    capabilities.read_batch_max.clamp(1, BATCH_MAX as u32)
+                } else {
+                    1
+                };
+                Ok(())
+            }
             _ => Err(CoreError::Unsupported {
-                capability: "monitoring needs OpenDIAG firmware at J2534 wire revision 3",
+                capability: "monitoring needs OpenDIAG firmware at J2534 wire revision 3 or 4",
             }),
         }
     }
@@ -271,12 +293,21 @@ impl<S: ByteStream> Exchange<S> {
         self.check_wire()?;
         self.device = Some(self.call_ok(&Request::Open)?.id);
         let device = self.device.unwrap_or_default();
-        self.channel = Some(self.call_ok(&connect_request(device, bitrate_bps, ids))?.id);
+        let connected = self.call_ok(&connect_request(device, bitrate_bps, ids))?;
+        self.rx_queue_bytes = connected.rx_queue_bytes;
+        self.channel = Some(connected.id);
         Ok(self.channel.unwrap_or_default())
     }
 
-    /// One `Read` that the device holds for up to `timeout_ms`.
-    fn read(&mut self, channel: u32, timeout_ms: u32) -> Result<Response, CoreError> {
+    /// One `Read` that the device holds for up to `timeout_ms`. `max_messages` is how many
+    /// frames it may answer with; 1 asks for the single-message form of revision 3 and is sent
+    /// as no field at all.
+    fn read(
+        &mut self,
+        channel: u32,
+        timeout_ms: u32,
+        max_messages: u32,
+    ) -> Result<Response, CoreError> {
         // The device holds the read for up to `timeout_ms`, so wait longer than that.
         let wait = self.timing.read_margin + Duration::from_millis(u64::from(timeout_ms));
         self.read_pending = true;
@@ -284,6 +315,7 @@ impl<S: ByteStream> Exchange<S> {
             &Request::Read(Read {
                 id: channel,
                 timeout_ms,
+                max_messages: if max_messages > 1 { max_messages } else { 0 },
             }),
             wait,
         )?;
@@ -328,6 +360,27 @@ impl<S: ByteStream> Exchange<S> {
         let closed = self.close();
         result.and_then(|value| closed.map(|()| value))
     }
+}
+
+/// The messages a successful `Read` answered with, oldest first: the batch of a revision 4 device,
+/// or the one message of the single form (a batched request may still be answered in that form, for
+/// a message the compact frame cannot carry). A batch longer than the read asked for is refused,
+/// and so is a batch from a read that asked for one message, because a device that does that is not
+/// speaking the contract.
+fn received_messages(response: Response, asked: u32) -> Result<Vec<Message>, CoreError> {
+    if response.batch.is_empty() {
+        return Ok(response.message.into_iter().collect());
+    }
+    if asked <= 1 || response.batch.len() > asked as usize {
+        return Err(CoreError::Protocol {
+            what: "J2534 batch is longer than the read asked for",
+        });
+    }
+    Ok(response
+        .batch
+        .iter()
+        .map(|frame| frame.to_message(PROTOCOL_CAN))
+        .collect())
 }
 
 /// Splits a message into its CAN ID and data.
@@ -380,7 +433,7 @@ pub fn read_messages<S: ByteStream>(
         if response_id != request_id {
             exchange.call_ok(&pass_filter(channel, response_id))?;
         }
-        let response = exchange.read(channel, timeout_ms)?;
+        let response = exchange.read(channel, timeout_ms, 1)?;
         match response.status {
             status::OK => {
                 let Some(message) = &response.message else {
@@ -424,7 +477,7 @@ impl Clock {
 /// identifier width. Disconnect and Close are sent on success and on error. The adapter stays
 /// in J2534 mode until the caller closes the stream.
 ///
-/// The firmware answers one frame per `Read`, so a bus busier than the link can serve loses
+/// At revision 3 the firmware answers one frame per `Read`, so a bus busier than the link can serve loses
 /// frames; the adapter says so and the capture marks it (`MonitorFrame::lost_before`,
 /// `Summary::lost`). A capture that lost frames is never reported as complete.
 pub fn monitor<S: ByteStream>(
@@ -454,7 +507,8 @@ pub(crate) fn capture<S: ByteStream>(
     let mut frames = 0_u32;
     let mut lost = false;
     let mut lost_pending = false;
-    let stop = loop {
+    let asked = exchange.batch_max;
+    let stop = 'capture: loop {
         if frames >= config.max_frames() {
             break StopReason::FrameLimit;
         }
@@ -463,7 +517,7 @@ pub(crate) fn capture<S: ByteStream>(
             break StopReason::TimeLimit;
         }
         let remaining_ms = u32::try_from((deadline - now).as_millis()).unwrap_or(u32::MAX);
-        let response = exchange.read(channel, CAPTURE_SLICE_MS.min(remaining_ms.max(1)))?;
+        let response = exchange.read(channel, CAPTURE_SLICE_MS.min(remaining_ms.max(1)), asked)?;
         match response.status {
             status::OK => {}
             status::EMPTY => {
@@ -480,28 +534,32 @@ pub(crate) fn capture<S: ByteStream>(
             }
             code => return Err(status_error(Rpc::Read, code)),
         }
-        let Some(message) = &response.message else {
-            continue;
-        };
-        if message.rx_status & RX_OVERFLOW != 0 {
-            lost_pending = true;
-            lost = true;
-        }
-        // A message with no data is an indication (start, break or error), not a frame.
-        if message.data.is_empty() {
-            continue;
-        }
-        let (id, data) = split_can_message(message)?;
-        let frame = MonitorFrame {
-            elapsed_us: clock.tick(message.timestamp_us),
-            id,
-            extended: message.rx_status & CAN_29BIT_ID != 0,
-            data: data.to_vec(),
-            lost_before: std::mem::take(&mut lost_pending),
-        };
-        frames += 1;
-        if !sink.frame(&frame) {
-            break StopReason::Stopped;
+        // A batch is delivered in order. The frame limit and a stop request are checked before each
+        // frame, so the rest of a batch is dropped, not delivered, once either is reached.
+        for message in received_messages(response, asked)? {
+            if frames >= config.max_frames() {
+                break 'capture StopReason::FrameLimit;
+            }
+            if message.rx_status & RX_OVERFLOW != 0 {
+                lost_pending = true;
+                lost = true;
+            }
+            // A message with no data is an indication (start, break or error), not a frame.
+            if message.data.is_empty() {
+                continue;
+            }
+            let (id, data) = split_can_message(&message)?;
+            let frame = MonitorFrame {
+                elapsed_us: clock.tick(message.timestamp_us),
+                id,
+                extended: message.rx_status & CAN_29BIT_ID != 0,
+                data: data.to_vec(),
+                lost_before: std::mem::take(&mut lost_pending),
+            };
+            frames += 1;
+            if !sink.frame(&frame) {
+                break 'capture StopReason::Stopped;
+            }
         }
     };
     Ok(Summary {
@@ -509,5 +567,6 @@ pub(crate) fn capture<S: ByteStream>(
         lost,
         stop,
         span_us: clock.elapsed_us,
+        rx_queue_bytes: exchange.rx_queue_bytes,
     })
 }

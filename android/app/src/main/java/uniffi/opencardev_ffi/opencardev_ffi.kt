@@ -674,6 +674,10 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_opencardev_ffi_checksum_func_adapter_busy_line(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_adapter_chip_text(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_auto_search_notice(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_core_version(
@@ -718,6 +722,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_monitor_log_format_label(
     ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_monitor_lost_notice(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_monitor_progress_line(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_normalise_terminal_command(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_parse_can_id_11bit(
@@ -757,6 +765,10 @@ internal object UniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_opencardev_ffi_fn_func_adapter_busy_line(`what`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_adapter_chip_text(`attached`: Byte,`busyWith`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_auto_search_notice(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus, 
@@ -800,6 +812,10 @@ internal object UniffiLib {
     external fun uniffi_opencardev_ffi_fn_func_monitor_log_extension(`format`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_monitor_log_format_label(`format`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_monitor_lost_notice(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_monitor_progress_line(`frames`: Int,`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_normalise_terminal_command(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -944,6 +960,12 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_opencardev_ffi_checksum_func_adapter_busy_line() and 0xFFFF) != 12129) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_adapter_chip_text() and 0xFFFF) != 48117) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_ffi_checksum_func_auto_search_notice() and 0xFFFF) != 51101) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1008,6 +1030,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_log_format_label() and 0xFFFF) != 29121) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_lost_notice() and 0xFFFF) != 19658) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_monitor_progress_line() and 0xFFFF) != 35135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_normalise_terminal_command() and 0xFFFF) != 19100) {
@@ -1213,6 +1241,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
     }
 }
 
@@ -2320,6 +2371,36 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
     }
 }
         /**
+         * Why a button is disabled while `what` holds the adapter. The adapter has one port, so one section
+         * at a time uses it.
+         */ fun `adapterBusyLine`(`what`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_adapter_busy_line(
+    
+        
+        FfiConverterString.lower(`what`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The adapter status shown on every screen: attached or not, and what holds it if something does.
+         */ fun `adapterChipText`(`attached`: kotlin.Boolean, `busyWith`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_adapter_chip_text(
+    
+        
+        FfiConverterBoolean.lower(`attached`),
+        FfiConverterOptionalString.lower(`busyWith`),_status)
+}
+    )
+    }
+    
+
+        /**
          * The first two sentences of the send dialogs that may start the adapter's AUTO search.
          */ fun `autoSearchNotice`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2628,6 +2709,34 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
     
         
         FfiConverterTypeMonitorLogFormat.lower(`format`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The banner shown over a finished capture that lost frames.
+         */ fun `monitorLostNotice`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_monitor_lost_notice(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * The line under a running capture: how many frames so far, and when it stops.
+         */ fun `monitorProgressLine`(`frames`: kotlin.UInt, `settings`: MonitorSettings): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_monitor_progress_line(
+    
+        
+        FfiConverterUInt.lower(`frames`),
+        FfiConverterTypeMonitorSettings.lower(`settings`),_status)
 }
     )
     }

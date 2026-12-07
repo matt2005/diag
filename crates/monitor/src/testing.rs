@@ -232,6 +232,8 @@ pub const FILTER_ALL_29: [u8; 21] = [
 pub const READ_500: [u8; 7] = [0x32, 0x05, 0x08, 0x02, 0x10, 0xF4, 0x03];
 /// Read { id: 2, timeout_ms: 200 }; 200 is the varint C8 01.
 pub const READ_200: [u8; 7] = [0x32, 0x05, 0x08, 0x02, 0x10, 0xC8, 0x01];
+/// Read { id: 2, timeout_ms: 200, max_messages: 32 }; field 3 is the tag 0x18.
+pub const READ_200_BATCH_32: [u8; 9] = [0x32, 0x07, 0x08, 0x02, 0x10, 0xC8, 0x01, 0x18, 0x20];
 pub const DISCONNECT: [u8; 4] = [0x2A, 0x02, 0x08, 0x02];
 pub const CLOSE: [u8; 4] = [0x1A, 0x02, 0x08, 0x01];
 
@@ -244,8 +246,12 @@ pub const ID_4: [u8; 2] = [0x10, 0x04];
 pub const ID_5: [u8; 2] = [0x10, 0x05];
 /// Capabilities { wire_version: 3 }.
 pub const CAPS_WIRE_3: [u8; 4] = [0x4A, 0x02, 0x08, 0x03];
-/// Capabilities { wire_version: 4 }.
-pub const CAPS_WIRE_4: [u8; 4] = [0x4A, 0x02, 0x08, 0x04];
+/// Capabilities { wire_version: 4 }: a revision 4 device that offers no batching.
+pub const CAPS_WIRE_4_SINGLE: [u8; 4] = [0x4A, 0x02, 0x08, 0x04];
+/// Capabilities { wire_version: 4, read_batch_max: 32 }: field 15 is the tag 0x78.
+pub const CAPS_WIRE_4: [u8; 6] = [0x4A, 0x04, 0x08, 0x04, 0x78, 0x20];
+/// Capabilities { wire_version: 5 }: a revision the host does not know.
+pub const CAPS_WIRE_5: [u8; 4] = [0x4A, 0x02, 0x08, 0x05];
 pub const STATUS_CONFLICT: [u8; 2] = [0x08, 0x14];
 pub const STATUS_EMPTY: [u8; 2] = [0x08, 0x10];
 pub const STATUS_OVERFLOW: [u8; 2] = [0x08, 0x12];
@@ -288,6 +294,31 @@ pub fn frame_reply(rx_status: u32, timestamp_us: u32, id: u32, data: &[u8]) -> V
     out
 }
 
+/// A Read response carrying a revision 4 batch: count, then one `RxFrame` per entry of
+/// (rx_status, timestamp_us, id, data), oldest first. The id is written big-endian ahead of the
+/// data, as the firmware does.
+pub fn batch_reply(frames: &[(u32, u32, u32, &[u8])]) -> Vec<u8> {
+    let mut out = vec![0x18];
+    out.extend(varint(u32::try_from(frames.len()).unwrap()));
+    for &(rx_status, timestamp_us, id, data) in frames {
+        let mut frame = Vec::new();
+        if rx_status != 0 {
+            frame.push(0x08);
+            frame.extend(varint(rx_status));
+        }
+        frame.push(0x10);
+        frame.extend(varint(timestamp_us));
+        frame.push(0x1A);
+        frame.extend(varint(u32::try_from(4 + data.len()).unwrap()));
+        frame.extend(id.to_be_bytes());
+        frame.extend(data);
+        out.push(0x62);
+        out.extend(varint(u32::try_from(frame.len()).unwrap()));
+        out.extend(frame);
+    }
+    out
+}
+
 pub fn ok(operation: u8, request: &[u8], reply: &[u8]) -> Step {
     Step::Rpc(operation, request.to_vec(), Reply::Payload(reply.to_vec()))
 }
@@ -318,6 +349,14 @@ pub fn opened_for_capture() -> Vec<Step> {
         ok(9, &FILTER_ALL_11, &ID_3),
         ok(9, &FILTER_ALL_29, &ID_4),
     ]
+}
+
+/// The same as [`opened_for_capture`], for a device that reports `caps` (for example
+/// [`CAPS_WIRE_4`]).
+pub fn opened_for_capture_with(caps: &[u8]) -> Vec<Step> {
+    let mut script = opened_for_capture();
+    script[1] = ok(0, &CAPABILITIES, caps);
+    script
 }
 
 pub fn closing() -> Vec<Step> {

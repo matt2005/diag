@@ -40,6 +40,9 @@ pub struct Summary {
     pub stop: StopReason,
     /// Bus time from the first to the last frame, in microseconds.
     pub span_us: u64,
+    /// The receive buffer the adapter granted the channel, in bytes; 0 when it did not say (a
+    /// revision 3 firmware).
+    pub rx_queue_bytes: u32,
 }
 
 /// The two log files a capture can write.
@@ -82,6 +85,11 @@ pub const FORM_HINT: &str = "Empty fields take their defaults (500000 bit/s, 10 
 
 /// The marker the screen shows where the adapter says frames were lost.
 pub const LOST_LINE: &str = "-- frames were lost here: the adapter's buffer overflowed --";
+
+/// The banner a finished capture shows when frames were lost, so a partial capture is never mistaken for
+/// a complete one. The warning sign is part of the text, so the banner does not rely on colour.
+pub const LOST_NOTICE: &str =
+    "\u{26A0} Frames were lost: the adapter's buffer overflowed, so this capture is not complete.";
 
 /// The same marker in a log, as a comment.
 const LOST_COMMENT: &str = "# frames were lost here: the adapter's buffer overflowed";
@@ -209,6 +217,12 @@ pub fn describe_summary(summary: &Summary) -> String {
             " Frames were lost: the bus is busier than the adapter link kept up with, so this capture is not complete.",
         );
     }
+    if summary.rx_queue_bytes != 0 {
+        text.push_str(&format!(
+            " The adapter's receive buffer for this capture was {} KiB.",
+            summary.rx_queue_bytes / 1024
+        ));
+    }
     text
 }
 
@@ -329,6 +343,7 @@ mod tests {
         let mut f = frame(0x100, false, &[1], 0);
         f.lost_before = true;
         assert_eq!(screen_lines(&f)[0], LOST_LINE);
+        assert!(LOST_NOTICE.starts_with('\u{26A0}') && LOST_NOTICE.contains("not complete"));
         assert_eq!(screen_lines(&f).len(), 2);
         let log = log_lines(&f, LogFormat::Csv);
         assert!(log[0].starts_with("# frames were lost"));
@@ -378,11 +393,18 @@ mod tests {
             lost: false,
             stop: StopReason::TimeLimit,
             span_us: 2_500_000,
+            rx_queue_bytes: 0,
         };
         assert_eq!(
             describe_summary(&summary),
             "12 frames over 2.500000 s of bus time; the time limit was reached."
         );
+        summary.rx_queue_bytes = 65_536;
+        assert!(
+            describe_summary(&summary)
+                .ends_with(" The adapter's receive buffer for this capture was 64 KiB.")
+        );
+        summary.rx_queue_bytes = 0;
         summary.lost = true;
         summary.stop = StopReason::Stopped;
         let text = describe_summary(&summary);

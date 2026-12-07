@@ -14,3 +14,6 @@ COMMIT_MESSAGE*
 # Signing keys never belong in the repository
 *.jks
 *.keystore
+
+# Capture logs pulled from a phone or saved from a run stay local
+logs/

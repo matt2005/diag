@@ -412,6 +412,7 @@ mod tests {
         Request::Read(Read {
             id: 2,
             timeout_ms: 100,
+            max_messages: 0,
         })
     }
 

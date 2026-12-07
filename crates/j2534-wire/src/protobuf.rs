@@ -28,7 +28,8 @@
 //! `NotAllowed`, so this version cannot build or accept a transmit request.
 //!
 //! Responses: [`Response`] decodes status, id, count, message (a received
-//! [`Message`]), text, data, channels, capabilities, millivolts and
+//! [`Message`]), the frames of a batched read ([`RxFrame`]), text, data, channels,
+//! capabilities, millivolts and
 //! repeat_active. `Response.config` is skipped, because only `Ioctl` produces
 //! it.
 
@@ -295,13 +296,17 @@ pub fn encode_connect_request(connect: &Connect) -> Vec<u8> {
     out
 }
 
-/// `Read` in `j2534.proto`: read one message from a channel, waiting on the
-/// device for up to `timeout_ms` (zero answers at once; the device caps it at
-/// 30 s).
+/// `Read` in `j2534.proto`: read from a channel, waiting on the device for up to
+/// `timeout_ms` (zero answers at once; the device caps it at 30 s). With
+/// `max_messages` 0 or 1 the device answers one message; above 1 a revision 4 device
+/// answers up to that many frames already received (`Response::batch`). A revision 3
+/// device ignores the field, so set it only after `Capabilities::read_batch_max`
+/// says the device batches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Read {
     pub id: u32,
     pub timeout_ms: u32,
+    pub max_messages: u32,
 }
 
 /// Filter types the firmware accepts (`FILTER_PASS`, `FILTER_BLOCK`). Flow
@@ -381,6 +386,7 @@ impl Request {
                 let mut body = Vec::new();
                 put_u32(&mut body, 1, read.id);
                 put_u32(&mut body, 2, read.timeout_ms);
+                put_u32(&mut body, 3, read.max_messages);
                 let mut out = Vec::new();
                 put_bytes(&mut out, REQUEST_READ, &body);
                 Ok(out)
@@ -505,6 +511,7 @@ fn decode_read(buf: &[u8]) -> Result<Read, ProtoError> {
         match field {
             1 => out.id = as_u32(value)?,
             2 => out.timeout_ms = as_u32(value)?,
+            3 => out.max_messages = as_u32(value)?,
             _ => {}
         }
     }
@@ -578,6 +585,11 @@ pub struct Capabilities {
     pub full_j2534_compliance: bool,
     pub fast_init_max_data: u32,
     pub repeat_per_channel: u32,
+    /// Most frames one batched `Read` may return (revision 4). 0 or absent: the device
+    /// does not batch.
+    pub read_batch_max: u32,
+    /// The smallest receive ring any channel is granted (revision 4), in bytes.
+    pub rx_queue_min_bytes: u32,
 }
 
 impl Capabilities {
@@ -600,6 +612,8 @@ impl Capabilities {
                 12 => out.full_j2534_compliance = as_bool(value)?,
                 13 => out.fast_init_max_data = as_u32(value)?,
                 14 => out.repeat_per_channel = as_u32(value)?,
+                15 => out.read_batch_max = as_u32(value)?,
+                16 => out.rx_queue_min_bytes = as_u32(value)?,
                 _ => {}
             }
         }
@@ -646,6 +660,65 @@ impl Message {
     }
 }
 
+/// `RxFrame.data` capacity (`j2534.options`): a 4-byte CAN ID and up to 8 data bytes.
+pub const RX_FRAME_DATA_MAX: usize = 12;
+/// `Response.batch` capacity (`j2534.options`).
+pub const BATCH_MAX: usize = 64;
+
+/// One received CAN frame in the compact form a batched `Read` carries (`RxFrame` in
+/// `j2534.proto`, revision 4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RxFrame {
+    pub rx_status: u32,
+    pub timestamp_us: u32,
+    /// The 4-byte big-endian CAN ID, then 0 to 8 data bytes, as `Message::data` has them.
+    pub data: Vec<u8>,
+    /// A bus error indication: the message it stands for has `extra_data_index` 0.
+    pub indication: bool,
+}
+
+impl RxFrame {
+    pub fn decode(buf: &[u8]) -> Result<Self, ProtoError> {
+        let mut out = RxFrame::default();
+        let mut reader = Reader::new(buf);
+        while let Some((field, value)) = reader.next_field()? {
+            match field {
+                1 => out.rx_status = as_u32(value)?,
+                2 => out.timestamp_us = as_u32(value)?,
+                3 => {
+                    let data = as_bytes(value)?;
+                    if data.len() > RX_FRAME_DATA_MAX {
+                        return Err(ProtoError::TooLong);
+                    }
+                    out.data = data.to_vec();
+                }
+                4 => out.indication = as_bool(value)?,
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// The `Message` this frame stands for on a channel of `protocol`, as the contract of
+    /// revision 4 defines it: no handle, no transmit flags, and `extra_data_index` 0 for an
+    /// indication, else the length of the data.
+    pub fn to_message(&self, protocol: u32) -> Message {
+        Message {
+            protocol,
+            handle: 0,
+            rx_status: self.rx_status,
+            tx_flags: 0,
+            timestamp_us: self.timestamp_us,
+            extra_data_index: if self.indication {
+                0
+            } else {
+                u32::try_from(self.data.len()).unwrap_or(u32::MAX)
+            },
+            data: self.data.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Response {
     pub status: u32,
@@ -653,6 +726,11 @@ pub struct Response {
     pub count: u32,
     /// The received message of a `Read`, when the device sent one.
     pub message: Option<Message>,
+    /// The frames of a batched `Read`, oldest first (revision 4). Empty on any other
+    /// answer, where `message` is used.
+    pub batch: Vec<RxFrame>,
+    /// On `Connect`: the receive ring the device granted the channel, in bytes (revision 4).
+    pub rx_queue_bytes: u32,
     pub data: Vec<u8>,
     pub channels: Vec<u32>,
     pub text: String,
@@ -681,6 +759,13 @@ impl Response {
                 9 => out.capabilities = Some(Capabilities::decode(as_bytes(value)?)?),
                 10 => out.millivolts = as_u32(value)?,
                 11 => out.repeat_active = as_bool(value)?,
+                12 => {
+                    if out.batch.len() == BATCH_MAX {
+                        return Err(ProtoError::TooLong);
+                    }
+                    out.batch.push(RxFrame::decode(as_bytes(value)?)?);
+                }
+                13 => out.rx_queue_bytes = as_u32(value)?,
                 _ => {}
             }
         }
@@ -824,6 +909,7 @@ mod tests {
             Request::Read(Read {
                 id: 2,
                 timeout_ms: 100,
+                max_messages: 0,
             }),
             Request::StartFilter(Filter {
                 channel: 2,
@@ -870,6 +956,7 @@ mod tests {
         let read = Request::Read(Read {
             id: 2,
             timeout_ms: 100,
+            max_messages: 0,
         });
         assert_eq!(read.encode().unwrap(), [0x32, 0x04, 0x08, 0x02, 0x10, 0x64]);
         // Request.disconnect = 5: tag 0x2A.
@@ -1092,5 +1179,132 @@ mod tests {
                 0x22, 0x0C, 0x08, 0x01, 0x10, 0x06, 0x20, 0xA0, 0xC2, 0x1E, 0x32, 0x02, 0x06, 0x0E
             ]
         );
+    }
+
+    // ---- revision 4: the batched read -------------------------------------------------
+
+    fn rx_frame(rx_status: u32, timestamp_us: u32, data: &[u8], indication: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_u32(&mut out, 1, rx_status);
+        put_u32(&mut out, 2, timestamp_us);
+        put_bytes(&mut out, 3, data);
+        put_u32(&mut out, 4, u32::from(indication));
+        out
+    }
+
+    /// SIMULATED: `Read.max_messages` is field 3, and zero is left out so a revision 3
+    /// request is byte for byte what it was.
+    #[test]
+    fn read_max_messages_is_field_3_and_zero_is_omitted() {
+        let read = |max_messages| {
+            Request::Read(Read {
+                id: 2,
+                timeout_ms: 100,
+                max_messages,
+            })
+        };
+        assert_eq!(
+            read(0).encode().unwrap(),
+            [0x32, 0x04, 0x08, 0x02, 0x10, 0x64]
+        );
+        assert_eq!(
+            read(32).encode().unwrap(),
+            [0x32, 0x06, 0x08, 0x02, 0x10, 0x64, 0x18, 0x20]
+        );
+        let bytes = read(32).encode().unwrap();
+        assert_eq!(Request::decode(read(32).operation(), &bytes), Ok(read(32)));
+    }
+
+    /// SIMULATED: the new capability fields are read, and a device that has none leaves them 0.
+    #[test]
+    fn capabilities_carry_the_batch_limits() {
+        let mut caps = Vec::new();
+        put_u32(&mut caps, 1, 4);
+        put_u32(&mut caps, 15, 32);
+        put_u32(&mut caps, 16, 8192);
+        let decoded = Capabilities::decode(&caps).unwrap();
+        assert_eq!(
+            (
+                decoded.wire_version,
+                decoded.read_batch_max,
+                decoded.rx_queue_min_bytes
+            ),
+            (4, 32, 8192)
+        );
+        let old = Capabilities::decode(&[0x08, 0x03]).unwrap();
+        assert_eq!((old.read_batch_max, old.rx_queue_min_bytes), (0, 0));
+    }
+
+    /// SIMULATED: a batch decodes in order, with the loss bit, a 29-bit ID and an indication.
+    #[test]
+    fn a_batch_decodes_in_order() {
+        let first = rx_frame(0, 1000, &[0, 0, 7, 0xE8, 1, 2], false);
+        let second = rx_frame(64, 1500, &[0x98, 0xDA, 0xF1, 0x10], false);
+        let third = rx_frame(0x20, 2000, &[0, 0, 0, 0], true);
+        let mut buf = Vec::new();
+        put_u32(&mut buf, 1, 0);
+        put_u32(&mut buf, 3, 3);
+        for frame in [&first, &second, &third] {
+            put_bytes(&mut buf, 12, frame);
+        }
+        put_u32(&mut buf, 13, 65_536);
+        let response = Response::decode(&buf).unwrap();
+        assert_eq!(response.message, None);
+        assert_eq!(response.rx_queue_bytes, 65_536);
+        assert_eq!(response.batch.len(), 3);
+        assert_eq!(response.batch[0].timestamp_us, 1000);
+        assert_eq!(response.batch[1].rx_status, 64);
+        assert!(response.batch[2].indication);
+    }
+
+    /// SIMULATED: the contract's rule for rebuilding a message from a frame.
+    #[test]
+    fn a_frame_becomes_the_message_the_contract_says() {
+        let frame = RxFrame::decode(&rx_frame(64, 1500, &[0, 0, 7, 0xE8, 1, 2], false)).unwrap();
+        assert_eq!(
+            frame.to_message(5),
+            Message {
+                protocol: 5,
+                handle: 0,
+                rx_status: 64,
+                tx_flags: 0,
+                timestamp_us: 1500,
+                extra_data_index: 6,
+                data: vec![0, 0, 7, 0xE8, 1, 2],
+            }
+        );
+        let indication = RxFrame::decode(&rx_frame(0, 5, &[0, 0, 0, 0], true)).unwrap();
+        assert_eq!(indication.to_message(5).extra_data_index, 0);
+    }
+
+    /// SIMULATED: a frame over 12 data bytes, and a batch over 64 frames, are refused as
+    /// nanopb would refuse them.
+    #[test]
+    fn oversize_frames_and_batches_are_refused() {
+        assert_eq!(
+            RxFrame::decode(&rx_frame(0, 0, &[0; RX_FRAME_DATA_MAX + 1], false)),
+            Err(ProtoError::TooLong)
+        );
+        assert!(RxFrame::decode(&rx_frame(0, 0, &[0; RX_FRAME_DATA_MAX], false)).is_ok());
+        let frame = rx_frame(0, 0, &[0, 0, 7, 0xE8], false);
+        let mut buf = Vec::new();
+        for _ in 0..BATCH_MAX {
+            put_bytes(&mut buf, 12, &frame);
+        }
+        assert_eq!(Response::decode(&buf).unwrap().batch.len(), BATCH_MAX);
+        put_bytes(&mut buf, 12, &frame);
+        assert_eq!(Response::decode(&buf), Err(ProtoError::TooLong));
+    }
+
+    /// SIMULATED: every prefix of a batched answer is safe to decode.
+    #[test]
+    fn every_prefix_of_a_batch_is_safe() {
+        let mut buf = Vec::new();
+        put_u32(&mut buf, 3, 2);
+        put_bytes(&mut buf, 12, &rx_frame(64, 9, &[0, 0, 7, 0xE8, 1], false));
+        put_bytes(&mut buf, 12, &rx_frame(0, 10, &[0, 0, 7, 0xE9], false));
+        for end in 0..buf.len() {
+            let _ = Response::decode(&buf[..end]);
+        }
     }
 }

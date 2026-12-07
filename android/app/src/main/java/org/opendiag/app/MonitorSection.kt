@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -31,6 +35,8 @@ import uniffi.opencardev_ffi.describeMonitor
 import uniffi.opencardev_ffi.monitorEvidenceLabel
 import uniffi.opencardev_ffi.monitorLogFormatLabel
 import uniffi.opencardev_ffi.monitorFormHint
+import uniffi.opencardev_ffi.monitorLostNotice
+import uniffi.opencardev_ffi.monitorProgressLine
 import uniffi.opencardev_ffi.parseMonitorSettings
 
 /** How many of the newest lines the screen keeps. The log file has every frame. */
@@ -42,15 +48,28 @@ const val MONITOR_ADAPTER_LABEL = "OpenDIAG adapter over USB"
 /** How often a running capture refreshes the screen, in milliseconds. */
 const val MONITOR_REFRESH_MS = 250L
 
+/** What a running capture shows: the newest lines and how many frames it has seen. */
+data class MonitorSnapshot(val lines: List<String>, val frames: Int)
+
 /** One CAN capture, kept apart from the scan, the adapter test and the other sections. */
 sealed interface MonitorUiState {
     data object Idle : MonitorUiState
 
-    /** [lines] are the newest screen lines so far, already worded in Rust. */
-    data class Running(val lines: List<String> = emptyList(), val stopping: Boolean = false) : MonitorUiState
+    /** [lines] are the newest screen lines so far, already worded in Rust; [frames] counts the frames seen. */
+    data class Running(
+        val settings: MonitorSettings,
+        val lines: List<String> = emptyList(),
+        val frames: Int = 0,
+        val stopping: Boolean = false,
+    ) : MonitorUiState
 
     /** [summary] is Rust's closing line; [logPath] is where the log was written, if it was. */
-    data class Done(val lines: List<String>, val summary: String, val logPath: String?) : MonitorUiState
+    data class Done(
+        val lines: List<String>,
+        val summary: String,
+        val logPath: String?,
+        val lost: Boolean = false,
+    ) : MonitorUiState
 
     /** The capture did not complete: no adapter, or the adapter failed. Text is already mapped for display. */
     data class NotRun(val message: String) : MonitorUiState
@@ -63,11 +82,13 @@ sealed interface MonitorUiState {
  */
 class MonitorSession(
     private val logFile: File?,
-    private val publish: (List<String>) -> Unit,
+    private val publish: (MonitorSnapshot) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
 ) : MonitorListener {
     @Volatile
     private var stopRequested = false
+    @Volatile
+    private var frames = 0
     private val lines = ArrayDeque<String>()
     private var writer: BufferedWriter? = null
     private var lastPublished = 0L
@@ -101,10 +122,15 @@ class MonitorSession(
             lines.addLast(line)
             if (lines.size > MONITOR_SCREEN_LINES) lines.removeFirst()
         }
+    }
+
+    /** Rust reports the frame count after each frame, so the screen is refreshed here, with the count. */
+    override fun progress(frames: UInt) {
+        this.frames = frames.toInt()
         val time = now()
         if (time - lastPublished >= MONITOR_REFRESH_MS) {
             lastPublished = time
-            publish(snapshot())
+            publish(MonitorSnapshot(snapshot(), this.frames))
         }
     }
 
@@ -145,7 +171,7 @@ fun runMonitor(
     try {
         return scanCall({ MonitorUiState.NotRun(it) }) {
             val outcome = canMonitor(pipe, settings, evidence, format, MONITOR_ADAPTER_LABEL, session)
-            MonitorUiState.Done(session.snapshot(), outcome.summary, session.logPath)
+            MonitorUiState.Done(session.snapshot(), outcome.summary, session.logPath, outcome.lost)
         }
     } finally {
         session.close()
@@ -162,7 +188,6 @@ fun MonitorSection(
     state: MonitorUiState,
     enabled: Boolean,
     onStart: (MonitorSettings, MonitorEvidence, MonitorLogFormat) -> Unit,
-    onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var bitrateText by remember { mutableStateOf("") }
@@ -178,51 +203,42 @@ fun MonitorSection(
     val refusal = settings.errorOrNull()
     val running = state is MonitorUiState.Running
 
-    Column(modifier = modifier) {
-        Text("CAN monitor", style = MaterialTheme.typography.titleMedium)
-        Text(monitorFormHint(), modifier = Modifier.padding(top = 4.dp))
+    Section("CAN monitor", modifier, AdapterUse.CAN_MONITOR) {
+        Text(monitorFormHint())
         IdField("Bit rate (empty: default)", bitrateText, null) { bitrateText = it }
         IdField("Seconds (empty: default)", secondsText, null) { secondsText = it }
         IdField("Frames (empty: default)", framesText, null) { framesText = it }
-        refusal?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
-        Text("This capture is", modifier = Modifier.padding(top = 8.dp))
+        refusal?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text("This capture is")
         for (choice in MonitorEvidence.entries) {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = evidence == choice, onClick = { evidence = choice })
-                Text(monitorEvidenceLabel(choice), modifier = Modifier.padding(top = 12.dp))
+                Text(monitorEvidenceLabel(choice))
             }
         }
-        Text("Log format", modifier = Modifier.padding(top = 8.dp))
+        Text("Log format")
         for (choice in MonitorLogFormat.entries) {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = format == choice, onClick = { format = choice })
-                Text(monitorLogFormatLabel(choice), modifier = Modifier.padding(top = 12.dp))
+                Text(monitorLogFormatLabel(choice))
             }
         }
         Button(
             onClick = { confirming = true },
             enabled = enabled && settings.valueOrNull() != null && !running,
-            modifier = Modifier.padding(top = 8.dp),
         ) { Text("Start capture") }
-        if (running) {
-            Button(
-                onClick = onStop,
-                enabled = (state as? MonitorUiState.Running)?.stopping == false,
-                modifier = Modifier.padding(top = 8.dp),
-            ) { Text("Stop capture") }
-        }
         Text(
             "Listen-only: the adapter receives frames and never transmits. You confirm before it starts.",
-            modifier = Modifier.padding(top = 8.dp),
         )
         when (state) {
             MonitorUiState.Idle -> Unit
             is MonitorUiState.Running -> ResultBox("CAN monitor") {
-                Text(if (state.stopping) "Stopping..." else "Listening...")
                 MonitorLines(state.lines)
             }
             is MonitorUiState.NotRun -> ResultMessage("CAN monitor did not complete", state.message)
             is MonitorUiState.Done -> ResultBox("CAN monitor") {
+                // Rust words the banner; a capture that lost frames is never shown as a complete one.
+                if (state.lost) Text(monitorLostNotice(), color = MaterialTheme.colorScheme.error)
                 Text(state.summary)
                 state.logPath?.let { Text("Log: $it") }
                 MonitorLines(state.lines)
@@ -248,6 +264,26 @@ private fun MonitorLines(lines: List<String>) {
         lines.joinToString("\n"),
         fontFamily = FontFamily.Monospace,
         style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(top = 8.dp),
     )
+}
+
+/**
+ * The bar that stays on screen, whichever screen is open, while a capture runs: Rust's progress
+ * line and the Stop button. Stop asks the capture to end at its next frame or quiet read.
+ */
+@Composable
+fun MonitorRunBar(state: MonitorUiState.Running, onStop: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier.fillMaxWidth(), tonalElevation = 3.dp) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SECTION_GAP),
+        ) {
+            Text(
+                if (state.stopping) "Stopping..." else monitorProgressLine(state.frames.toUInt(), state.settings),
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = onStop, enabled = !state.stopping) { Text("Stop capture") }
+        }
+    }
 }

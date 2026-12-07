@@ -64,19 +64,16 @@ fun J2534Section(
     val timeoutMs = timeout.valueOrNull()
     val valid = requestId != null && responseId != null && timeoutMs != null
 
-    Column(modifier = modifier) {
-        Text("J2534 read", style = MaterialTheme.typography.titleMedium)
+    Section("J2534 read", modifier, AdapterUse.J2534_READ) {
         IdField("Request ID (11-bit hex)", requestText, request.errorOrNull()) { requestText = it }
         IdField("Reply ID (11-bit hex)", responseText, response.errorOrNull()) { responseText = it }
         IdField("Timeout (ms)", timeoutText, timeout.errorOrNull()) { timeoutText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != J2534UiState.Running,
-            modifier = Modifier.padding(top = 8.dp),
         ) { Text("Read messages") }
         Text(
             "Listen-only, read-only: switches the adapter to J2534 mode and reads CAN messages. You confirm before it starts.",
-            modifier = Modifier.padding(top = 8.dp),
         )
         when (state) {
             J2534UiState.Idle -> Unit

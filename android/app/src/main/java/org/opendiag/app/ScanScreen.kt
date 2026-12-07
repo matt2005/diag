@@ -42,11 +42,11 @@ fun ScanScreen(
     onRunUsb: (() -> Unit)? = null,
     usbEnabled: Boolean = true,
 ) {
-    Column(modifier = modifier) {
+    Section(null, modifier, AdapterUse.SCAN) {
         Button(onClick = onRun, enabled = state != ScanUiState.Running) { Text(runLabel) }
         if (onRunUsb != null) {
             Button(onClick = onRunUsb, enabled = usbEnabled && state != ScanUiState.Running) { Text("Scan over USB") }
-            Text(USB_READ_ONLY_NOTICE, modifier = Modifier.padding(top = 8.dp))
+            Text(USB_READ_ONLY_NOTICE)
         }
         when (state) {
             ScanUiState.Idle -> ResultMessage("Scan", "No scan has run.")
@@ -98,11 +98,10 @@ fun AdapterTestSection(
     onTest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier) {
+    Section(null, modifier, AdapterUse.ADAPTER_TEST) {
         Button(onClick = onTest, enabled = enabled && state != AdapterUiState.Running) { Text("Test adapter") }
         Text(
             "Reads the adapter's version and settings only. Nothing is sent on the bus.",
-            modifier = Modifier.padding(top = 8.dp),
         )
         when (state) {
             AdapterUiState.Idle -> Unit

@@ -39,7 +39,7 @@ After the reflash, with authorization:
 
 ## CAN monitor steps (need firmware with the listen-only Connect)
 
-The `opendiag-firmware` source in this workspace has it (wire 3, `J2534_CONNECT_LISTEN_ONLY`); which build your adapter runs is not recorded here, so check it. The capture checks the wire revision itself and refuses another before connecting anything, and a firmware that rejects the listen-only bit fails at Connect and is closed again. Bench first, with no vehicle:
+The `opendiag-firmware` source in this workspace has it (wire 3 or 4, `J2534_CONNECT_LISTEN_ONLY`); which build your adapter runs is not recorded here, so check it. The capture checks the wire revision itself and refuses another before connecting anything, and a firmware that rejects the listen-only bit fails at Connect and is closed again. Bench first, with no vehicle:
 
 1. Open **CAN monitor**, leave the fields empty, choose **bench** and **candump**, press **Start capture** and confirm. With a CAN source on the adapter's pins, frames should appear; press **Stop capture** and confirm the summary says it was stopped by the user. Record the frame count and the lost-frames line, if any.
 2. Open the log file named under the result (`Android/data/org.opendiag.app/files/`) and check its header says `evidence: bench`, and that it opens in can-utils or SavvyCAN.

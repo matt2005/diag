@@ -687,6 +687,9 @@ internal interface UniffiCallbackInterfaceMonitorListenerMethod1 : com.sun.jna.C
     fun callback(`uniffiHandle`: Long,`line`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceMonitorListenerMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`frames`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceMonitorListenerMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "write", "read", "takeDroppedBytes")
@@ -714,27 +717,30 @@ internal open class UniffiVTableCallbackInterfaceBytePipe(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "screenLine", "logLine", "keepGoing")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "screenLine", "logLine", "progress", "keepGoing")
 internal open class UniffiVTableCallbackInterfaceMonitorListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `screenLine`: UniffiCallbackInterfaceMonitorListenerMethod0? = null,
     @JvmField internal var `logLine`: UniffiCallbackInterfaceMonitorListenerMethod1? = null,
-    @JvmField internal var `keepGoing`: UniffiCallbackInterfaceMonitorListenerMethod2? = null,
+    @JvmField internal var `progress`: UniffiCallbackInterfaceMonitorListenerMethod2? = null,
+    @JvmField internal var `keepGoing`: UniffiCallbackInterfaceMonitorListenerMethod3? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `screenLine`: UniffiCallbackInterfaceMonitorListenerMethod0? = null,
         `logLine`: UniffiCallbackInterfaceMonitorListenerMethod1? = null,
-        `keepGoing`: UniffiCallbackInterfaceMonitorListenerMethod2? = null,
-    ): UniffiVTableCallbackInterfaceMonitorListener(`uniffiFree`,`uniffiClone`,`screenLine`,`logLine`,`keepGoing`,), Structure.ByValue
+        `progress`: UniffiCallbackInterfaceMonitorListenerMethod2? = null,
+        `keepGoing`: UniffiCallbackInterfaceMonitorListenerMethod3? = null,
+    ): UniffiVTableCallbackInterfaceMonitorListener(`uniffiFree`,`uniffiClone`,`screenLine`,`logLine`,`progress`,`keepGoing`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceMonitorListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `screenLine` = other.`screenLine`
         `logLine` = other.`logLine`
+        `progress` = other.`progress`
         `keepGoing` = other.`keepGoing`
     }
 
@@ -800,6 +806,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_method_monitorlistener_log_line(
     ): Int
+    external fun uniffi_opencardev_android_checksum_method_monitorlistener_progress(
+    ): Int
     external fun uniffi_opencardev_android_checksum_method_monitorlistener_keep_going(
     ): Int
     external fun ffi_opencardev_android_uniffi_contract_version(
@@ -846,6 +854,8 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_method_monitorlistener_screen_line(`ptr`: Long,`line`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_opencardev_android_fn_method_monitorlistener_log_line(`ptr`: Long,`line`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_opencardev_android_fn_method_monitorlistener_progress(`ptr`: Long,`frames`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_opencardev_android_fn_method_monitorlistener_keep_going(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
@@ -1048,7 +1058,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_method_monitorlistener_log_line() and 0xFFFF) != 18947) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_method_monitorlistener_keep_going() and 0xFFFF) != 13993) {
+    if ((lib.uniffi_opencardev_android_checksum_method_monitorlistener_progress() and 0xFFFF) != 20497) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_method_monitorlistener_keep_going() and 0xFFFF) != 1159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1935,6 +1948,11 @@ public interface MonitorListener {
     fun `logLine`(`line`: kotlin.String)
     
     /**
+     * The number of frames shown so far, after each frame. It counts frames, not the loss markers.
+     */
+    fun `progress`(`frames`: kotlin.UInt)
+    
+    /**
      * Asked after every frame and every read that returned nothing. `false` stops the capture.
      */
     fun `keepGoing`(): kotlin.Boolean
@@ -2081,6 +2099,22 @@ open class MonitorListenerImpl: Disposable, AutoCloseable, MonitorListener
 
     
     /**
+     * The number of frames shown so far, after each frame. It counts frames, not the loss markers.
+     */override fun `progress`(`frames`: kotlin.UInt)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_monitorlistener_progress(
+        it,
+        
+        FfiConverterUInt.lower(`frames`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Asked after every frame and every read that returned nothing. `false` stops the capture.
      */override fun `keepGoing`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -2137,7 +2171,19 @@ internal object uniffiCallbackInterfaceMonitorListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `keepGoing`: UniffiCallbackInterfaceMonitorListenerMethod2 {
+    internal object `progress`: UniffiCallbackInterfaceMonitorListenerMethod2 {
+        override fun callback(`uniffiHandle`: Long,`frames`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeMonitorListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`progress`(
+                    FfiConverterUInt.lift(`frames`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `keepGoing`: UniffiCallbackInterfaceMonitorListenerMethod3 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeMonitorListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2166,6 +2212,7 @@ internal object uniffiCallbackInterfaceMonitorListener {
         uniffiClone,
         `screenLine`,
         `logLine`,
+        `progress`,
         `keepGoing`,
     )
 

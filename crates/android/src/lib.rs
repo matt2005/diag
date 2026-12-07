@@ -370,6 +370,9 @@ pub trait MonitorListener: Send + Sync {
     /// One line for the log file, in the format chosen for the capture.
     fn log_line(&self, line: String);
 
+    /// The number of frames shown so far, after each frame. It counts frames, not the loss markers.
+    fn progress(&self, frames: u32);
+
     /// Asked after every frame and every read that returned nothing. `false` stops the capture.
     fn keep_going(&self) -> bool;
 }
@@ -418,9 +421,12 @@ pub fn can_monitor(
         &j2534::SESSION_OPEN,
         &capture,
         &j2534::Timing::default(),
-        &mut |line| listener.screen_line(line.to_owned()),
-        &mut |line| listener.log_line(line.to_owned()),
-        &mut || listener.keep_going(),
+        opencardev_monitor::CaptureCallbacks {
+            screen: &mut |line| listener.screen_line(line.to_owned()),
+            log: &mut |line| listener.log_line(line.to_owned()),
+            keep_going: &mut || listener.keep_going(),
+            frames: &mut |frames| listener.progress(frames),
+        },
     )?;
     Ok(MonitorOutcome {
         frames: summary.frames,

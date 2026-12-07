@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use opencardev_core::CoreError;
 use opencardev_j2534_wire::operation::status;
-use opencardev_monitor::{Capture, Summary, run_capture};
+use opencardev_monitor::{Capture, CaptureCallbacks, Summary, run_capture};
 pub use opencardev_monitor::{MAX_READ_TIMEOUT_MS, Timing};
 
 use crate::elm327::PipeStream;
@@ -83,19 +83,10 @@ pub fn capture(
     busy: &AtomicBool,
     capture: &Capture<'_>,
     timing: &Timing,
-    screen: &mut dyn FnMut(&str),
-    log: &mut dyn FnMut(&str),
-    keep_going: &mut dyn FnMut() -> bool,
+    callbacks: CaptureCallbacks<'_>,
 ) -> Result<Summary, CoreError> {
     let _guard = SessionGuard::acquire(busy)?;
-    run_capture(
-        PipeStream::new(pipe),
-        capture,
-        timing,
-        screen,
-        log,
-        keep_going,
-    )
+    run_capture(PipeStream::new(pipe), capture, timing, callbacks)
 }
 
 #[cfg(test)]
@@ -235,9 +226,12 @@ mod tests {
             &busy,
             &settings,
             &timing(),
-            &mut |_| {},
-            &mut |_| {},
-            &mut || true,
+            CaptureCallbacks {
+                screen: &mut |_| {},
+                log: &mut |_| {},
+                keep_going: &mut || true,
+                frames: &mut |_| {},
+            },
         );
         assert!(matches!(result, Err(CoreError::Adapter { code: 14, .. })));
         assert!(device.events().is_empty());
@@ -302,7 +296,7 @@ mod tests {
         let device = Device::new(
             vec![
                 switch(),
-                ok(0, &CAPABILITIES, &opencardev_monitor::testing::CAPS_WIRE_4),
+                ok(0, &CAPABILITIES, &opencardev_monitor::testing::CAPS_WIRE_5),
             ],
             8,
         );
@@ -319,6 +313,7 @@ mod tests {
     struct Listener {
         screen: std::sync::Mutex<Vec<String>>,
         log: std::sync::Mutex<Vec<String>>,
+        progress: std::sync::Mutex<Vec<u32>>,
     }
 
     impl crate::MonitorListener for Listener {
@@ -328,6 +323,10 @@ mod tests {
 
         fn log_line(&self, line: String) {
             self.log.lock().unwrap().push(line);
+        }
+
+        fn progress(&self, frames: u32) {
+            self.progress.lock().unwrap().push(frames);
         }
 
         fn keep_going(&self) -> bool {
@@ -352,6 +351,7 @@ mod tests {
         let listener = Arc::new(Listener {
             screen: Default::default(),
             log: Default::default(),
+            progress: Default::default(),
         });
         let outcome = crate::can_monitor(
             pipe(&device),
@@ -372,6 +372,8 @@ mod tests {
         assert!(outcome.summary.starts_with("1 frames over"));
         let screen = listener.screen.lock().unwrap().clone();
         assert_eq!(screen[0], "  0.000000  7E8       [2]  41 0C");
+        // One frame shown, so one progress report of 1.
+        assert_eq!(*listener.progress.lock().unwrap(), vec![1]);
         let log = listener.log.lock().unwrap().clone();
         assert!(log.contains(&"# adapter: USB adapter".to_owned()));
         assert!(log.contains(&"# evidence: bench".to_owned()));
@@ -392,6 +394,7 @@ mod tests {
         let listener = Arc::new(Listener {
             screen: Default::default(),
             log: Default::default(),
+            progress: Default::default(),
         });
         let result = crate::can_monitor(
             pipe(&device),

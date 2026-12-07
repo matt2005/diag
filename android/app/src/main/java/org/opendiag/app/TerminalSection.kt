@@ -74,8 +74,7 @@ fun TerminalSection(
     val refusal = terminalRefusal(commandText)
     val showRefusal = refusal != null && commandText.isNotEmpty()
 
-    Column(modifier = modifier) {
-        Text("Terminal", style = MaterialTheme.typography.titleMedium)
+    Section("Terminal", modifier, AdapterUse.TERMINAL) {
         OutlinedTextField(
             value = commandText,
             onValueChange = { commandText = it },
@@ -88,9 +87,8 @@ fun TerminalSection(
         Button(
             onClick = { pending = normaliseTerminalCommand(commandText) },
             enabled = enabled && refusal == null && !state.running,
-            modifier = Modifier.padding(top = 8.dp),
         ) { Text("Send") }
-        Text(terminalNotice(), modifier = Modifier.padding(top = 8.dp))
+        Text(terminalNotice())
         when {
             state.running -> ResultMessage("Terminal", "Sending...")
             state.notRun != null -> ResultMessage("Terminal did not complete", state.notRun)

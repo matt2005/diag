@@ -12,10 +12,10 @@ use opencardev_j2534_wire::session::{Transport, TransportError};
 use crate::config::{Evidence, MonitorConfig};
 use crate::format::{LogFormat, MonitorFrame, StopReason};
 use crate::session::{
-    CONNECT_LISTEN_ONLY, Exchange, Ids, ReadMessage, Sink, Timing, WIRE_REVISION, check_allowed,
-    connect_request, monitor, pass_all, pass_filter, read_messages,
+    ACCEPTED_WIRE_REVISIONS, CONNECT_LISTEN_ONLY, Exchange, Ids, ReadMessage, Sink, Timing,
+    check_allowed, connect_request, monitor, pass_all, pass_filter, read_messages,
 };
-use crate::sink::{Capture, run_capture};
+use crate::sink::{Capture, CaptureCallbacks, run_capture};
 use crate::stream::StreamTransport;
 use crate::testing::*;
 
@@ -152,6 +152,7 @@ fn requests_outside_the_read_only_set_are_refused() {
         Request::Read(Read {
             id: 2,
             timeout_ms: 0,
+            max_messages: 0,
         }),
         pass_filter(2, 0x7E8),
         pass_all(2, 0),
@@ -404,7 +405,7 @@ fn two_frames_in_one_chunk_are_cut_apart() {
 #[test]
 fn a_firmware_at_another_wire_revision_gets_no_open_and_no_connect() {
     for script in [
-        vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_4)],
+        vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_5)],
         // A reply with status OK and no capabilities at all fails closed too.
         vec![switch(), ok(0, &CAPABILITIES, &[])],
     ] {
@@ -422,7 +423,7 @@ fn a_firmware_at_another_wire_revision_gets_no_open_and_no_connect() {
             ]
         );
         // The read has the same gate.
-        let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_4)], 8);
+        let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_5)], 8);
         assert!(matches!(
             read_ok(&device),
             Err(CoreError::Unsupported { .. })
@@ -432,11 +433,24 @@ fn a_firmware_at_another_wire_revision_gets_no_open_and_no_connect() {
 }
 
 #[test]
-fn the_pinned_revision_is_the_one_the_transports_profile_is_for() {
+fn the_accepted_revisions_are_the_ones_the_transports_profile_is_for() {
     assert_eq!(
-        WIRE_REVISION,
-        opencardev_transports::opendiag_fw::PROFILE_WIRE_REVISION
+        ACCEPTED_WIRE_REVISIONS,
+        opencardev_transports::opendiag_fw::PROFILE_WIRE_REVISIONS
     );
+}
+
+#[test]
+fn no_revision_outside_the_accepted_set_passes_the_gate() {
+    for revision in [0u8, 1, 2, 5, 6, 100] {
+        let caps = [0x4A, 0x02, 0x08, revision];
+        let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &caps)], 8);
+        assert!(
+            matches!(read_ok(&device), Err(CoreError::Unsupported { .. })),
+            "revision {revision}"
+        );
+        assert_eq!(device.events().len(), 3, "revision {revision}");
+    }
 }
 
 // ---- the capture ------------------------------------------------------------------------
@@ -741,17 +755,23 @@ fn run_capture_writes_the_header_first_each_frame_and_the_summary_last() {
         evidence: Evidence::Bench,
         format: LogFormat::Candump,
     };
+    let mut counts = Vec::new();
     let (mut screen, mut log) = (Vec::new(), Vec::new());
     let summary = run_capture(
         DeviceStream(device),
         &capture,
         &timing(),
-        &mut |line| screen.push(line.to_owned()),
-        &mut |line| log.push(line.to_owned()),
-        &mut || true,
+        CaptureCallbacks {
+            screen: &mut |line| screen.push(line.to_owned()),
+            log: &mut |line| log.push(line.to_owned()),
+            keep_going: &mut || true,
+            frames: &mut |count| counts.push(count),
+        },
     )
     .expect("capture");
     assert_eq!(summary.frames, 2);
+    // The count is reported after each frame, and not for the closing summary line.
+    assert_eq!(counts, [1, 2]);
     assert_eq!(
         screen,
         [
@@ -772,7 +792,7 @@ fn run_capture_writes_the_header_first_each_frame_and_the_summary_last() {
 
 #[test]
 fn run_capture_records_a_failure_in_the_log_and_returns_it() {
-    let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_4)], 8);
+    let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_5)], 8);
     let capture = Capture {
         program: "0.1.1",
         adapter: "COM5",
@@ -785,9 +805,12 @@ fn run_capture_records_a_failure_in_the_log_and_returns_it() {
         DeviceStream(device),
         &capture,
         &timing(),
-        &mut |_| {},
-        &mut |line| log.push(line.to_owned()),
-        &mut || true,
+        CaptureCallbacks {
+            screen: &mut |_| {},
+            log: &mut |line| log.push(line.to_owned()),
+            keep_going: &mut || true,
+            frames: &mut |_| {},
+        },
     );
     assert!(matches!(result, Err(CoreError::Unsupported { .. })));
     assert!(
@@ -825,4 +848,314 @@ fn an_adapter_that_does_not_identify_as_an_elm327_gets_nothing_but_the_ati() {
                 .all(|event| *event == Event::Text(IDENTIFY.to_owned()))
         );
     }
+}
+
+// ---- the batched capture (wire revision 4) ----------------------------------------------
+
+fn batch_read_step(reply: Reply) -> Step {
+    Step::Rpc(5, READ_200_BATCH_32.to_vec(), reply)
+}
+
+fn empty_batch_read() -> Step {
+    batch_read_step(Reply::Payload(STATUS_EMPTY.to_vec()))
+}
+
+/// Runs a capture against a revision 4 device with `reads` scripted.
+fn run_batched(
+    reads: Vec<Step>,
+    frame_limit: u32,
+    sink: &mut Collect,
+) -> (Arc<Device>, Result<crate::format::Summary, CoreError>) {
+    let mut script = opened_for_capture_with(&CAPS_WIRE_4);
+    script.extend(reads);
+    script.extend(closing());
+    let device = Device::new(script, 16);
+    let result = monitor(
+        DeviceStream(device.clone()),
+        &config(frame_limit),
+        &timing(),
+        sink,
+    );
+    (device, result)
+}
+
+/// A sink that stops at the first idle read, which the scripts end with.
+fn idle_stop() -> Collect {
+    Collect {
+        stop_after_idles: Some(1),
+        ..Collect::default()
+    }
+}
+
+/// SIMULATED. A revision 4 device that offers batching is asked for 32 frames, and the frames of
+/// the answer reach the sink in order, with the time followed across the adapter's clock wrap.
+#[test]
+fn a_batch_is_delivered_in_order() {
+    let mut sink = idle_stop();
+    let (_, result) = run_batched(
+        vec![
+            batch_read_step(Reply::Payload(batch_reply(&[
+                (0, 0xFFFF_FFF0, 0x7E8, &[0x41, 0x0C]),
+                (0, 0x10, 0x7E0, &[]),
+                (0x100, 116, 0x18DB_33F1, &[1, 2, 3]),
+            ]))),
+            empty_batch_read(),
+        ],
+        100,
+        &mut sink,
+    );
+    let summary = result.expect("capture");
+    let seen: Vec<(u32, bool, u64)> = sink
+        .frames
+        .iter()
+        .map(|f| (f.id, f.extended, f.elapsed_us))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (0x7E8, false, 0),
+            (0x7E0, false, 32),
+            (0x18DB_33F1, true, 132)
+        ]
+    );
+    assert_eq!(sink.frames[2].data, [1, 2, 3]);
+    assert_eq!(
+        (summary.frames, summary.lost, summary.stop),
+        (3, false, StopReason::Stopped)
+    );
+}
+
+/// SIMULATED. The loss marker stays on the frame that carries the overflow bit, in the middle of
+/// a batch, and the capture is reported as incomplete.
+#[test]
+fn the_loss_marker_stays_on_the_frame_that_carries_it() {
+    let mut sink = idle_stop();
+    let (_, result) = run_batched(
+        vec![
+            batch_read_step(Reply::Payload(batch_reply(&[
+                (0, 10, 0x100, &[1]),
+                (64, 20, 0x101, &[2]),
+                (0, 30, 0x102, &[3]),
+            ]))),
+            empty_batch_read(),
+        ],
+        100,
+        &mut sink,
+    );
+    let summary = result.expect("capture");
+    let marks: Vec<bool> = sink.frames.iter().map(|f| f.lost_before).collect();
+    assert_eq!(marks, [false, true, false]);
+    assert!(summary.lost);
+}
+
+/// SIMULATED. An overflow answered on an empty ring marks the first frame of the next batch.
+#[test]
+fn an_overflow_answer_marks_the_first_frame_of_the_next_batch() {
+    let mut sink = idle_stop();
+    let (_, result) = run_batched(
+        vec![
+            batch_read_step(Reply::Payload(STATUS_OVERFLOW.to_vec())),
+            batch_read_step(Reply::Payload(batch_reply(&[
+                (0, 10, 0x100, &[1]),
+                (0, 20, 0x101, &[2]),
+            ]))),
+            empty_batch_read(),
+        ],
+        100,
+        &mut sink,
+    );
+    assert!(result.expect("capture").lost);
+    let marks: Vec<bool> = sink.frames.iter().map(|f| f.lost_before).collect();
+    assert_eq!(marks, [true, false]);
+}
+
+/// SIMULATED. The frame limit ends the capture in the middle of a batch: the frames after it are
+/// not delivered and not counted.
+#[test]
+fn the_frame_limit_stops_in_the_middle_of_a_batch() {
+    let mut sink = Collect::default();
+    let (device, result) = run_batched(
+        vec![batch_read_step(Reply::Payload(batch_reply(&[
+            (0, 10, 0x100, &[1]),
+            (0, 20, 0x101, &[2]),
+            (0, 30, 0x102, &[3]),
+        ])))],
+        2,
+        &mut sink,
+    );
+    let summary = result.expect("capture");
+    assert_eq!((summary.frames, summary.stop), (2, StopReason::FrameLimit));
+    let ids: Vec<u32> = sink.frames.iter().map(|f| f.id).collect();
+    assert_eq!(ids, [0x100, 0x101]);
+    // One read, then the close.
+    let events = device.events();
+    assert_eq!(
+        events[events.len() - 2..],
+        [rpc(4, &DISCONNECT), rpc(2, &CLOSE)]
+    );
+}
+
+/// SIMULATED. A sink that stops after a frame ends the capture in the middle of a batch.
+#[test]
+fn a_stop_request_ends_the_capture_in_the_middle_of_a_batch() {
+    let mut sink = Collect {
+        stop_after_frames: Some(1),
+        ..Collect::default()
+    };
+    let (_, result) = run_batched(
+        vec![batch_read_step(Reply::Payload(batch_reply(&[
+            (0, 10, 0x100, &[1]),
+            (0, 20, 0x101, &[2]),
+        ])))],
+        100,
+        &mut sink,
+    );
+    let summary = result.expect("capture");
+    assert_eq!((summary.frames, summary.stop), (1, StopReason::Stopped));
+    assert_eq!(sink.frames.len(), 1);
+}
+
+/// SIMULATED. A batched request may be answered in the single-message form, for a message the
+/// compact frame cannot carry; it is handled like any other frame.
+#[test]
+fn a_single_message_answer_to_a_batched_read_is_accepted() {
+    let mut sink = idle_stop();
+    let (_, result) = run_batched(
+        vec![
+            batch_read_step(Reply::Payload(frame_reply(0, 10, 0x100, &[1]))),
+            empty_batch_read(),
+        ],
+        100,
+        &mut sink,
+    );
+    assert_eq!(result.expect("capture").frames, 1);
+    assert_eq!(sink.frames[0].id, 0x100);
+}
+
+/// SIMULATED. A frame with no data at all (an indication) in a batch is not a frame.
+#[test]
+fn an_indication_in_a_batch_is_not_a_frame() {
+    let mut sink = idle_stop();
+    // count 1, then an RxFrame of timestamp 5 and empty data (tag 0x1A, length 0).
+    let indication = vec![0x18, 0x01, 0x62, 0x04, 0x10, 0x05, 0x1A, 0x00];
+    let (_, result) = run_batched(
+        vec![
+            batch_read_step(Reply::Payload(indication)),
+            empty_batch_read(),
+        ],
+        100,
+        &mut sink,
+    );
+    assert_eq!(result.expect("capture").frames, 0);
+}
+
+/// SIMULATED. A device that answers with more frames than were asked for is refused, and so is a
+/// batch answering a read that asked for one message.
+#[test]
+fn a_batch_longer_than_asked_is_a_protocol_error() {
+    let frames: Vec<(u32, u32, u32, &[u8])> = (0..33).map(|i| (0, i, 0x100, &[1u8][..])).collect();
+    let mut sink = Collect::default();
+    let (device, result) = run_batched(
+        vec![batch_read_step(Reply::Payload(batch_reply(&frames)))],
+        100,
+        &mut sink,
+    );
+    assert!(matches!(result, Err(CoreError::Protocol { .. })));
+    assert!(sink.frames.is_empty());
+    // The close still runs.
+    assert!(device.events().contains(&rpc(2, &CLOSE)));
+
+    // At revision 3 the read asks for one message, so a batch is not in the contract.
+    let device = Device::new(
+        capture_script(vec![read_step(Reply::Payload(batch_reply(&[(
+            0,
+            1,
+            0x100,
+            &[1],
+        )])))]),
+        16,
+    );
+    let mut sink = Collect::default();
+    let result = monitor(DeviceStream(device), &config(5), &timing(), &mut sink);
+    assert!(matches!(result, Err(CoreError::Protocol { .. })));
+}
+
+/// SIMULATED. A revision 4 device that does not offer batching, and a revision 3 device, are read
+/// one message at a time, with no `max_messages` on the wire.
+#[test]
+fn without_a_batch_offer_the_read_is_the_single_message_read() {
+    for caps in [CAPS_WIRE_4_SINGLE.as_slice(), CAPS_WIRE_3.as_slice()] {
+        let mut script = opened_for_capture_with(caps);
+        script.push(read_step(Reply::Payload(frame_reply(0, 10, 0x100, &[1]))));
+        script.push(read_step(Reply::Payload(STATUS_EMPTY.to_vec())));
+        script.extend(closing());
+        let device = Device::new(script, 16);
+        let mut sink = idle_stop();
+        let summary =
+            monitor(DeviceStream(device), &config(5), &timing(), &mut sink).expect("capture");
+        assert_eq!(summary.frames, 1);
+    }
+}
+
+/// SIMULATED. The single-message `read_messages` never batches, even on a revision 4 device that
+/// offers it.
+#[test]
+fn the_single_read_does_not_batch_on_revision_4() {
+    let mut script = opened();
+    script[1] = ok(0, &CAPABILITIES, &CAPS_WIRE_4);
+    script.push(message_reply());
+    script.extend(closing());
+    let device = Device::new(script, 16);
+    assert_eq!(read_ok(&device).expect("read").len(), 1);
+}
+
+/// SIMULATED. The batch asked for is the device's limit, and no more than the wire holds.
+#[test]
+fn the_batch_asked_for_is_the_device_limit_capped_at_the_wire_limit() {
+    // (Capabilities bytes, the Read request that must follow)
+    let cases: [(Vec<u8>, Vec<u8>); 2] = [
+        // read_batch_max 16.
+        (
+            vec![0x4A, 0x04, 0x08, 0x04, 0x78, 0x10],
+            vec![0x32, 0x07, 0x08, 0x02, 0x10, 0xC8, 0x01, 0x18, 0x10],
+        ),
+        // read_batch_max 200 is above the 64 a response holds, so 64 is asked.
+        (
+            vec![0x4A, 0x05, 0x08, 0x04, 0x78, 0xC8, 0x01],
+            vec![0x32, 0x07, 0x08, 0x02, 0x10, 0xC8, 0x01, 0x18, 0x40],
+        ),
+    ];
+    for (caps, read) in cases {
+        let mut script = opened_for_capture_with(&caps);
+        script.push(Step::Rpc(5, read, Reply::Payload(STATUS_EMPTY.to_vec())));
+        script.extend(closing());
+        let device = Device::new(script, 16);
+        let mut sink = idle_stop();
+        monitor(DeviceStream(device), &config(5), &timing(), &mut sink).expect("capture");
+    }
+}
+
+/// SIMULATED. The ring the adapter granted on Connect reaches the summary, and a device that does
+/// not say leaves it 0.
+#[test]
+fn the_granted_receive_buffer_reaches_the_summary() {
+    // Connect reply: id 2, rx_queue_bytes (field 13, tag 0x68) 65536.
+    let granted = [0x10, 0x02, 0x68, 0x80, 0x80, 0x04];
+    let mut script = opened_for_capture_with(&CAPS_WIRE_4);
+    script[3] = ok(3, &CONNECT_BOTH, &granted);
+    script.push(batch_read_step(Reply::Payload(STATUS_EMPTY.to_vec())));
+    script.extend(closing());
+    let mut sink = idle_stop();
+    let summary = monitor(
+        DeviceStream(Device::new(script, 16)),
+        &config(5),
+        &timing(),
+        &mut sink,
+    )
+    .expect("capture");
+    assert_eq!(summary.rx_queue_bytes, 65_536);
+
+    let mut sink = idle_stop();
+    let (_, result) = run_batched(vec![empty_batch_read()], 5, &mut sink);
+    assert_eq!(result.expect("capture").rx_queue_bytes, 0);
 }

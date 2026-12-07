@@ -30,7 +30,7 @@ use opencardev_transports::elm327::{
     AdapterInfo, ByteStream, Elm327Transport, parse_battery_volts,
 };
 use opencardev_transports::j2534::{Api, J2534Transport};
-use opencardev_transports::opendiag_fw::{Identification, PROFILE_WIRE_REVISION};
+use opencardev_transports::opendiag_fw::{Identification, profile_wire_text};
 
 use crate::confirm::{Confirm, Plan, authorize, output_failure};
 use crate::error::Failure;
@@ -51,10 +51,13 @@ fn require_identified(identification: &Identification) -> Result<(), Failure> {
     Err(Failure::Unsupported(format!(
         "refused: the driver did not identify an OpenDIAG adapter ({reason}). \
          It reported firmware {:?}, DLL {:?}, API {:?}. Only the OpenDIAG driver with \
-         OpenDIAG firmware at protobuf wire {PROFILE_WIRE_REVISION} gets the OpenDIAG \
+         OpenDIAG firmware at protobuf wire {} gets the OpenDIAG \
          profile, so voltage, scan and read-did are refused before any bus connect or pin \
          read.",
-        version.firmware, version.dll, version.api
+        version.firmware,
+        version.dll,
+        version.api,
+        profile_wire_text()
     )))
 }
 
@@ -1054,7 +1057,7 @@ mod tests {
                 "refused: the driver did not identify an OpenDIAG adapter (the firmware \
                  reports no protobuf wire revision). It reported firmware \"OpenDIAG \
                  deterministic test peer\", DLL \"OpenDIAG v1.0.5\", API \"05.00\". Only the \
-                 OpenDIAG driver with OpenDIAG firmware at protobuf wire 3 gets the OpenDIAG \
+                 OpenDIAG driver with OpenDIAG firmware at protobuf wire 3 or 4 gets the OpenDIAG \
                  profile, so voltage, scan and read-did are refused before any bus connect \
                  or pin read."
                     .to_owned()

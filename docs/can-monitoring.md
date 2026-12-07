@@ -16,8 +16,10 @@ Status: **simulated and JVM only**. Nothing here has run against an adapter, on 
    again whichever frontend opened it, and an adapter left in another mode, or one that is not an ELM327, is refused with
    `ATI` the only byte sent. (The Android "J2534 read" now starts the same way; before this change it did not ask.)
 2. `AT VIF PASSTHRU` switches the adapter to its J2534 binary link and must answer `OK`.
-3. `Capabilities` must report **wire revision 3**. Any other revision, or no answer, stops here: the listen-only flag
-   is read from the firmware at that revision, so a firmware at another revision never gets a Connect.
+3. `Capabilities` must report **wire revision 3 or 4** (exactly those two, not a range). Any other revision, or no
+   answer, stops here: the listen-only flag was read from the firmware at revision 3 and revision 4 keeps it, so a
+   firmware at another revision never gets a Connect. At revision 4, with `read_batch_max` above 1, the capture reads
+   in batches (see Limits); at revision 3 it reads one frame per `Read`, as before.
 4. `Open`, then `Connect` on CAN (pins 6 and 14) with `J2534_CONNECT_LISTEN_ONLY` and `CAN_ID_BOTH`, then a pass
    filter for 11-bit frames and one for 29-bit frames (a zero mask).
 5. `Read` in a loop, 200 ms at a time, until the frame limit, the time limit or a stop.
@@ -100,9 +102,15 @@ clock, followed across its wraps; the host's clock is used only for the `started
 
 ## Limits
 
-- The firmware answers one frame per `Read`, and its receive buffer is 8 KiB. A bus busier than the link keeps up
-  with loses frames. The adapter reports it, the capture marks it (the line above, `Summary::lost`) and its summary
-  says the capture is not complete. How busy a bus can be before that happens is not known: it needs a bench run.
+- A revision 3 firmware answers one frame per `Read`, and its receive buffer is 8 KiB. A bus busier than the link keeps
+  up with loses frames: a vehicle capture at 500 kbit/s lost about 8% (evidence: vehicle, one log). A revision 4
+  firmware answers up to `read_batch_max` frames (32) per `Read` from a ring of its own per channel (64 KiB, stepping
+  down to 8 KiB if the adapter is short of memory). The capture asks for a batch only when the adapter reports
+  revision 4 and `read_batch_max` above 1, and stops in the middle of a batch at the frame limit or a stop request
+  without delivering the rest. The adapter still reports a loss, the capture marks it on the frame after the gap
+  (the line above, `Summary::lost`) and its summary says the capture is not complete. How busy a bus can be before
+  that happens is not known for either revision: it needs a bench run, and nothing here has run against a revision 4
+  adapter.
 - Frames with a remote-transmission flag or more than 8 data bytes are dropped by the firmware, and the adapter's
   start, break and error indications are skipped (they carry no frame).
 - Time is the adapter's, relative to the first frame. There is no wall-clock stamp per frame.

@@ -10,7 +10,7 @@ use std::io::{self, LineWriter, Write};
 
 use opencardev_elm327::ByteStream;
 pub use opencardev_monitor::Timing;
-use opencardev_monitor::{Capture, Summary, run_capture};
+use opencardev_monitor::{Capture, CaptureCallbacks, Summary, run_capture};
 
 use crate::confirm::{Confirm, authorize_lines};
 use crate::error::Failure;
@@ -99,13 +99,17 @@ pub fn run_on_stream<S: ByteStream>(
         }
     };
     let mut go = || failure.borrow().is_none() && keep_going();
+    let mut count = |_| {};
     let summary = run_capture(
         stream,
         &capture,
         timing,
-        &mut on_screen,
-        &mut on_log,
-        &mut go,
+        CaptureCallbacks {
+            screen: &mut on_screen,
+            log: &mut on_log,
+            keep_going: &mut go,
+            frames: &mut count,
+        },
     );
     if let Some(text) = failure.into_inner() {
         return Err(Failure::Operation(text));
@@ -118,7 +122,7 @@ mod tests {
     use std::time::Duration;
 
     use opencardev_monitor::testing::{
-        CAPABILITIES, CAPS_WIRE_4, CLOSE, Device, DeviceStream, READ_200, Reply, Step, closing,
+        CAPABILITIES, CAPS_WIRE_5, CLOSE, Device, DeviceStream, READ_200, Reply, Step, closing,
         frame_reply, ok, opened_for_capture, rpc, switch,
     };
     use opencardev_monitor::{Evidence, LogFormat, MonitorConfig};
@@ -348,7 +352,7 @@ mod tests {
     #[test]
     fn another_wire_revision_is_refused_and_logged() {
         let path = temp_path("refused.log");
-        let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_4)], 8);
+        let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &CAPS_WIRE_5)], 8);
         let result = run_on_stream(
             DeviceStream(device),
             "COM5",

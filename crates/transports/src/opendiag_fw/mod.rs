@@ -5,14 +5,17 @@
 //! its own. It wraps [`J2534Transport`] and decides which capabilities that
 //! transport declares. The OpenDIAG profile ([`opendiag_capabilities`]) is
 //! declared only when the driver's version strings identify OpenDIAG firmware at
-//! the pinned wire revision ([`identify`], [`PROFILE_WIRE_REVISION`]). Any other
+//! the pinned wire revision ([`identify`], [`PROFILE_WIRE_REVISIONS`]). Any other
 //! driver keeps the empty set, so every bus is refused before connect (AD-7, D3).
 //! That fails closed: a third-party driver, or an OpenDIAG build this crate has
 //! not been checked against, gets refusals rather than a profile it may not honour.
 
 mod identity;
 
-pub use identity::{API_VERSION, OpenDiagIdentity, PROFILE_WIRE_REVISION, Unidentified, identify};
+pub use identity::{
+    API_VERSION, OpenDiagIdentity, PROFILE_WIRE_REVISIONS, Unidentified, identify,
+    profile_wire_text,
+};
 
 use opencardev_core::{Capabilities, CoreError};
 
@@ -194,7 +197,7 @@ mod tests {
         });
 
         transport.api_mut().version = Some(Version {
-            firmware: "OpenDIAG v1.1.0; protobuf wire 4; J2534 05.00 subset".to_string(),
+            firmware: "OpenDIAG v1.1.0; protobuf wire 5; J2534 05.00 subset".to_string(),
             dll: "OpenDIAG v1.1.0".to_string(),
             api: "05.00".to_string(),
         });
@@ -255,7 +258,7 @@ mod tests {
         assert_eq!(transport.capabilities(), &opendiag_capabilities());
 
         transport.api_mut().version = Some(Version {
-            firmware: "OpenDIAG v1.1.0; protobuf wire 4; J2534 05.00 subset".to_string(),
+            firmware: "OpenDIAG v1.1.0; protobuf wire 5; J2534 05.00 subset".to_string(),
             dll: "OpenDIAG v1.1.0".to_string(),
             api: "05.00".to_string(),
         });
@@ -263,9 +266,22 @@ mod tests {
 
         assert_eq!(
             identification.identity,
-            Err(Unidentified::WireRevision { found: 4 })
+            Err(Unidentified::WireRevision { found: 5 })
         );
         assert_eq!(transport.capabilities(), &Capabilities::most_restrictive());
+    }
+
+    /// SIMULATED: a revision 4 firmware (the batched read) gets the same profile as revision 3,
+    /// because it changes no bus, pin or voltage behaviour.
+    #[test]
+    fn a_wire_4_firmware_gets_the_opendiag_profile() {
+        let api = api_reporting(
+            "OpenDIAG v1.1.0; protobuf wire 4; J2534 05.00 subset",
+            "OpenDIAG v1.1.0",
+        );
+        let (transport, identification) = open(api, "").expect("open");
+        assert_eq!(identification.identity.expect("identified").wire, 4);
+        assert_eq!(transport.capabilities(), &opendiag_capabilities());
     }
 
     /// SIMULATED: the device is opened once, with the `J2534-1:` designation, and

@@ -63,24 +63,20 @@ fun FindEcusSection(
     val pairs = parsedPairs.valueOrNull()
     val valid = pairs != null
 
-    Column(modifier = modifier) {
-        Text("Find ECUs", style = MaterialTheme.typography.titleMedium)
+    Section("Find ECUs", modifier, AdapterUse.FIND_ECUS) {
         OutlinedTextField(
             value = pairsText,
             onValueChange = { pairsText = it },
             label = { Text("ECU pairs (REQUEST:REPLY)") },
             supportingText = { Text(parsedPairs.errorOrNull() ?: "1 to 32 pairs, e.g. 7E0:7E8 or 7E0:7E8, 7E1:7E9") },
             isError = !valid,
-            modifier = Modifier.padding(top = 8.dp),
         )
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != FindEcusUiState.Running,
-            modifier = Modifier.padding(top = 8.dp),
         ) { Text("Find") }
         Text(
             "Read-only: sends only TesterPresent (0x3E 00) to each listed request ID. You confirm before it is sent.",
-            modifier = Modifier.padding(top = 8.dp),
         )
         when (state) {
             FindEcusUiState.Idle -> Unit

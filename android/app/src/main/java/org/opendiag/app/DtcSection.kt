@@ -54,18 +54,15 @@ fun DtcSection(
 ) {
     var confirming by remember { mutableStateOf<DtcKind?>(null) }
 
-    Column(modifier = modifier) {
-        Text("Trouble codes", style = MaterialTheme.typography.titleMedium)
+    Section("Trouble codes", modifier, AdapterUse.TROUBLE_CODES) {
         for (kind in DtcKind.entries) {
             Button(
                 onClick = { confirming = kind },
                 enabled = enabled && state != DtcUiState.Running,
-                modifier = Modifier.padding(top = 8.dp),
             ) { Text("Read ${dtcKindLabel(kind)}") }
         }
         Text(
             "Read-only: sends OBD modes 03, 07 or 0A. Codes are never cleared. You confirm before it is sent.",
-            modifier = Modifier.padding(top = 8.dp),
         )
         when (state) {
             DtcUiState.Idle -> Unit

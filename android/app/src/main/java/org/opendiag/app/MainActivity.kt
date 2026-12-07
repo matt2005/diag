@@ -6,17 +6,22 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -30,6 +35,7 @@ import uniffi.opencardev_ffi.MonitorEvidence
 import uniffi.opencardev_ffi.MonitorLogFormat
 import uniffi.opencardev_ffi.MonitorSettings
 import uniffi.opencardev_ffi.monitorLogExtension
+import uniffi.opencardev_ffi.adapterChipText
 import uniffi.opencardev_ffi.coreVersion
 
 // Every call into Rust runs on the scan worker thread, never the main thread (OD-A7).
@@ -64,94 +70,106 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-                        Text("OpenDIAG", style = MaterialTheme.typography.headlineMedium)
-                        Card(modifier = Modifier.padding(top = 16.dp)) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text("Core version: $coreVersionText", style = MaterialTheme.typography.titleMedium)
+                var screen by rememberSaveable { mutableStateOf(Screen.ADAPTER) }
+                val running = monitorState as? MonitorUiState.Running
+                CompositionLocalProvider(LocalBusyWith provides busy.busyWith) {
+                    Scaffold(
+                        topBar = { AppTopBar(adapterChipText(adapterAttached, busy.busyWith)) },
+                        bottomBar = {
+                            Column {
+                                // The capture's progress and Stop stay in reach on every screen.
+                                if (running != null) MonitorRunBar(running, ::stopMonitorCapture)
+                                AppNavigationBar(screen) { screen = it }
+                            }
+                        },
+                    ) { inset ->
+                        key(screen) {
+                            Column(
+                                modifier = Modifier.padding(inset).imePadding().padding(16.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(SCREEN_GAP),
+                            ) {
+                                when (screen) {
+                                    Screen.ADAPTER -> AdapterScreen()
+                                    Screen.READ -> ReadScreen()
+                                    Screen.MONITOR -> MonitorSection(
+                                        state = monitorState,
+                                        enabled = !busy.isBusy,
+                                        onStart = ::runMonitorCapture,
+                                    )
+                                    Screen.TERMINAL -> TerminalSection(
+                                        state = terminalState,
+                                        enabled = !busy.isBusy,
+                                        onSend = ::runTerminalCommand,
+                                    )
+                                }
                             }
                         }
-                        // Live from USB attach and detach. The version is the last answer from the adapter.
-                        val answered = adapterState as? AdapterUiState.Info
-                        if (adapterAttached) {
-                            Text("Adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-                            Text(answered?.let { "Last answered: ${it.info.version}" } ?: "Run Test adapter to read its version.")
-                        } else {
-                            Text("No adapter connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-                            Text("Plug in the adapter, or run Scan over USB to check.")
-                        }
-                        Text(
-                            "Simulated scan: hand-written ELM327 text, no adapter involved.",
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        ScanScreen(
-                            state = scanState,
-                            onRun = ::runSimulatedScan,
-                            onRunUsb = ::runUsbScan,
-                            runLabel = "Run simulated scan",
-                            usbEnabled = !usbBusy(),
-                        )
-                        AdapterTestSection(
-                            state = adapterState,
-                            enabled = !usbBusy(),
-                            onTest = ::runAdapterTest,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        ReadDidSection(
-                            state = readDidState,
-                            enabled = !usbBusy(),
-                            onRead = ::runReadDid,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        J2534Section(
-                            state = j2534State,
-                            enabled = !usbBusy(),
-                            onRead = ::runJ2534Read,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        MonitorSection(
-                            state = monitorState,
-                            enabled = !usbBusy(),
-                            onStart = ::runMonitorCapture,
-                            onStop = ::stopMonitorCapture,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        FindEcusSection(
-                            state = findEcusState,
-                            enabled = !usbBusy(),
-                            onFind = ::runFindEcus,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        DtcSection(
-                            state = dtcState,
-                            enabled = !usbBusy(),
-                            onRead = ::runReadDtcs,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        TerminalSection(
-                            state = terminalState,
-                            enabled = !usbBusy(),
-                            onSend = ::runTerminalCommand,
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
                     }
                 }
             }
         }
     }
 
-    /**
-     * True while any section holds the adapter. Every USB `run*` method refuses to start while
-     * this is true, so no two of them ask for permission or open the port at once. The buttons
-     * are disabled on the same states.
-     */
-    private fun usbBusy(): Boolean =
-        scanState == ScanUiState.Running || adapterState == AdapterUiState.Running ||
-            readDidState == ReadDidUiState.Running || j2534State == J2534UiState.Running ||
-            monitorState is MonitorUiState.Running ||
-            findEcusState == FindEcusUiState.Running || dtcState == DtcUiState.Running ||
-            terminalState.running
+    /** The adapter's version, the scans and the adapter test, and the core version. */
+    @Composable
+    private fun AdapterScreen() {
+        // Live from USB attach and detach. The version is the last answer from the adapter.
+        val answered = adapterState as? AdapterUiState.Info
+        Text(
+            if (adapterAttached) {
+                answered?.let { "Last answered: ${it.info.version}" } ?: "Run Test adapter to read its version."
+            } else {
+                "Plug in the adapter, or run Scan over USB to check."
+            },
+        )
+        AdapterTestSection(
+            state = adapterState,
+            enabled = !busy.isBusy,
+            onTest = ::runAdapterTest,
+        )
+        Text("Simulated scan: hand-written ELM327 text, no adapter involved.")
+        ScanScreen(
+            state = scanState,
+            onRun = ::runSimulatedScan,
+            onRunUsb = ::runUsbScan,
+            runLabel = "Run simulated scan",
+            usbEnabled = !busy.isBusy,
+        )
+        Card {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Core version: $coreVersionText", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+
+    /** The read-only requests to an ECU: trouble codes, find ECUs, a data identifier, a J2534 read. */
+    @Composable
+    private fun ReadScreen() {
+        DtcSection(
+            state = dtcState,
+            enabled = !busy.isBusy,
+            onRead = ::runReadDtcs,
+        )
+        FindEcusSection(
+            state = findEcusState,
+            enabled = !busy.isBusy,
+            onFind = ::runFindEcus,
+        )
+        ReadDidSection(
+            state = readDidState,
+            enabled = !busy.isBusy,
+            onRead = ::runReadDid,
+        )
+        J2534Section(
+            state = j2534State,
+            enabled = !busy.isBusy,
+            onRead = ::runJ2534Read,
+        )
+    }
+
+    /** Who holds the adapter. Only [runOnAdapter] takes and frees it, so no section can skip the check. */
+    private val busy = AdapterBusy()
 
     /**
      * READ-ONLY. The only bytes this scan sends are the ELM327 identity check (ATI, which a port
@@ -162,6 +180,7 @@ class MainActivity : ComponentActivity() {
      * Bench use only until the user authorizes a vehicle.
      */
     private fun runUsbScan() = runOnAdapter(
+        what = AdapterUse.SCAN,
         markRunning = { scanState = ScanUiState.Running; true },
         notRun = { scanState = ScanUiState.NotRun(usbReason(it)) },
         work = { pipe -> runScan(pipe) },
@@ -178,6 +197,7 @@ class MainActivity : ComponentActivity() {
      * and nothing is written to the bus. Same bench-only rule as the scan.
      */
     private fun runAdapterTest() = runOnAdapter(
+        what = AdapterUse.ADAPTER_TEST,
         markRunning = { adapterState = AdapterUiState.Running; true },
         notRun = { adapterState = AdapterUiState.NotRun(usbReason(it)) },
         work = { pipe -> identifyAdapter(pipe) },
@@ -192,6 +212,7 @@ class MainActivity : ComponentActivity() {
      * method. Same bench-only rule as the scan.
      */
     private fun runReadDid(requestId: Int, responseId: Int, did: Int) = runOnAdapter(
+        what = AdapterUse.READ_DID,
         markRunning = { readDidState = ReadDidUiState.Running; true },
         notRun = { readDidState = ReadDidUiState.NotRun(usbReason(it)) },
         work = { pipe -> readDid(pipe, requestId, responseId, did) },
@@ -207,6 +228,7 @@ class MainActivity : ComponentActivity() {
      * connection is how the adapter returns to ELM327 mode. Same bench-only rule as the scan.
      */
     private fun runJ2534Read(requestId: Int, responseId: Int, timeoutMs: Int) = runOnAdapter(
+        what = AdapterUse.J2534_READ,
         markRunning = { j2534State = J2534UiState.Running; true },
         notRun = { j2534State = J2534UiState.NotRun(usbReason(it)) },
         // Leaving the `use` block in runOnAdapter closes the pipe, which returns the adapter to ELM327 mode.
@@ -228,16 +250,19 @@ class MainActivity : ComponentActivity() {
         evidence: MonitorEvidence,
         format: MonitorLogFormat,
     ) {
-        val session = MonitorSession(newLogFile(format), publish = { lines ->
+        val session = MonitorSession(newLogFile(format), publish = { snapshot ->
             mainHandler.post {
                 val current = monitorState
-                if (current is MonitorUiState.Running) monitorState = current.copy(lines = lines)
+                if (current is MonitorUiState.Running) {
+                    monitorState = current.copy(lines = snapshot.lines, frames = snapshot.frames)
+                }
             }
         })
         runOnAdapter(
+            what = AdapterUse.CAN_MONITOR,
             markRunning = {
                 monitorSession = session
-                monitorState = MonitorUiState.Running()
+                monitorState = MonitorUiState.Running(settings)
                 true
             },
             notRun = {
@@ -276,6 +301,7 @@ class MainActivity : ComponentActivity() {
      * Same bench-only rule as the scan.
      */
     private fun runFindEcus(pairs: List<EcuIdPair>) = runOnAdapter(
+        what = AdapterUse.FIND_ECUS,
         markRunning = { findEcusState = FindEcusUiState.Running; true },
         notRun = { findEcusState = FindEcusUiState.NotRun(usbReason(it)) },
         work = { pipe -> findEcus(pipe, pairs) },
@@ -290,6 +316,7 @@ class MainActivity : ComponentActivity() {
      * none may be added to this method. Same bench-only rule as the scan.
      */
     private fun runReadDtcs(kind: DtcKind) = runOnAdapter(
+        what = AdapterUse.TROUBLE_CODES,
         markRunning = { dtcState = DtcUiState.Running; true },
         notRun = { dtcState = DtcUiState.NotRun(usbReason(it)) },
         work = { pipe -> readDtcs(pipe, kind) },
@@ -305,6 +332,7 @@ class MainActivity : ComponentActivity() {
      * sections. Same bench-only rule as the scan.
      */
     private fun runTerminalCommand(command: String) = runOnAdapter(
+        what = AdapterUse.TERMINAL,
         markRunning = {
             val refusal = terminalRefusal(command)
             if (refusal != null) {
@@ -330,26 +358,34 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The one path every USB `run*` method takes, so the busy check cannot be skipped. It refuses
-     * to start while [usbBusy], calls [markRunning] (which returns false to stop before the adapter
-     * is touched, for example when the terminal refuses a command), asks for the adapter, then runs
-     * [work] on the scan worker thread (OD-A7) with the port open. Leaving the `use` block closes
+     * The one path every USB `run*` method takes, so the busy check cannot be skipped. It takes the
+     * adapter for [what] through [busy] and refuses to start while it is held, calls [markRunning] (which
+     * returns false to stop before the adapter is touched, for example when the terminal refuses a
+     * command), asks for the adapter, then runs [work] on the scan worker thread (OD-A7) with the port open. Leaving the `use` block closes
      * the pipe. [notRun] reports a failure to find the adapter; [done] receives the result of [work].
      */
     private fun <T> runOnAdapter(
+        what: String,
         markRunning: () -> Boolean,
         notRun: (Throwable) -> Unit,
         work: (BytePipe) -> T,
         done: (Result<T>) -> Unit,
     ) {
-        if (usbBusy()) return
-        if (!markRunning()) return
+        if (!busy.begin(what)) return
+        if (!markRunning()) {
+            busy.end()
+            return
+        }
         usb.requestAdapter { found ->
             val device = found.getOrElse {
+                busy.end()
                 notRun(it)
                 return@requestAdapter
             }
-            worker.submit({ usb.open(device).use { pipe -> work(pipe) } }, done)
+            worker.submit({ usb.open(device).use { pipe -> work(pipe) } }) { result ->
+                busy.end()
+                done(result)
+            }
         }
     }
 

@@ -69,19 +69,16 @@ fun ReadDidSection(
     val did = didField.valueOrNull()
     val valid = requestId != null && responseId != null && did != null
 
-    Column(modifier = modifier) {
-        Text("Read data identifier", style = MaterialTheme.typography.titleMedium)
+    Section("Read data identifier", modifier, AdapterUse.READ_DID) {
         IdField("Request ID (11-bit hex)", requestText, request.errorOrNull()) { requestText = it }
         IdField("Reply ID (11-bit hex)", responseText, response.errorOrNull()) { responseText = it }
         IdField("DID (hex)", didText, didField.errorOrNull()) { didText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != ReadDidUiState.Running,
-            modifier = Modifier.padding(top = 8.dp),
         ) { Text("Read") }
         Text(
             "Read-only: sends ReadDataByIdentifier (0x22) for one DID. You confirm before it is sent.",
-            modifier = Modifier.padding(top = 8.dp),
         )
         when (state) {
             ReadDidUiState.Idle -> Unit

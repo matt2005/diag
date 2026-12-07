@@ -12,7 +12,11 @@ import org.junit.Test
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_ffi.MonitorEvidence
 import uniffi.opencardev_ffi.MonitorLogFormat
+import uniffi.opencardev_ffi.adapterBusyLine
+import uniffi.opencardev_ffi.adapterChipText
 import uniffi.opencardev_ffi.MonitorSettings
+import uniffi.opencardev_ffi.monitorLostNotice
+import uniffi.opencardev_ffi.monitorProgressLine
 import uniffi.opencardev_ffi.describeMonitor
 import uniffi.opencardev_ffi.monitorFormHint
 import uniffi.opencardev_ffi.monitorEvidenceLabel
@@ -53,9 +57,30 @@ class MonitorTest {
     }
 
     @Test
+    fun theProgressLineAndTheAdapterChipAreWordedByRust() {
+        val settings = MonitorSettings(500000u, 30u, 100000u)
+        assertEquals(
+            "12 frames so far. It stops at 100000 frames or 30 seconds, or when you stop it.",
+            monitorProgressLine(12u, settings),
+        )
+        assertEquals("Adapter connected", adapterChipText(true, null))
+        assertEquals("No adapter connected", adapterChipText(false, null))
+        assertEquals("Adapter busy: Scan", adapterChipText(true, "Scan"))
+    }
+
+    @Test
+    fun theLostFramesBannerAndTheBusyLineAreWordedByRust() {
+        assertTrue(monitorLostNotice().contains("not complete"))
+        assertEquals(
+            "Waiting: CAN monitor is using the adapter. It has one port, so one thing runs at a time.",
+            adapterBusyLine("CAN monitor"),
+        )
+    }
+
+    @Test
     fun theSessionKeepsOnlyTheNewestLinesAndTheLogKeepsEveryOne() {
         val file = tempFile("run.log")
-        val published = mutableListOf<List<String>>()
+        val published = mutableListOf<MonitorSnapshot>()
         var clock = 0L
         val session = MonitorSession(file, { published.add(it) }, { clock })
         assertNull(session.open())
@@ -63,6 +88,7 @@ class MonitorTest {
         for (number in 1..(MONITOR_SCREEN_LINES + 20)) {
             clock += MONITOR_REFRESH_MS
             session.screenLine("screen $number")
+            session.progress(number.toUInt())
             session.logLine("log $number")
         }
         session.close()
@@ -74,24 +100,29 @@ class MonitorTest {
         assertEquals(MONITOR_SCREEN_LINES + 20, file.readLines().size)
         assertEquals("log 1", file.readLines().first())
         assertEquals(file.absolutePath, session.logPath)
-        // Each line was far enough apart in time to publish, and a snapshot is a copy.
+        // Each line was far enough apart in time to publish, and a snapshot is a copy that carries the
+        // frame count Rust reported.
         assertEquals(MONITOR_SCREEN_LINES + 20, published.size)
+        assertEquals(MONITOR_SCREEN_LINES + 20, published.last().frames)
     }
 
     @Test
     fun theScreenIsRefreshedAtMostOnceEveryRefreshInterval() {
-        val published = mutableListOf<List<String>>()
+        val published = mutableListOf<MonitorSnapshot>()
         var clock = 1_000L
         val session = MonitorSession(null, { published.add(it) }, { clock })
         for (number in 1..10) {
             session.screenLine("frame $number")
+            session.progress(number.toUInt())
             clock += 10
         }
         assertEquals(1, published.size)
         clock += MONITOR_REFRESH_MS
         session.screenLine("frame 11")
+        session.progress(11u)
         assertEquals(2, published.size)
-        assertEquals(11, published.last().size)
+        assertEquals(11, published.last().lines.size)
+        assertEquals(11, published.last().frames)
     }
 
     @Test
