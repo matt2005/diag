@@ -12,6 +12,7 @@
 //! serial port both arrive as a `ByteStream`.
 
 pub mod config;
+pub mod console;
 pub mod format;
 pub mod session;
 mod sink;
@@ -23,6 +24,12 @@ pub mod testing;
 pub use config::{
     BITRATES_BPS, DEFAULT_BITRATE_BPS, DEFAULT_FRAMES, DEFAULT_SECONDS, Evidence, MAX_FRAMES,
     MAX_SECONDS, MonitorConfig,
+};
+pub use console::{
+    CONSOLE_NOTICE, ConsoleEnd, ConsoleLogHeader, ConsoleSource, ConsoleStart, ConsoleSummary,
+    LineSplitter, ReadOnlyStream, clean_line, console_log_header, console_log_line,
+    console_log_name, console_resumed_line, console_stamp, describe_console_started,
+    describe_console_summary, run_console_capture,
 };
 pub use format::{
     FORM_HINT, LOST_LINE, LOST_NOTICE, LogFormat, LogHeader, MONITOR_NOTICE, MonitorFrame,

@@ -23,6 +23,10 @@ class UsbOpenException(val failure: UsbOpenFailure) : Exception(failure.name)
 
 private const val TAG = "OpenDIAG-USB"
 
+/** The firmware's first CDC port carries the protocol; the second is its console (main/usb_cdc.c). */
+private const val DATA_PORT_INDEX = 0
+private const val CONSOLE_PORT_INDEX = 1
+
 /**
  * Drops DTR, then RTS, then closes [port]. The firmware treats the port as open only while both
  * lines are asserted (opendiag-firmware main/usb_cdc.c tinyusb_cdc_line_state_cb), and the J2534
@@ -125,6 +129,10 @@ class UsbAdapterConnector(private val context: Context) {
     @Volatile
     private var openPipe: UsbSerialPipe? = null
 
+    /** The console pipe of the debug log, when it is on. Separate from [openPipe]. */
+    @Volatile
+    private var consolePipe: UsbSerialPipe? = null
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
             when (intent.action) {
@@ -140,6 +148,8 @@ class UsbAdapterConnector(private val context: Context) {
                     val attached = intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED
                     if (!attached) {
                         if (device.deviceName == openDevice?.deviceName) closePipe()
+                        // The console goes with the adapter; its capture ends as a lost port.
+                        closeConsole()
                         // A request for an unplugged device may never get its permission broadcast.
                         pending.detached(device)
                     }
@@ -195,14 +205,41 @@ class UsbAdapterConnector(private val context: Context) {
 
     /**
      * Opens the first port (index 0) of [device]. The firmware's first CDC interface is the
-     * protocol data link; the second is the console and is never opened (opendiag-firmware
-     * main/usb_cdc.c). Blocking USB setup: call from the scan worker.
+     * protocol data link; the second is the console, which only [openConsole] opens, read only
+     * (opendiag-firmware main/usb_cdc.c). Blocking USB setup: call from the scan worker.
      */
     fun open(device: UsbDevice): UsbSerialPipe {
+        val port = openPort(device, DATA_PORT_INDEX)
+        val pipe = UsbSerialPipe(PortLink(port))
+        openDevice = device
+        openPipe = pipe
+        return pipe
+    }
+
+    /**
+     * Opens the adapter's console (port index 1) for the debug log, on a connection of its own so
+     * it runs beside whatever holds the data port. The pipe is read only: its link refuses every
+     * write, because the console shell can change the adapter. Blocking USB setup: call from the
+     * debug log's own thread, not the scan worker.
+     */
+    fun openConsole(device: UsbDevice): UsbSerialPipe {
+        val port = openPort(device, CONSOLE_PORT_INDEX)
+        val pipe = UsbSerialPipe(ReadOnlyLink(PortLink(port)))
+        consolePipe = pipe
+        return pipe
+    }
+
+    fun closeConsole() {
+        consolePipe?.close()
+        consolePipe = null
+    }
+
+    /** One CDC port of [device] opened and set up, on its own [android.hardware.usb.UsbDeviceConnection]. */
+    private fun openPort(device: UsbDevice, index: Int): UsbSerialPort {
         val manager = usbManager ?: throw UsbOpenException(UsbOpenFailure.NoSupport)
         val table = ProbeTable().addProduct(AdapterUsbId.VENDOR_ID, AdapterUsbId.PRODUCT_ID, CdcAcmSerialDriver::class.java)
         val driver = UsbSerialProber(table).probeDevice(device)
-        val port = driver?.ports?.firstOrNull() ?: throw UsbOpenException(UsbOpenFailure.OpenFailed)
+        val port = driver?.ports?.getOrNull(index) ?: throw UsbOpenException(UsbOpenFailure.OpenFailed)
         val connection = manager.openDevice(device) ?: throw UsbOpenException(UsbOpenFailure.PermissionDenied)
         try {
             port.open(connection)
@@ -221,10 +258,7 @@ class UsbAdapterConnector(private val context: Context) {
             runCatching { clearLinesThenClose(port, logClearFailure) }
             throw UsbOpenException(UsbOpenFailure.OpenFailed)
         }
-        val pipe = UsbSerialPipe(PortLink(port))
-        openDevice = device
-        openPipe = pipe
-        return pipe
+        return port
     }
 
     fun closePipe() {
@@ -235,6 +269,7 @@ class UsbAdapterConnector(private val context: Context) {
 
     fun stop() {
         closePipe()
+        closeConsole()
         runCatching { context.unregisterReceiver(receiver) }
     }
 }

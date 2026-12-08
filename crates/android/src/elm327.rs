@@ -139,6 +139,11 @@ mod tests {
         "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r7E9 06 41 00 98 18 00 01 \r\r>";
     /// The protocol check after the first completed bus request: AUTO found CAN 11/500.
     const DPN_A6: &str = "ATDPN\rA6\r\r>";
+    /// The mode 01 PID 00 request a physical request starts with on a link that has not
+    /// found the bus (`find_protocol`): one ECU answers, then the protocol check.
+    const PROBE: &str = "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r\r>ATDPN\rA6\r\r>";
+    /// What the probe writes, in order.
+    const PROBE_WRITES: [&str; 2] = ["0100\r", "ATDPN\r"];
 
     /// The functional request ID an ELM327 uses by default (private in the framing crate).
     const FUNCTIONAL_ID: u32 = 0x7DF;
@@ -320,7 +325,7 @@ mod tests {
     #[test]
     fn only_the_setup_headers_request_and_restore_are_written_in_order() {
         let pipe = ScriptedPipe::with_chunks(
-            &format!("{SETUP}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>{DPN_A6}{RESTORED}"),
+            &format!("{SETUP}{PROBE}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>{RESTORED}"),
             6,
         );
         assert_eq!(
@@ -328,13 +333,14 @@ mod tests {
             Ok(vec![0x41, 0x42])
         );
         // The adapter adds the length byte, so the wire carries 03 22 F1 90. Only
-        // service 0x22 is ever sent; ATDPN is a read-only query of the adapter.
+        // services 0x01 (PID 00, to find the bus) and 0x22 are ever sent; ATDPN is a
+        // read-only query of the adapter.
         let mut expected = SETUP_WRITES.to_vec();
+        expected.extend(PROBE_WRITES);
         expected.extend([
             "ATSH7E0\r",
             "ATCRA7E8\r",
             "22F190\r",
-            "ATDPN\r",
             RESTORE[0],
             RESTORE[1],
         ]);
@@ -357,12 +363,12 @@ mod tests {
     fn find_ecus_records_a_timeout_against_its_candidate_and_checks_the_next() {
         // Candidate 1 (7E0/7E8) never answers the TesterPresent request at all, not even
         // NO DATA; candidate 2 (7E1/7E9) answers.
-        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{ADDRESSING}"), 6);
+        let pipe = ScriptedPipe::with_chunks(&format!("{SETUP}{PROBE}{ADDRESSING}"), 6);
         push_silence(&pipe);
         push_replies(
             &pipe,
             &format!(
-                ">{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{DPN_A6}{RESTORED}"
+                ">{RESTORED}ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{RESTORED}"
             ),
         );
         let candidates = vec![
@@ -396,6 +402,7 @@ mod tests {
         // The timeout desynchronised the link, so a bare CR (answered with a prompt) comes
         // before the restore, which still ran; candidate 2 was addressed afresh.
         let mut expected = SETUP_WRITES.to_vec();
+        expected.extend(PROBE_WRITES);
         expected.extend([
             "ATSH7E0\r",
             "ATCRA7E8\r",
@@ -404,16 +411,9 @@ mod tests {
             RESTORE[0],
             RESTORE[1],
         ]);
-        // Candidate 1's exchange never completed, so the protocol is checked after
-        // candidate 2's.
-        expected.extend([
-            "ATSH7E1\r",
-            "ATCRA7E9\r",
-            "3E00\r",
-            "ATDPN\r",
-            RESTORE[0],
-            RESTORE[1],
-        ]);
+        // The probe found and checked the bus, so candidate 2 is not preceded by another
+        // protocol check or probe.
+        expected.extend(["ATSH7E1\r", "ATCRA7E9\r", "3E00\r", RESTORE[0], RESTORE[1]]);
         assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
@@ -421,8 +421,8 @@ mod tests {
     fn find_ecus_records_a_refused_protocol_against_every_candidate_and_writes_no_more() {
         let pipe = ScriptedPipe::with_chunks(
             &format!(
-                "{SETUP}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>ATDPN\rA7\r\r>\
-                 ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>{RESTORED}"
+                "{SETUP}0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r\r>ATDPN\rA7\r\r>\
+                 ATDP\rAUTO, ISO 15765-4 (CAN 29/500)\r\r>"
             ),
             6,
         );
@@ -449,16 +449,10 @@ mod tests {
                 .iter()
                 .all(|a| a.reply == crate::TesterReply::Silent && a.failure == refused)
         );
+        // The bus is found and checked before any ECU is addressed, so a protocol that is
+        // refused stops the call before `ATSH` or `ATCRA` is written.
         let mut expected = SETUP_WRITES.to_vec();
-        expected.extend([
-            "ATSH7E0\r",
-            "ATCRA7E8\r",
-            "3E00\r",
-            "ATDPN\r",
-            "ATDP\r",
-            RESTORE[0],
-            RESTORE[1],
-        ]);
+        expected.extend(["0100\r", "ATDPN\r", "ATDP\r"]);
         assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
@@ -539,7 +533,7 @@ mod tests {
         // addressing and is still checked.
         let pipe = ScriptedPipe::with_chunks(
             &format!(
-                "{SETUP}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>{DPN_A6}ATAR\r?\r\r>\
+                "{SETUP}{PROBE}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>ATAR\r?\r\r>\
                  ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>{RESTORED}"
             ),
             6,
@@ -566,17 +560,18 @@ mod tests {
             ]
         );
         let mut expected = SETUP_WRITES.to_vec();
-        expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", "ATDPN\r", "ATAR\r"]);
+        expected.extend(PROBE_WRITES);
+        expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "3E00\r", "ATAR\r"]);
         expected.extend(["ATSH7E1\r", "ATCRA7E9\r", "3E00\r", RESTORE[0], RESTORE[1]]);
         assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
     #[test]
-    fn find_ecus_over_a_pipe_that_fails_every_restore_reports_each_candidate_and_never_sends_mode_01()
+    fn find_ecus_over_a_pipe_that_fails_every_restore_reports_each_candidate_and_sends_mode_01_only_before_it()
      {
         let pipe = ScriptedPipe::with_chunks(
             &format!(
-                "{SETUP}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>{DPN_A6}ATAR\r?\r\r>\
+                "{SETUP}{PROBE}{ADDRESSING}3E00\r7E8 02 7E 00 \r\r>ATAR\r?\r\r>\
                  ATSH7E1\rOK\r\r>ATCRA7E9\rOK\r\r>3E00\r7E9 02 7E 00 \r\r>ATAR\r?\r\r>"
             ),
             6,
@@ -592,13 +587,23 @@ mod tests {
                 .iter()
                 .all(|a| a.reply == crate::TesterReply::Silent && a.failure == refused)
         );
-        assert!(!pipe.written.lock().unwrap().iter().any(|w| w == "0100\r"));
+        // The one mode 01 request is the probe, sent while the functional header was
+        // confirmed and before any ECU was addressed. Once a restore has failed, no
+        // functional request goes out on a header that may still be physical.
+        let written = pipe.written.lock().unwrap();
+        let probes: Vec<usize> = written
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| *w == "0100\r")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(probes, [SETUP_WRITES.len()]);
     }
 
     #[test]
     fn a_negative_response_reaches_ffi_as_the_code() {
         let pipe = ScriptedPipe::with_chunks(
-            &format!("{SETUP}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>{DPN_A6}{RESTORED}"),
+            &format!("{SETUP}{PROBE}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>{RESTORED}"),
             6,
         );
         assert_eq!(
@@ -609,6 +614,142 @@ mod tests {
                     code: 0x33
                 }
             })
+        );
+    }
+
+    /// A console that hands out its text in chunks without being asked, as a console does, and
+    /// counts the writes it is given.
+    struct ConsoleScript {
+        chunks: Mutex<VecDeque<Vec<u8>>>,
+        writes: Mutex<u32>,
+    }
+
+    impl ConsoleScript {
+        fn new(text: &str, size: usize) -> Self {
+            Self {
+                chunks: Mutex::new(text.as_bytes().chunks(size).map(<[u8]>::to_vec).collect()),
+                writes: Mutex::new(0),
+            }
+        }
+    }
+
+    impl BytePipe for ConsoleScript {
+        fn write(&self, _bytes: Vec<u8>) -> Result<(), PipeError> {
+            *self.writes.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn read(&self, _timeout_ms: u32) -> Result<Option<Vec<u8>>, PipeError> {
+            let next = self.chunks.lock().unwrap().pop_front();
+            if next.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(next)
+        }
+        fn take_dropped_bytes(&self) -> u32 {
+            0
+        }
+    }
+
+    /// Collects a debug log's lines, and stops after a number of polls.
+    struct Collect {
+        lines: Mutex<Vec<String>>,
+        polls: Mutex<u32>,
+    }
+
+    impl crate::ConsoleListener for Collect {
+        fn log_line(&self, line: String) {
+            self.lines.lock().unwrap().push(line);
+        }
+
+        fn keep_going(&self) -> bool {
+            let mut polls = self.polls.lock().unwrap();
+            *polls += 1;
+            *polls < 6
+        }
+    }
+
+    /// SIMULATED. A debug log over the pipe is passive: the header, the cleaned and timed
+    /// console lines and the summary reach the listener, and nothing is written to the pipe.
+    #[test]
+    fn a_debug_log_over_a_pipe_never_writes_to_it() {
+        let pipe = Arc::new(ConsoleScript::new(
+            "\u{1b}[0;32mI (10) elm327: Set Header to 0x7E0\u{1b}[0m\r\nI (20) elm327: next\r\n",
+            9,
+        ));
+        let listener = Arc::new(Collect {
+            lines: Mutex::default(),
+            polls: Mutex::default(),
+        });
+
+        let outcome = crate::console_capture(
+            pipe.clone(),
+            "OpenDIAG console over USB".to_owned(),
+            opencardev_ffi::MonitorEvidence::Bench,
+            listener.clone(),
+        );
+
+        assert_eq!(*pipe.writes.lock().unwrap(), 0);
+        assert_eq!((outcome.lines, outcome.port_lost), (2, false));
+        let lines = listener.lines.lock().unwrap();
+        assert_eq!(lines[0], "# OpenCarDev-Diag adapter console log");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.ends_with("I (10) elm327: Set Header to 0x7E0")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains('\u{1b}')), "{lines:?}");
+        assert!(
+            lines.last().unwrap().starts_with("# summary: 2 lines"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn find_ecus_with_nobody_on_the_bus_searches_once_and_addresses_no_ecu() {
+        // The mode 01 probe is the search. UNABLE TO CONNECT is the datasheet's word for a
+        // search that found nothing (ELM327DSL v2.3 p. 93), and the failure names the probe.
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}0100\rSEARCHING...\rUNABLE TO CONNECT\r\r>"),
+            6,
+        );
+        let answers = crate::find_ecus(link(pipe.clone()), candidates()).expect("answers");
+        let unable = Some(FfiError::Adapter {
+            code: 0,
+            description: "UNABLE TO CONNECT after 0100".to_owned(),
+        });
+        assert_eq!(answers.len(), 2);
+        assert!(
+            answers
+                .iter()
+                .all(|a| a.reply == crate::TesterReply::Silent && a.failure == unable)
+        );
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.push("0100\r");
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn an_ecu_that_ignores_tester_present_on_a_found_bus_is_silent_not_a_failed_search() {
+        // The reason for the probe: with the bus found, no reply to 3E00 is NO DATA
+        // (ELM327DSL v2.3 p. 92), so the ECU is silent and the call did not fail.
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}3E00\rNO DATA\r\r>{RESTORED}"),
+            6,
+        );
+        let one = vec![crate::EcuCandidate {
+            request_id: ECU,
+            response_id: ECU_REPLY,
+        }];
+        let answers = crate::find_ecus(link(pipe.clone()), one).expect("answers");
+        assert_eq!(
+            answers,
+            vec![crate::EcuAnswer {
+                request_id: ECU,
+                response_id: ECU_REPLY,
+                reply: crate::TesterReply::Silent,
+                failure: None,
+            }]
         );
     }
 

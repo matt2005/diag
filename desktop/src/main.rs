@@ -5,8 +5,9 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use opencardev_gui::{
-    Backend, FindEcusInput, GuiError, Lines, Listing, MonitorInput, PlanView, ReadCurrentDataInput,
-    ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck, TerminalInput, TransportSpec,
+    Backend, DebugLogInput, FindEcusInput, GuiError, Lines, Listing, MonitorInput, PlanView,
+    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck,
+    TerminalInput, TransportSpec,
 };
 use tauri::State;
 
@@ -112,6 +113,21 @@ async fn stop_run(backend: State<'_, Backend>) -> Result<(), GuiError> {
     Ok(())
 }
 
+/// Switches the debug log on: records the adapter's console to a file. Read-only.
+#[tauri::command(rename_all = "snake_case")]
+async fn debug_log_start(
+    backend: State<'_, Backend>,
+    input: DebugLogInput,
+) -> Result<Lines, GuiError> {
+    backend.debug_log_start(&input)
+}
+
+/// Switches the debug log off and reports what it recorded.
+#[tauri::command(rename_all = "snake_case")]
+async fn debug_log_stop(backend: State<'_, Backend>) -> Result<Lines, GuiError> {
+    backend.debug_log_stop()
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Backend::new())
@@ -130,6 +146,8 @@ fn main() {
             run_plan,
             discard_plan,
             stop_run,
+            debug_log_start,
+            debug_log_stop,
         ])
         .run(tauri::generate_context!())
         .expect("the OpenCarDev-Diag window failed to start");

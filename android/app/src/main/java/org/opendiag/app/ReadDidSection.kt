@@ -78,7 +78,7 @@ fun ReadDidSection(
             enabled = enabled && valid && state != ReadDidUiState.Running,
         ) { Text("Read") }
         Text(
-            "Read-only: sends ReadDataByIdentifier (0x22) for one DID. You confirm before it is sent.",
+            "Read-only: sends OBD mode 01 PID 00 once to find the protocol, then ReadDataByIdentifier (0x22) for one DID. You confirm before it is sent.",
         )
         when (state) {
             ReadDidUiState.Idle -> Unit

@@ -498,6 +498,27 @@ pub fn monitor_log_format_label(format: MonitorLogFormat) -> String {
         .to_owned()
 }
 
+/// What the debug log switch does, shown beside the switch.
+#[uniffi::export]
+pub fn debug_log_notice() -> String {
+    opencardev_monitor::CONSOLE_NOTICE.to_owned()
+}
+
+/// `debug-YYYYMMDD-HHMMSS.log` for a time in seconds since the Unix epoch, the name every
+/// frontend gives a debug log.
+#[uniffi::export]
+pub fn debug_log_file_name(epoch_seconds: u64) -> String {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch_seconds);
+    opencardev_monitor::console_log_name(&opencardev_monitor::console_stamp(time))
+}
+
+/// The line shown when a debug log has started, for the file at `path` and the console named
+/// `source` (Android has no port name, so it says what it opened).
+#[uniffi::export]
+pub fn debug_log_started_line(path: String, source: String) -> String {
+    opencardev_monitor::describe_console_started(&path, &source)
+}
+
 /// The heading of a DID result card.
 #[uniffi::export]
 pub fn did_title(did: u16, request_id: u32) -> String {
@@ -863,6 +884,20 @@ mod tests {
             response_id: 0x7E8,
         }];
         assert!(describe_find_ecus(pairs).ends_with("0x7E0 (reply 0x7E8)."));
+    }
+
+    /// SIMULATED. The debug log's name and wording come from the shared crate.
+    #[test]
+    fn the_debug_log_is_named_and_worded_by_the_shared_crate() {
+        assert_eq!(
+            debug_log_file_name(1_796_000_000),
+            "debug-20261130-005320.log"
+        );
+        assert!(debug_log_notice().contains("only read"));
+        assert!(
+            debug_log_started_line("debug-1.log".to_owned(), "the USB console".to_owned())
+                .starts_with("Debug log recording to debug-1.log from the console port the USB")
+        );
     }
 
     #[test]

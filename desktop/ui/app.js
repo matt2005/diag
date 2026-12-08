@@ -214,6 +214,30 @@ $("stop-run").addEventListener("click", async () => {
   }
 });
 
+// The debug log switch. The backend checks the form, opens the console and words every line; this
+// only forwards the switch and shows the lines. A refused start puts the switch back off.
+$("debug-on").addEventListener("change", async () => {
+  const on = $("debug-on").checked;
+  const input = {
+    folder: $("debug-folder").value,
+    port: $("debug-port").value === "" ? null : $("debug-port").value,
+    evidence: $("debug-evidence").value,
+  };
+  try {
+    const result = on
+      ? await invoke("debug_log_start", { input })
+      : await invoke("debug_log_stop");
+    $("debug-status").textContent = result.lines.join("
+");
+    for (const id of ["debug-folder", "debug-port", "debug-evidence"]) {
+      $(id).disabled = on;
+    }
+  } catch (error) {
+    $("debug-on").checked = !on;
+    showError(error);
+  }
+});
+
 $("confirm-run").addEventListener("click", () => finishPlan(true));
 $("confirm-cancel").addEventListener("click", () => finishPlan(false));
 // Escape closes the dialog: that is a cancel, and the backend drops the plan.

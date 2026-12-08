@@ -89,6 +89,12 @@ pub const OPENDIAG_USB_PID: u16 = 0xD1A6;
 /// The USB interface of the first CDC port, the one that carries protocol traffic.
 pub const PROTOCOL_INTERFACE: u8 = 0;
 
+/// The USB interface of the second CDC port, the firmware console where its own log lines
+/// come out (`opendiag-firmware` `main/usb_cdc.c`; on the bench the console was COM6, Windows
+/// interface `MI_02`). Windows and Linux report it; a platform that does not leaves the
+/// port to be named.
+pub const CONSOLE_INTERFACE: u8 = 2;
+
 /// The settle after DTR and RTS are set, as measured on the bench (matrix notes).
 pub const DEFAULT_SETTLE: Duration = Duration::from_millis(800);
 
@@ -713,6 +719,51 @@ pub fn select_port(
     }
 }
 
+/// Chooses the adapter's console port for a debug log: the one listed OpenDIAG port that
+/// reports [`CONSOLE_INTERFACE`]. A name given by the user is taken as given. Without one, the
+/// choice is made only when exactly one console port is listed, so a second adapter, or a
+/// platform that does not report the interface, makes the user name it; a debug log is never
+/// recorded from a port that was guessed.
+pub fn select_console_port(
+    listed: &[Elm327Port],
+    explicit: Option<&str>,
+) -> Result<String, SerialError> {
+    if let Some(name) = explicit {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(SerialError::new(
+                BLANK_NAME,
+                "the console port name is blank",
+            ));
+        }
+        return Ok(name.to_owned());
+    }
+    let console: Vec<&Elm327Port> = listed
+        .iter()
+        .filter(|port| port.interface == Some(CONSOLE_INTERFACE))
+        .collect();
+    match console.as_slice() {
+        [only] => Ok(only.name.clone()),
+        _ => {
+            let detail = if listed.is_empty() {
+                NO_PORT.to_owned()
+            } else if console.is_empty() {
+                format!(
+                    "no OpenDIAG port reports USB interface {CONSOLE_INTERFACE}, the console ({}); name the console port",
+                    describe_ports(listed)
+                )
+            } else {
+                format!(
+                    "{} OpenDIAG ports report USB interface {CONSOLE_INTERFACE}, the console ({}); name the console port",
+                    console.len(),
+                    describe_ports(listed)
+                )
+            };
+            Err(SerialError::new(transport(TransportReason::Other), detail))
+        }
+    }
+}
+
 /// Windows port names are case-insensitive (`COM5` and `com5`); elsewhere they are paths.
 fn same_port_name(listed: &str, given: &str) -> bool {
     if cfg!(windows) {
@@ -1050,6 +1101,48 @@ mod tests {
             assert_mentions(&error.detail, "COM5 interface not reported");
             assert_mentions(&error.detail, "name the port");
         }
+    }
+
+    /// SIMULATED. The debug log's port is the one listed port that reports the console
+    /// interface, whichever order the ports come in.
+    #[test]
+    fn the_single_interface_two_port_is_the_console() {
+        let listed = [opendiag("COM5", Some(0)), opendiag("COM6", Some(2))];
+        assert_eq!(
+            select_console_port(&listed, None).expect("one console"),
+            "COM6"
+        );
+        let reversed = [opendiag("COM6", Some(2)), opendiag("COM5", Some(0))];
+        assert_eq!(
+            select_console_port(&reversed, None).expect("one console"),
+            "COM6"
+        );
+    }
+
+    /// SIMULATED. A console port is never guessed: none, two, a missing interface number and
+    /// an empty list all ask for a name, and a name settles it.
+    #[test]
+    fn the_console_port_is_never_guessed() {
+        let protocol_only = [opendiag("COM5", Some(0))];
+        let unreported = [opendiag("COM5", None), opendiag("COM6", None)];
+        let two_adapters = [opendiag("COM6", Some(2)), opendiag("COM8", Some(2))];
+        for listed in [
+            &protocol_only[..],
+            &unreported[..],
+            &two_adapters[..],
+            &[][..],
+        ] {
+            let error = select_console_port(listed, None).expect_err("must be named");
+            assert_eq!(error.error, other());
+            if !listed.is_empty() {
+                assert_mentions(&error.detail, "name the console port");
+            }
+        }
+        assert_eq!(
+            select_console_port(&two_adapters, Some(" COM8 ")).expect("named"),
+            "COM8"
+        );
+        assert!(select_console_port(&two_adapters, Some("  ")).is_err());
     }
 
     /// SIMULATED. The console port alone (interface 2) is not chosen.

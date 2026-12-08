@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="OpenDIAG"
+        android:label="OpenCarDev-Diag"
         android:theme="@style/Theme.OpenDIAG">
         <activity
             android:name=".MainActivity"

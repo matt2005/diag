@@ -59,6 +59,14 @@ class MainActivity : ComponentActivity() {
     private var terminalState by mutableStateOf(TerminalUiState())
     private var adapterAttached by mutableStateOf(false)
 
+    /** The debug log switch: off, opening, recording, or ended with its closing line. */
+    private var debugLogState by mutableStateOf<DebugLogUiState>(DebugLogUiState.Off)
+
+    /** Records the adapter's console beside whatever holds the data port; it never uses [worker]. */
+    private val debugLogger by lazy {
+        DebugLogger(usb, getExternalFilesDir(null) ?: filesDir) { block -> mainHandler.post { block() } }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Draws behind the system bars and sets their icon colours from the dark or light mode.
         enableEdgeToEdge()
@@ -130,6 +138,11 @@ class MainActivity : ComponentActivity() {
             state = adapterState,
             enabled = !busy.isBusy,
             onTest = ::runAdapterTest,
+        )
+        DebugLogSection(
+            state = debugLogState,
+            enabled = adapterAttached,
+            onChange = ::setDebugLog,
         )
         Text("Simulated scan: hand-written ELM327 text, no adapter involved.")
         ScanScreen(
@@ -389,6 +402,38 @@ class MainActivity : ComponentActivity() {
                 busy.end()
                 done(result)
             }
+        }
+    }
+
+    /**
+     * The debug log switch. On: ask for the adapter (the permission dialog, if it is needed), then
+     * the shared Rust capture records the console to a new file until the switch goes off, the port
+     * is lost or the adapter is unplugged. Off: ask it to stop; its closing line arrives through
+     * `onEnded`. Read only: nothing is written to the console.
+     */
+    private fun setDebugLog(on: Boolean) {
+        if (!on) {
+            debugLogger.stop()
+            return
+        }
+        if (debugLogger.recording) return
+        debugLogState = DebugLogUiState.Starting
+        usb.requestAdapter { result ->
+            val device = result.getOrElse {
+                debugLogState = DebugLogUiState.Ended(usbReason(it))
+                return@requestAdapter
+            }
+            debugLogger.start(
+                device,
+                onStarted = { started ->
+                    debugLogState = started.fold(
+                        onSuccess = { DebugLogUiState.On(it) },
+                        onFailure = { DebugLogUiState.Ended(usbReason(it)) },
+                    )
+                },
+                onEnded = { summary -> debugLogState = DebugLogUiState.Ended(summary) },
+                reason = ::usbReason,
+            )
         }
     }
 

@@ -29,10 +29,10 @@ pub use opencardev_elm327::{AdapterInfo, ByteStream, parse_battery_volts};
 pub use profile::elm327_capabilities;
 pub use reply::NO_ECU_REPLY;
 pub use serial::{
-    DEFAULT_SETTLE, Elm327Port, IdentifiedPort, OPENDIAG_USB_PID, OPENDIAG_USB_VID,
-    PROTOCOL_INTERFACE, PortDescription, PortRole, PortSelection, SelectionKind, SerialError,
-    SerialLine, SerialSettings, SerialStream, UsbIds, check_elm327_identity, open_elm327_port,
-    opendiag_ports, select_port,
+    CONSOLE_INTERFACE, DEFAULT_SETTLE, Elm327Port, IdentifiedPort, OPENDIAG_USB_PID,
+    OPENDIAG_USB_VID, PROTOCOL_INTERFACE, PortDescription, PortRole, PortSelection, SelectionKind,
+    SerialError, SerialLine, SerialSettings, SerialStream, UsbIds, check_elm327_identity,
+    open_elm327_port, opendiag_ports, select_console_port, select_port,
 };
 pub use transport::{Elm327Timing, Elm327Transport};
 

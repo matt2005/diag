@@ -1,4 +1,4 @@
-# OpenDIAG Android app
+# OpenCarDev-Diag Android app
 
 A single-activity Compose app (application id `org.opendiag.app`). It shows the Rust core's
 `core_version()`, a header that reads "Adapter connected" or "No adapter connected" from USB attach

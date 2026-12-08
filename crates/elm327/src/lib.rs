@@ -31,6 +31,8 @@ pub const FUNCTIONAL_ID: u32 = 0x7DF;
 /// is built from this constant alone, so no caller can pick another service byte.
 const SERVICE_READ_DATA_BY_IDENTIFIER: u8 = 0x22;
 const SERVICE_TESTER_PRESENT: u8 = 0x3E;
+/// Mode 01 PID 00 (supported PIDs), the request `find_protocol` lets AUTO search with.
+const PROTOCOL_PROBE_REQUEST: &str = "0100";
 
 /// The first byte of a negative response, and the code that asks the tester to wait.
 const NEGATIVE_RESPONSE: u8 = 0x7F;
@@ -481,6 +483,15 @@ impl<S: ByteStream> Elm327Link<S> {
             }
             return self.exchange_on_bus(request, spec);
         };
+        // A link that has not found the bus yet cannot tell an ECU that ignores this
+        // request from a bus with nobody on it: AUTO searches with the first request it is
+        // given, and a search that hears nothing says UNABLE TO CONNECT: "tried all of the
+        // available protocols, and could not detect a compatible one" (ELM327DSL v2.3
+        // p. 93), where NO DATA is no response to a request within the `AT ST` time
+        // (p. 92). So the bus is found first, with a request every OBD-II vehicle answers.
+        if !self.protocol_verified {
+            self.find_protocol()?;
+        }
         // Unknown before the first write: that write may reach the adapter even when
         // the stream reports it as failed.
         self.header = HeaderState::Unknown;
@@ -492,6 +503,22 @@ impl<S: ByteStream> Elm327Link<S> {
         let parsed = result?;
         restored?;
         Ok(parsed)
+    }
+
+    /// Lets the adapter's AUTO search find the bus with a functional mode 01 PID 00
+    /// request, the supported-PID request every OBD-II vehicle answers, and checks the
+    /// protocol it found (`verify_protocol`). Read-only. The reply is not used: only the
+    /// adapter's state matters, so the physical request that follows runs on a bus that
+    /// is already found, and an ECU that stays silent on it is silent (`Silent`, a
+    /// timeout) and not a failed search. An adapter error line, `UNABLE TO CONNECT` for
+    /// one, fails the call here, with this request named in the message.
+    fn find_protocol(&mut self) -> Result<(), CoreError> {
+        let spec = ExchangeSpec {
+            target: None,
+            reply: ReplyKind::Functional { responders: &[] },
+            wait: self.reply_wait,
+        };
+        self.exchange(PROTOCOL_PROBE_REQUEST, &spec).map(|_| ())
     }
 
     /// Steps 3 to 5 of `exchange`, which is its only caller.
@@ -576,7 +603,8 @@ impl<S: ByteStream> Elm327Link<S> {
 
     /// Reads one data identifier (service 0x22) from the ECU at `request_id` and returns
     /// the data after the DID echo. Read-only: no session, security, write, clear or
-    /// reset service is sent.
+    /// reset service is sent. On a link that has not found the bus, a functional mode 01
+    /// PID 00 request goes first (`find_protocol`).
     ///
     /// Only 11-bit CAN IDs (0x000 to 0x7FF) are supported for now; anything larger is
     /// refused with `InvalidArgument` before a byte is written. The adapter is pointed
@@ -612,8 +640,9 @@ impl<S: ByteStream> Elm327Link<S> {
 
     /// Sends TesterPresent (0x3E 0x00) to the ECU at `request_id` and reports what came
     /// back on `response_id`, sorted as `uds::tester_present_reply` sorts it for any other
-    /// link. Read-only: TesterPresent is the only service sent. The adapter is restored as
-    /// in `read_data_by_identifier`.
+    /// link. Read-only: TesterPresent is the only service sent to the ECU, after the mode 01
+    /// PID 00 request that finds the bus if this link has not found it (`find_protocol`).
+    /// The adapter is restored as in `read_data_by_identifier`.
     pub fn tester_present(
         &mut self,
         request_id: u32,
@@ -655,7 +684,8 @@ impl EcuProbe {
 
 impl<S: ByteStream> Elm327Link<S> {
     /// Sends TesterPresent (0x3E 0x00) to each `(request_id, response_id)` candidate in turn
-    /// and reports each. Read-only: TesterPresent is the only service sent. The list must hold
+    /// and reports each. Read-only: TesterPresent is the only service sent to an ECU, after one
+    /// mode 01 PID 00 request that finds the bus (`find_protocol`). The list must hold
     /// 1 to `MAX_FIND_ECUS` candidates with 11-bit IDs, and every candidate is checked before
     /// anything is sent, so a refused list writes nothing at all. A silent ECU is a result, not
     /// an error. A failure on one candidate is recorded against it and the next is still
@@ -672,11 +702,18 @@ impl<S: ByteStream> Elm327Link<S> {
             check_standard_ids(request_id, response_id)?;
         }
         self.initialise()?;
+        // The bus is found once for the whole list. With nobody on it, every candidate
+        // gets that same failure and nothing more is sent, instead of one search each.
+        let bus = self.find_protocol();
         let mut probes = Vec::with_capacity(candidates.len());
         for &(request_id, response_id) in candidates {
             // Each check sets its own ATSH and ATCRA first, so a failed restore after one
             // candidate does not leave the next pointed at the wrong ECU.
-            let (reply, failure) = match self.tester_present(request_id, response_id) {
+            let checked = match &bus {
+                Ok(()) => self.tester_present(request_id, response_id),
+                Err(error) => Err(error.clone()),
+            };
+            let (reply, failure) = match checked {
                 Ok(reply) => (reply, None),
                 Err(error) => (TesterPresentReply::Silent, Some(error)),
             };
@@ -1633,20 +1670,25 @@ mod tests {
     }
 
     #[test]
-    fn a_did_read_checks_the_protocol_after_its_reply_and_a_refusal_covers_it() {
+    fn a_did_read_checks_the_protocol_after_the_probe_and_a_refusal_stops_it_before_any_ecu_is_addressed()
+     {
         let stream = ScriptedStream::with_chunks(
-            &format!(
-                "{BASE_SETUP}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>ATDPN\rA8\r\r>\
-                 ATDP\rISO 15765-4 (CAN 11/250)\r\r>{RESTORED}"
-            ),
+            &format!("{BASE_SETUP}{PROBED}ATDPN\rA8\r\r>ATDP\rISO 15765-4 (CAN 11/250)\r\r>"),
             6,
         );
         assert!(matches!(
             read(&stream),
             Err(CoreError::Adapter { description, .. }) if description.starts_with("ELM327 protocol A8")
         ));
-        // The restore still runs after the refusal.
-        assert_eq!(stream.written.lock().unwrap().last().unwrap(), RESTORE[1]);
+        // The bus is checked on the probe, before the ECU's header and receive address
+        // are written, and the functional header is the one left in place.
+        let written = stream.written.lock().unwrap();
+        assert!(
+            !written
+                .iter()
+                .any(|w| w == "ATSH7E0\r" || w == "ATCRA7E8\r")
+        );
+        assert!(!written.iter().any(|w| w == "22F190\r"));
     }
 
     #[test]
@@ -1687,7 +1729,7 @@ mod tests {
     fn find_ecus_reports_each_candidate_and_counts_the_ones_that_are_there() {
         let reply = frames(ECU_REPLY, &[0x7E, 0x00]);
         let stream = ScriptedStream::with_chunks(
-            &format!("{SETUP}{ADDRESSING}3E00\r{reply}\r>{RESTORED}"),
+            &format!("{SETUP}{PROBE}{ADDRESSING}3E00\r{reply}\r>{RESTORED}"),
             6,
         )
         .with_dpn("6");
@@ -2052,6 +2094,15 @@ mod tests {
     const RESTORE: [&str; 2] = ["ATAR\r", "ATSH7DF\r"];
     const ADDRESSING: &str = "ATSH7E0\rOK\r\r>ATCRA7E8\rOK\r\r>";
     const RESTORED: &str = "ATAR\rOK\r\r>ATSH7DF\rOK\r\r>";
+    /// The mode 01 PID 00 request a physical request starts with on a link that has not found
+    /// the bus (`find_protocol`): one ECU answers.
+    const PROBE: &str = "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r\r>";
+    /// What a physical request on a link past `BASE_SETUP` writes before it addresses the ECU:
+    /// the functional header is restored (it is not known yet), then the probe.
+    const PROBED: &str = concat!(
+        "ATAR\rOK\r\r>ATSH7DF\rOK\r\r>",
+        "0100\rSEARCHING...\r7E8 06 41 00 BE 3E A8 13 \r\r>"
+    );
 
     fn read(stream: &ScriptedStream) -> Result<Vec<u8>, CoreError> {
         link(stream.clone()).read_data_by_identifier(ECU, ECU_REPLY, 0xF190)
@@ -2061,7 +2112,7 @@ mod tests {
     /// (lines, no prompt), then the restore.
     fn did_pipe(reply: &str) -> ScriptedStream {
         ScriptedStream::with_chunks(
-            &format!("{BASE_SETUP}{ADDRESSING}22F190\r{reply}\r>{RESTORED}"),
+            &format!("{BASE_SETUP}{PROBED}{ADDRESSING}22F190\r{reply}\r>{RESTORED}"),
             6,
         )
         .with_dpn("6")
@@ -2069,7 +2120,7 @@ mod tests {
 
     fn tester_present_pipe(reply: &str) -> ScriptedStream {
         ScriptedStream::with_chunks(
-            &format!("{BASE_SETUP}{ADDRESSING}3E00\r{reply}\r>{RESTORED}"),
+            &format!("{BASE_SETUP}{PROBED}{ADDRESSING}3E00\r{reply}\r>{RESTORED}"),
             6,
         )
         .with_dpn("6")
@@ -2150,10 +2201,15 @@ mod tests {
             writes(
                 &BASE_WRITES,
                 &[
+                    // The functional header, then the probe that finds the bus and the
+                    // protocol check it is followed by.
+                    RESTORE[0],
+                    RESTORE[1],
+                    "0100\r",
+                    "ATDPN\r",
                     "ATSH7E0\r",
                     "ATCRA7E8\r",
                     "3E00\r",
-                    "ATDPN\r",
                     RESTORE[0],
                     RESTORE[1]
                 ]
@@ -2381,8 +2437,11 @@ mod tests {
 
     #[test]
     fn an_adapter_that_refuses_the_addressing_commands_stops_the_read() {
-        let pipe =
-            ScriptedStream::with_chunks(&format!("{BASE_SETUP}ATSH7E0\r?\r\r>{RESTORED}"), 6);
+        let pipe = ScriptedStream::with_chunks(
+            &format!("{BASE_SETUP}{PROBED}ATSH7E0\r?\r\r>{RESTORED}"),
+            6,
+        )
+        .with_dpn("6");
         assert_eq!(
             read(&pipe),
             Err(CoreError::Adapter {
@@ -2392,7 +2451,18 @@ mod tests {
         );
         assert_eq!(
             *pipe.written.lock().unwrap(),
-            writes(&BASE_WRITES, &["ATSH7E0\r", RESTORE[0], RESTORE[1]])
+            writes(
+                &BASE_WRITES,
+                &[
+                    RESTORE[0],
+                    RESTORE[1],
+                    "0100\r",
+                    "ATDPN\r",
+                    "ATSH7E0\r",
+                    RESTORE[0],
+                    RESTORE[1]
+                ]
+            )
         );
     }
 
@@ -2408,7 +2478,7 @@ mod tests {
     fn link_with_a_failed_restore(then: &str) -> (Elm327Link<ScriptedStream>, ScriptedStream) {
         let stream = ScriptedStream::with_chunks(
             &format!(
-                "{BASE_SETUP}{ADDRESSING}22F190\r{}\r>ATAR\r?\r\r>{then}",
+                "{BASE_SETUP}{PROBED}{ADDRESSING}22F190\r{}\r>ATAR\r?\r\r>{then}",
                 did_reply()
             ),
             6,
@@ -2446,7 +2516,17 @@ mod tests {
             link_with_a_failed_restore(&format!("ATAR\r?\r\r>{RESTORED}{ONE_ECU}"));
         let _ = link.read_data_by_identifier(ECU, ECU_REPLY, 0xF190);
         assert_eq!(mode_01(&mut link), Err(adapter_refused("ATAR")));
-        assert!(!stream.written.lock().unwrap().iter().any(|w| w == "0100\r"));
+        // The only 0100 so far is the probe, sent before the ECU was addressed: the refused
+        // request sent nothing on the bus.
+        let mode_01s = |s: &ScriptedStream| {
+            s.written
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|w| *w == "0100\r")
+                .count()
+        };
+        assert_eq!(mode_01s(&stream), 1);
         // No permanent latch: once the adapter answers, the link works again.
         assert_eq!(mode_01(&mut link).map(|r| r.len()), Ok(1));
         let written = stream.written.lock().unwrap();
@@ -2460,7 +2540,7 @@ mod tests {
     fn a_failed_read_does_not_hide_a_failed_restore() {
         let stream = ScriptedStream::with_chunks(
             &format!(
-                "{BASE_SETUP}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>ATAR\r?\r\r>{RESTORED}{ONE_ECU}"
+                "{BASE_SETUP}{PROBED}{ADDRESSING}22F190\r7E8 03 7F 22 33 \r\r>ATAR\r?\r\r>{RESTORED}{ONE_ECU}"
             ),
             6,
         )

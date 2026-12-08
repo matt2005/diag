@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use opencardev_commands::Failure;
 use opencardev_commands::request::{DriverArgs, Elm327Args, MonitorArgs, MonitorForm, Target};
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ErrorKind, GuiError};
 use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 use crate::platform::{
-    AdapterChoice, Listing, Platform, ReadRequest, RealPlatform, Request, StopFlag,
+    AdapterChoice, DebugLogRun, Listing, Platform, ReadRequest, RealPlatform, Request, StopFlag,
 };
 use crate::worker::Worker;
 
@@ -139,12 +139,24 @@ pub struct RunResult {
     pub lines: Vec<String>,
 }
 
+/// The debug log's form, as the webview sends it: the folder, the optional console port and the
+/// evidence as typed. The shared command checks them; the webview checks nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DebugLogInput {
+    pub folder: String,
+    pub port: Option<String>,
+    pub evidence: String,
+}
+
 /// The GUI backend: every call the webview can make, one adapter operation at a time.
 pub struct Backend<P: Platform = RealPlatform, C: Clock = SystemClock> {
     worker: Worker,
     platform: Arc<P>,
     plans: PlanStore<Request, C>,
     stop: StopFlag,
+    /// The debug log in progress, if the switch is on. Held here and not on the worker: it
+    /// reads the console beside whatever operation owns the adapter.
+    debug_log: Mutex<Option<Box<dyn DebugLogRun>>>,
 }
 
 impl Backend<RealPlatform, SystemClock> {
@@ -235,7 +247,46 @@ impl<P: Platform, C: Clock> Backend<P, C> {
             platform: Arc::new(platform),
             plans: PlanStore::with_clock(clock),
             stop: StopFlag::default(),
+            debug_log: Mutex::new(None),
         }
+    }
+
+    /// Switches the debug log on: records the adapter's console to a new file. Read-only, so it
+    /// needs no plan and does not wait for the adapter's current operation. A second start while
+    /// one is running is refused, so one switch has one file.
+    pub fn debug_log_start(&self, input: &DebugLogInput) -> Result<Lines, GuiError> {
+        let mut held = self.debug_log.lock().expect("debug log state");
+        if held.is_some() {
+            return Err(GuiError::new(
+                ErrorKind::Usage,
+                "the debug log is already recording; switch it off first".to_owned(),
+            ));
+        }
+        let run = self
+            .platform
+            .debug_log_start(&input.folder, input.port.as_deref(), &input.evidence)
+            .map_err(GuiError::from)?;
+        let lines = run.started_lines();
+        *held = Some(run);
+        Ok(Lines { lines })
+    }
+
+    /// Switches the debug log off and reports what it recorded.
+    pub fn debug_log_stop(&self) -> Result<Lines, GuiError> {
+        let run = self
+            .debug_log
+            .lock()
+            .expect("debug log state")
+            .take()
+            .ok_or_else(|| {
+                GuiError::new(
+                    ErrorKind::Usage,
+                    "the debug log is not recording".to_owned(),
+                )
+            })?;
+        run.stop()
+            .map(|lines| Lines { lines })
+            .map_err(GuiError::from)
     }
 
     /// Runs one platform call on the worker and wraps its lines.
@@ -573,6 +624,85 @@ pub(crate) mod tests {
             }
             Ok(lines)
         }
+        fn debug_log_start(
+            &self,
+            folder: &str,
+            port: Option<&str>,
+            evidence: &str,
+        ) -> Result<Box<dyn DebugLogRun>, Failure> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("debug_log_start {folder} {port:?} {evidence}"));
+            if let Some(failure) = self.fail_with.lock().unwrap().clone() {
+                return Err(failure);
+            }
+            Ok(Box::new(FakeDebugLog))
+        }
+    }
+
+    /// A debug log that records nothing, for the switch's state.
+    struct FakeDebugLog;
+
+    impl DebugLogRun for FakeDebugLog {
+        fn started_lines(&self) -> Vec<String> {
+            vec!["recording".to_owned()]
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<String>, Failure> {
+            Ok(vec!["stopped".to_owned()])
+        }
+    }
+
+    fn debug_form() -> DebugLogInput {
+        DebugLogInput {
+            folder: "logs".to_owned(),
+            port: Some("COM6".to_owned()),
+            evidence: "bench".to_owned(),
+        }
+    }
+
+    /// SIMULATED. The switch starts and stops a debug log without a plan or the worker, and the
+    /// form reaches the platform as typed.
+    #[test]
+    fn the_debug_log_starts_and_stops_without_a_plan() {
+        let (backend, script) = backend();
+
+        let started = backend.debug_log_start(&debug_form()).expect("start");
+        assert_eq!(started.lines, ["recording"]);
+        let stopped = backend.debug_log_stop().expect("stop");
+        assert_eq!(stopped.lines, ["stopped"]);
+
+        assert_eq!(
+            *script.calls.lock().unwrap(),
+            ["debug_log_start logs Some(\"COM6\") bench"]
+        );
+        assert_eq!(backend.pending_plans(), 0);
+    }
+
+    /// SIMULATED. One switch has one file: a second start is refused, and stopping a log that is
+    /// not recording is refused.
+    #[test]
+    fn the_debug_log_cannot_start_twice_or_stop_when_off() {
+        let (backend, _) = backend();
+        assert_eq!(backend.debug_log_stop().unwrap_err().kind, ErrorKind::Usage);
+
+        backend.debug_log_start(&debug_form()).expect("start");
+        let second = backend.debug_log_start(&debug_form()).unwrap_err();
+        assert_eq!(second.kind, ErrorKind::Usage);
+        backend.debug_log_stop().expect("stop");
+        backend.debug_log_start(&debug_form()).expect("start again");
+    }
+
+    /// SIMULATED. A failed start keeps its shared text and leaves the switch off.
+    #[test]
+    fn a_failed_debug_log_start_leaves_the_switch_off() {
+        let (backend, script) = backend();
+        *script.fail_with.lock().unwrap() = Some(Failure::Operation("cannot open COM6".to_owned()));
+
+        let error = backend.debug_log_start(&debug_form()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Operation);
+        assert!(backend.debug_log_stop().is_err());
     }
 
     fn backend() -> (Backend<Arc<Scripted>>, Arc<Scripted>) {

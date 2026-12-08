@@ -8,8 +8,8 @@ use opencardev_commands::request::{
     BusArgs, DriverArgs, Elm327Args, MonitorArgs, ReadDidArgs, ScanArgs, Target,
 };
 use opencardev_commands::{
-    Failure, elm327_read_did, monitor, open_elm327, open_elm327_stream, open_elm327_stream_named,
-    open_transport, open_transport_identified, ops,
+    DebugLog, Failure, elm327_read_did, monitor, open_elm327, open_elm327_stream,
+    open_elm327_stream_named, open_transport, open_transport_identified, ops,
 };
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
@@ -269,6 +269,28 @@ pub trait Platform: Send + Sync + 'static {
     /// Runs `request` and returns its result lines. Opens the adapter again and repeats every
     /// check, so a plan made earlier never runs on an adapter that has changed.
     fn run(&self, request: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure>;
+    /// Starts recording the adapter's console to a new file in `folder`, from `port` or the one
+    /// console port the platform lists. Read-only: the console is only read, so this is not a
+    /// request that needs a plan or a confirmation, and it runs beside any other operation.
+    fn debug_log_start(
+        &self,
+        _folder: &str,
+        _port: Option<&str>,
+        _evidence: &str,
+    ) -> Result<Box<dyn DebugLogRun>, Failure> {
+        Err(Failure::Unsupported(
+            "the debug log is not available on this platform".to_owned(),
+        ))
+    }
+}
+
+/// A debug log in progress, as the backend holds it between the switch going on and off.
+pub trait DebugLogRun: Send {
+    /// The lines shown when it started.
+    fn started_lines(&self) -> Vec<String>;
+    /// Stops it and returns the lines shown when it ended. A failed write to the file is the
+    /// failure, so a log is never silently short.
+    fn stop(self: Box<Self>) -> Result<Vec<String>, Failure>;
 }
 
 /// The output of a shared command, which writes lines to a sink, as separate lines.
@@ -385,6 +407,29 @@ impl Platform for RealPlatform {
             }
             Request::Monitor(args) => run_monitor(args, stop),
         }
+    }
+
+    fn debug_log_start(
+        &self,
+        folder: &str,
+        port: Option<&str>,
+        evidence: &str,
+    ) -> Result<Box<dyn DebugLogRun>, Failure> {
+        let log = DebugLog::start_form(folder, port, evidence)?;
+        Ok(Box::new(RealDebugLog(log)))
+    }
+}
+
+/// The real debug log: the shared command's capture, held until the switch goes off.
+struct RealDebugLog(DebugLog);
+
+impl DebugLogRun for RealDebugLog {
+    fn started_lines(&self) -> Vec<String> {
+        vec![self.0.started_line()]
+    }
+
+    fn stop(self: Box<Self>) -> Result<Vec<String>, Failure> {
+        Ok(vec![self.0.stop()?.describe()])
     }
 }
 

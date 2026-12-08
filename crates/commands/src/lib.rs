@@ -8,6 +8,7 @@
 
 pub mod adapters;
 pub mod confirm;
+pub mod debug_log;
 pub mod error;
 pub mod monitor;
 pub mod open;
@@ -15,6 +16,7 @@ pub mod ops;
 pub mod request;
 
 pub use confirm::{Confirm, Plan, authorize, authorize_lines, output_failure};
+pub use debug_log::{DebugLog, DebugLogOutcome};
 pub use error::Failure;
 pub use open::{
     elm327_read_did, open_elm327, open_elm327_stream, open_elm327_stream_named, open_transport,

@@ -124,6 +124,24 @@
     </section>
 
     <section>
+      <h2>Debug log</h2>
+      <p class="hint">Needs the OpenDIAG adapter on USB. Records the adapter's own log lines, from its console (its second serial port), to a new file while the switch is on. The console is only read; nothing is sent to it. Leave the port empty to find the console by its USB interface; name it when two adapters are connected.</p>
+      <div class="row">
+        <label><input id="debug-on" type="checkbox"> Record the adapter's console</label>
+        <label>Folder <input id="debug-folder" type="text" size="30" spellcheck="false"></label>
+        <label>Console port (empty: find it) <input id="debug-port" type="text" size="10" spellcheck="false"></label>
+        <label>This log is
+          <select id="debug-evidence">
+            <option value="">not stated</option>
+            <option value="bench">bench</option>
+            <option value="vehicle">vehicle</option>
+          </select>
+        </label>
+      </div>
+      <div id="debug-status" role="status"></div>
+    </section>
+
+    <section>
       <h2>Output</h2>
       <div class="row"><button id="stop-run" type="button" disabled>Stop capture</button></div>
       <div id="status" role="status"></div>

@@ -42,6 +42,17 @@ interface SerialLink {
 }
 
 /**
+ * A serial link that can only be read, for the adapter's console. The firmware shell behind that
+ * port can change the adapter (modes, pin drivers), so the debug log never writes to it: the core
+ * capture never calls write, and this makes any call fail as well.
+ */
+internal class ReadOnlyLink(private val inner: SerialLink) : SerialLink {
+    override fun read(buffer: ByteArray, timeoutMs: Int): Int = inner.read(buffer, timeoutMs)
+    override fun write(bytes: ByteArray) = throw IOException("the adapter's console is read only")
+    override fun close() = inner.close()
+}
+
+/**
  * [BytePipe] over a USB serial port. Received bytes go through [QueuedBytePipe] (OD-A7):
  * a bounded queue owned here that counts drops. Rust calls [read], [write] and
  * [takeDroppedBytes] from the scan worker thread; the reader thread here only pushes.

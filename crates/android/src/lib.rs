@@ -435,6 +435,65 @@ pub fn can_monitor(
     })
 }
 
+/// Where a debug log's lines go. Kotlin implements it over the log file, and Rust calls it from
+/// the worker thread that runs the capture, so the methods must return quickly.
+#[uniffi::export(with_foreign)]
+pub trait ConsoleListener: Send + Sync {
+    /// One line for the log file: the header, the timed console lines, notes and the summary.
+    fn log_line(&self, line: String);
+
+    /// Asked after every read, including those that returned nothing. `false` stops the capture.
+    fn keep_going(&self) -> bool;
+}
+
+/// What a finished debug log reports.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConsoleOutcome {
+    pub lines: u64,
+    pub bytes: u64,
+    pub dropped: u64,
+    /// The console port went away before the listener stopped the capture.
+    pub port_lost: bool,
+    /// The closing line, as the log shows it.
+    pub summary: String,
+}
+
+/// Records the adapter's console behind `pipe` (its second USB serial port) as a debug log:
+/// every line goes to `listener` until it says stop or the port is lost. `adapter` names what
+/// Kotlin opened and `evidence` is what the user said the log is. Passive: the shared capture
+/// only reads the pipe, and its `write` is never called. Blocks for the length of the log, so
+/// call it from a worker thread of its own, beside the adapter's data port.
+#[uniffi::export]
+pub fn console_capture(
+    pipe: Arc<dyn BytePipe>,
+    adapter: String,
+    evidence: MonitorEvidence,
+    listener: Arc<dyn ConsoleListener>,
+) -> ConsoleOutcome {
+    let mut source = opencardev_monitor::ReadOnlyStream(elm327::PipeStream::new(pipe));
+    let header = opencardev_monitor::ConsoleLogHeader {
+        program: opencardev_core::VERSION,
+        adapter: &adapter,
+        evidence: evidence.into(),
+        started: std::time::SystemTime::now(),
+    };
+    let started = std::time::Instant::now();
+    let summary = opencardev_monitor::run_console_capture(
+        &mut source,
+        opencardev_monitor::ConsoleStart::Fresh(&header),
+        &mut || started.elapsed(),
+        &mut |line| listener.log_line(line.to_owned()),
+        &mut || listener.keep_going(),
+    );
+    ConsoleOutcome {
+        lines: summary.lines,
+        bytes: summary.bytes,
+        dropped: summary.dropped,
+        port_lost: summary.end == opencardev_monitor::ConsoleEnd::PortLost,
+        summary: opencardev_monitor::describe_console_summary(&summary),
+    }
+}
+
 /// What an ELM327 reports about itself, from read-only queries. Optional fields are
 /// `None` when the adapter did not answer that query. The platform-free twin is
 /// `opencardev_elm327::AdapterInfo`; this record is the UniFFI copy Kotlin sees.

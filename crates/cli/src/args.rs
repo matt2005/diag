@@ -28,6 +28,7 @@ Usage:
   opencardev monitor  --transport elm327 [--port <name>] [--bitrate <bps>] [--seconds <n>]
                       [--frames <n>] [--out <file>] [--format <candump|csv>]
                       [--evidence <bench|vehicle>] [--yes]
+  any command that opens an adapter also takes [--debug-log <dir> [--debug-port <name>]]
 
 scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataByIdentifier
 (0x22) to the one --ecu. Both print the bus, the ECU IDs and the action, then ask for
@@ -68,6 +69,13 @@ writes what you say the capture is into the log header; without it the header sa
 stated`. The adapter returns to ELM327 mode when the port closes. Bench only: do not connect
 the adapter to a vehicle without written authorization (OD-14).
 
+--debug-log <dir> (on any command that opens an adapter) also records the adapter's own log
+lines, from its console, to a new file debug-<date>-<time>.log in <dir> while the command runs.
+The console is the adapter's second USB serial port: it is found as the one OpenDIAG port on USB
+interface 2, or named with --debug-port <name> (required with two adapters, or where the
+interface number is not reported). It is only read, never written to, and an existing file is
+never overwritten. `adapters --transport elm327` lists the ports.
+
 Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +101,46 @@ pub enum Command {
 pub enum TransportKind {
     J2534,
     Elm327,
+}
+
+/// The debug-log options, which any command takes: record the adapter's console to a file
+/// beside the command's work. They are taken out of the arguments before the command's own
+/// parse, so no command has to list them and none can ignore them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DebugOptions {
+    /// `--debug-log <dir>`: the directory the new `debug-*.log` goes in. `None` is off.
+    pub dir: Option<String>,
+    /// `--debug-port <name>`: the console port, when it cannot be found by its interface.
+    pub port: Option<String>,
+}
+
+/// Splits `--debug-log <dir>` and `--debug-port <name>` out of the arguments. A flag with no
+/// value, a repeated flag, and `--debug-port` without `--debug-log` are usage errors.
+pub fn split_debug_options(args: &[String]) -> Result<(DebugOptions, Vec<String>), Failure> {
+    let mut options = DebugOptions::default();
+    let mut rest = Vec::with_capacity(args.len());
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let slot = match word.as_str() {
+            "--debug-log" => &mut options.dir,
+            "--debug-port" => &mut options.port,
+            _ => {
+                rest.push(word.clone());
+                continue;
+            }
+        };
+        let value = words
+            .next()
+            .filter(|value| !value.starts_with("--"))
+            .ok_or_else(|| usage(format!("{word} needs a value")))?;
+        if slot.replace(value.clone()).is_some() {
+            return Err(usage(format!("{word} was given twice")));
+        }
+    }
+    if options.port.is_some() && options.dir.is_none() {
+        return Err(usage("--debug-port needs --debug-log <dir>"));
+    }
+    Ok((options, rest))
 }
 
 /// Parses the arguments after the program name.
@@ -876,6 +924,43 @@ mod tests {
             "opens no port",
         ] {
             assert!(USAGE.contains(text), "USAGE lacks {text}");
+        }
+    }
+
+    /// SIMULATED. The debug-log options come out of any command line, wherever they stand, and
+    /// the rest is what the command parses.
+    #[test]
+    fn the_debug_log_options_are_taken_out_before_the_command_parses() {
+        let (options, rest) = split_debug_options(&words(
+            "monitor --debug-log logs --transport elm327 --debug-port COM6 --seconds 5",
+        ))
+        .expect("split");
+        assert_eq!(
+            options,
+            DebugOptions {
+                dir: Some("logs".to_owned()),
+                port: Some("COM6".to_owned()),
+            }
+        );
+        assert_eq!(rest, words("monitor --transport elm327 --seconds 5"));
+        assert!(parse(&rest).is_ok());
+
+        let (off, same) = split_debug_options(&words("voltage --transport elm327")).expect("none");
+        assert_eq!(off, DebugOptions::default());
+        assert_eq!(same, words("voltage --transport elm327"));
+    }
+
+    /// SIMULATED. A missing value, a repeat and a port without a log are usage errors.
+    #[test]
+    fn a_malformed_debug_log_option_is_a_usage_error() {
+        for line in [
+            "monitor --debug-log",
+            "monitor --debug-log --yes",
+            "monitor --debug-log a --debug-log b",
+            "monitor --debug-port COM6",
+        ] {
+            let error = split_debug_options(&words(line)).expect_err(line);
+            assert!(error.is_usage(), "{line}: {error}");
         }
     }
 

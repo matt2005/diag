@@ -10,6 +10,12 @@ use crate::input::EcuIdPair;
 pub const AUTO_SEARCH_NOTICE: &str = "Read-only. If the adapter has not found the vehicle's \
 protocol yet, it first searches the bus for it (AUTO), which can put its own traffic on the bus.";
 
+/// What a physical request (Find ECUs, Read DID) sends first on an ELM327 link: the link lets the
+/// adapter find the bus with a mode 01 request, so an ECU that ignores the request is silent and
+/// not a failed search (`Elm327Link::find_protocol`).
+pub const PROTOCOL_PROBE_NOTICE: &str =
+    "OBD mode 01 PID 00 (supported PIDs, a read-only request) once, to find the protocol,";
+
 /// A CAN ID as every surface shows it, for example `0x7E8`.
 pub fn ecu_id(id: u32) -> String {
     format!("0x{id:X}")
@@ -27,8 +33,8 @@ pub fn ecu_pair_line(request_id: u32, response_id: u32) -> String {
 /// The sentence the confirmation dialog shows before a ReadDataByIdentifier is sent.
 pub fn describe_read_did(request_id: u32, response_id: u32, did: u16) -> String {
     format!(
-        "{AUTO_SEARCH_NOTICE} It then transmits ReadDataByIdentifier 0x22 {did:04X}, a \
-diagnostic read, not a write service, to ECU {} (reply {}).",
+        "{AUTO_SEARCH_NOTICE} It then sends {PROTOCOL_PROBE_NOTICE} and transmits \
+ReadDataByIdentifier 0x22 {did:04X}, a diagnostic read, not a write service, to ECU {} (reply {}).",
         ecu_id(request_id),
         ecu_id(response_id)
     )
@@ -47,8 +53,8 @@ pub fn describe_find_ecus(pairs: &[EcuIdPair]) -> String {
         })
         .collect();
     format!(
-        "{AUTO_SEARCH_NOTICE} It then transmits TesterPresent (0x3E 00), a diagnostic request, \
-not a write service, to each listed request ID: {}.",
+        "{AUTO_SEARCH_NOTICE} It then sends {PROTOCOL_PROBE_NOTICE} and transmits TesterPresent \
+(0x3E 00), a diagnostic request, not a write service, to each listed request ID: {}.",
         listed.join(", ")
     )
 }
@@ -251,7 +257,8 @@ mod tests {
         assert!(text.starts_with(AUTO_SEARCH_NOTICE), "{text}");
         assert_eq!(
             text.strip_prefix(AUTO_SEARCH_NOTICE).unwrap(),
-            " It then transmits ReadDataByIdentifier 0x22 F190, a diagnostic read, not a write \
+            " It then sends OBD mode 01 PID 00 (supported PIDs, a read-only request) once, to find \
+the protocol, and transmits ReadDataByIdentifier 0x22 F190, a diagnostic read, not a write \
 service, to ECU 0x7E0 (reply 0x7E8)."
         );
     }
@@ -268,7 +275,13 @@ service, to ECU 0x7E0 (reply 0x7E8)."
                 response_id: 0x19,
             },
         ]);
-        assert!(text.contains("TesterPresent (0x3E 00)"), "{text}");
+        assert!(
+            text.contains(
+                "It then sends OBD mode 01 PID 00 (supported PIDs, a read-only request) once, to \
+find the protocol, and transmits TesterPresent (0x3E 00)"
+            ),
+            "{text}"
+        );
         assert!(text.contains("not a write service"), "{text}");
         assert!(
             text.ends_with("to each listed request ID: 0x7E0 (reply 0x7E8), 0x18 (reply 0x19)."),

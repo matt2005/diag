@@ -17,3 +17,7 @@ COMMIT_MESSAGE*
 
 # Capture logs pulled from a phone or saved from a run stay local
 logs/
+
+# Core dumps a crashed test or build process leaves (core.<pid>). Not a bare `core`, which
+# would also ignore the crates/core directory.
+core.[0-9]*

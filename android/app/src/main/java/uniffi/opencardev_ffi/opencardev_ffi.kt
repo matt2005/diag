@@ -682,6 +682,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_core_version(
     ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_debug_log_file_name(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_debug_log_notice(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_debug_log_started_line(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_decode_pid(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_decoded_pid_numbers(
@@ -772,6 +778,12 @@ internal object UniffiLib {
     external fun uniffi_opencardev_ffi_fn_func_auto_search_notice(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_debug_log_file_name(`epochSeconds`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_debug_log_notice(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_debug_log_started_line(`path`: RustBuffer.ByValue,`source`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_decode_pid(`pid`: Byte,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -970,6 +982,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_core_version() and 0xFFFF) != 14130) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_debug_log_file_name() and 0xFFFF) != 7194) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_debug_log_notice() and 0xFFFF) != 54383) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_debug_log_started_line() and 0xFFFF) != 50214) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_decode_pid() and 0xFFFF) != 48500) {
@@ -1241,6 +1262,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -2421,6 +2465,50 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
     UniffiLib.uniffi_opencardev_ffi_fn_func_core_version(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * `debug-YYYYMMDD-HHMMSS.log` for a time in seconds since the Unix epoch, the name every
+         * frontend gives a debug log.
+         */ fun `debugLogFileName`(`epochSeconds`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_debug_log_file_name(
+    
+        
+        FfiConverterULong.lower(`epochSeconds`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What the debug log switch does, shown beside the switch.
+         */ fun `debugLogNotice`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_debug_log_notice(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * The line shown when a debug log has started, for the file at `path` and the console named
+         * `source` (Android has no port name, so it says what it opened).
+         */ fun `debugLogStartedLine`(`path`: kotlin.String, `source`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_debug_log_started_line(
+    
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`source`),_status)
 }
     )
     }

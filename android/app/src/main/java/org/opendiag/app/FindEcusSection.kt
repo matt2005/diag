@@ -78,7 +78,7 @@ fun FindEcusSection(
             enabled = enabled && valid && state != FindEcusUiState.Running,
         ) { Text("Find") }
         Text(
-            "Read-only: sends only TesterPresent (0x3E 00) to each listed request ID. You confirm before it is sent.",
+            "Read-only: sends OBD mode 01 PID 00 once to find the protocol, then only TesterPresent (0x3E 00) to each listed request ID. You confirm before it is sent.",
         )
         when (state) {
             FindEcusUiState.Idle -> Unit

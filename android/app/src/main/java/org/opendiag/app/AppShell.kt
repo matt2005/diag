@@ -41,7 +41,7 @@ fun AppTopBar(adapterText: String, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("OpenDIAG", style = MaterialTheme.typography.titleLarge)
+            Text("OpenCarDev-Diag", style = MaterialTheme.typography.titleLarge)
             Text(adapterText, style = MaterialTheme.typography.labelLarge)
         }
     }

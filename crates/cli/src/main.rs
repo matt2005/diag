@@ -12,8 +12,8 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
 use opencardev_commands::{
-    Confirm, Failure, adapters, monitor, open_elm327, open_elm327_stream_named, open_transport,
-    ops, output_failure,
+    Confirm, DebugLog, Failure, adapters, monitor, open_elm327, open_elm327_stream_named,
+    open_transport, ops, output_failure,
 };
 use opencardev_monitor::Timing as MonitorTiming;
 use opencardev_services::exchange::Timing;
@@ -22,7 +22,9 @@ use args::{Command, USAGE};
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    let outcome = args::parse(&raw).and_then(run);
+    let outcome = args::split_debug_options(&raw)
+        .and_then(|(debug, rest)| args::parse(&rest).map(|command| (command, debug)))
+        .and_then(|(command, debug)| run_with_debug_log(command, &debug));
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
@@ -33,6 +35,27 @@ fn main() -> ExitCode {
             ExitCode::from(failure.exit_code())
         }
     }
+}
+
+/// Runs the command, with the adapter's console recorded beside it when `--debug-log` was
+/// given. The log starts before the command and is closed after it, whether the command
+/// succeeded or not, and the command's own result is the one returned. The console is only
+/// read.
+fn run_with_debug_log(command: Command, debug: &args::DebugOptions) -> Result<(), Failure> {
+    let Some(dir) = debug.dir.as_deref() else {
+        return run(command);
+    };
+    let evidence = match &command {
+        Command::Monitor(monitor_args) => monitor_args.evidence,
+        _ => opencardev_monitor::Evidence::NotStated,
+    };
+    let log = DebugLog::start(std::path::Path::new(dir), debug.port.as_deref(), evidence)?;
+    let result = run(command);
+    match log.stop() {
+        Ok(outcome) => println!("{}", outcome.describe()),
+        Err(failure) => eprintln!("opencardev: {failure}"),
+    }
+    result
 }
 
 fn run(command: Command) -> Result<(), Failure> {

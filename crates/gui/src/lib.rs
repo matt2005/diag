@@ -18,13 +18,15 @@ mod platform;
 mod worker;
 
 pub use backend::{
-    Backend, DtcChoice, FindEcusInput, Lines, MonitorInput, PlanView, ReadCurrentDataInput,
-    ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck, TerminalInput, TransportSpec,
+    Backend, DebugLogInput, DtcChoice, FindEcusInput, Lines, MonitorInput, PlanView,
+    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck,
+    TerminalInput, TransportSpec,
 };
 pub use error::{ErrorKind, GuiError};
 pub use plans::{Clock, MAX_PENDING_PLANS, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 pub use platform::{
-    AdapterChoice, AdapterOption, Listing, Platform, ReadRequest, RealPlatform, Request, StopFlag,
+    AdapterChoice, AdapterOption, DebugLogRun, Listing, Platform, ReadRequest, RealPlatform,
+    Request, StopFlag,
 };
 pub use worker::Worker;
 
@@ -45,6 +47,8 @@ pub const COMMANDS: &[&str] = &[
     "run_plan",
     "discard_plan",
     "stop_run",
+    "debug_log_start",
+    "debug_log_stop",
 ];
 
 #[cfg(test)]
@@ -55,7 +59,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_list_is_exactly_the_fourteen_read_only_commands() {
+    fn the_command_list_is_exactly_the_sixteen_read_only_commands() {
         assert_eq!(
             COMMANDS,
             [
@@ -72,7 +76,9 @@ mod tests {
                 "plan_terminal",
                 "run_plan",
                 "discard_plan",
-                "stop_run"
+                "stop_run",
+                "debug_log_start",
+                "debug_log_stop"
             ]
         );
         let mut sorted = COMMANDS.to_vec();
