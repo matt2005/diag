@@ -1,14 +1,20 @@
 # Android targets only; host builds are unchanged. cargo-ndk runs cargo from the
-# workspace, so it reads this file. max-page-size alone leaves PT_GNU_RELRO at an
-# unaligned address (verified with readelf); separate-code starts it on a 16 KB boundary.
+# workspace, so it reads this file.
+#
+# 16 KB page size (Android 15+): every LOAD segment must be aligned to 16 KB and the end of
+# PT_GNU_RELRO must fall on a 16 KB boundary. max-page-size aligns the segments; separate-code
+# starts RELRO on a 16 KB boundary; common-page-size rounds the END of RELRO to 16 KB (LLD rounds
+# it to 4 KB by default). Without the last flag libopencardev_android.so ended its RELRO at
+# 0xd5000 (a 4 KB multiple), measured with a program-header dump of the 0.1.7 and 0.1.8 APKs;
+# libopencardev_ffi.so only passed because its RELRO happened to be 0x4000 long.
 [target.aarch64-linux-android]
-rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
 
 [target.armv7-linux-androideabi]
-rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
 
 [target.x86_64-linux-android]
-rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
 
 [target.i686-linux-android]
-rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384", "-C", "link-arg=-Wl,-z,separate-code"]
