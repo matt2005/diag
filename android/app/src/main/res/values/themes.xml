@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <!-- The window behind Compose, before the first frame. Compose draws everything on top with
+         OpenDiagTheme; this only keeps the window from flashing the wrong colour. -->
+    <style name="Theme.OpenDIAG" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -14,17 +15,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
 /**
  * The four places the app is split into. Each holds the sections for one job, so a screen is short
  * enough to see at once. The names are labels only; what each section sends is unchanged.
  */
-enum class Screen(val label: String) {
-    ADAPTER("Adapter"),
-    READ("Read"),
-    MONITOR("Monitor"),
-    TERMINAL("Terminal"),
+enum class Screen(val label: String, val icon: ImageVector) {
+    ADAPTER("Adapter", NavIcons.Adapter),
+    READ("Read", NavIcons.Read),
+    MONITOR("Monitor", NavIcons.Monitor),
+    TERMINAL("Terminal", NavIcons.Terminal),
 }
 
 /**
@@ -53,7 +55,8 @@ fun AppNavigationBar(selected: Screen, onSelect: (Screen) -> Unit) {
             NavigationBarItem(
                 selected = screen == selected,
                 onClick = { onSelect(screen) },
-                icon = { Text(screen.label, style = MaterialTheme.typography.labelLarge) },
+                icon = { Icon(screen.icon, contentDescription = null) },
+                label = { Text(screen.label) },
             )
         }
     }

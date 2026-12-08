@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.imePadding
@@ -59,6 +60,8 @@ class MainActivity : ComponentActivity() {
     private var adapterAttached by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Draws behind the system bars and sets their icon colours from the dark or light mode.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         adapterAttached = usb.isAttached()
         usb.onPlugChanged = { attached ->
@@ -69,7 +72,7 @@ class MainActivity : ComponentActivity() {
             coreVersionText = result.getOrElse { "unavailable (${it.javaClass.simpleName})" }
         }
         setContent {
-            MaterialTheme {
+            OpenDiagTheme {
                 var screen by rememberSaveable { mutableStateOf(Screen.ADAPTER) }
                 val running = monitorState as? MonitorUiState.Running
                 CompositionLocalProvider(LocalBusyWith provides busy.busyWith) {
