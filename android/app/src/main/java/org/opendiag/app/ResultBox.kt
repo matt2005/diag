@@ -3,6 +3,7 @@ package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -73,5 +74,6 @@ fun IdField(label: String, value: String, error: String?, onChange: (String) -> 
         singleLine = true,
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
+        modifier = Modifier.fillMaxWidth(),
     )
 }

@@ -2,6 +2,7 @@
 package org.opendiag.app
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,7 @@ fun FindEcusSection(
             label = { Text("ECU pairs (REQUEST:REPLY)") },
             supportingText = { Text(parsedPairs.errorOrNull() ?: "1 to 32 pairs, e.g. 7E0:7E8 or 7E0:7E8, 7E1:7E9") },
             isError = !valid,
+            modifier = Modifier.fillMaxWidth(),
         )
         Button(
             onClick = { confirming = true },
