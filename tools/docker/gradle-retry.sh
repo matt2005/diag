@@ -20,7 +20,8 @@ download_failure='was not found in any of the following sources|Could not resolv
 n=1
 while :; do
     # The exit status goes through a file so the output still streams while it is also kept.
-    { ./gradlew "$@"; echo $? >"$log.rc"; } 2>&1 | tee "$log"
+    # Through sh: gradlew is not executable in the repository.
+    { sh ./gradlew "$@"; echo $? >"$log.rc"; } 2>&1 | tee "$log"
     rc=$(cat "$log.rc")
     [ "$rc" -eq 0 ] && exit 0
     if [ "$n" -ge "$attempts" ] || ! grep -Eq "$download_failure" "$log"; then
