@@ -6,8 +6,10 @@ It is **read-only**: it reads adapter information and battery voltage, a data id
 and ECU presence, and it has a terminal limited to a read-only allow-list. Every send is shown first and runs only
 after you confirm it. It never clears codes, writes, flashes or resets, and no pin or voltage control exists yet.
 
-**Status.** Built and tested on the host, on emulators and on the bench with an adapter and no vehicle. **Nothing has
-run on a vehicle.** Do not connect an adapter to a vehicle without authorization; use a bench setup first. The
+**Status.** Built and tested on the host, on emulators and on the bench with an adapter. **On a vehicle, only the
+Android app has run**: read-only requests to one vehicle on 2026-12-08 and 2026-12-09, under OD-14 approval given in
+chat (see Phase 14 of the plan for what was and was not shown). The command line and the desktop window have not run
+on a vehicle. Do not connect an adapter to a vehicle without authorization; use a bench setup first. The
 details, by phase, are in [docs/plan-opencardev-diag.md](docs/plan-opencardev-diag.md).
 
 ## Parts

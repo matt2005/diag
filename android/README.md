@@ -11,9 +11,9 @@ byte queue that counts drops. There is no Bluetooth code. All calls into Rust ru
 thread (`ScanWorker`), never the main thread.
 
 The terminal is read-only: it sends only the AT queries ATI, AT@1, ATRV, ATDP and ATDPN and OBD
-services 01, 02, 03, 07, 09 and 0A, and refuses anything else. A debug build only. It has run on the
-LDPlayer emulator and on a Pixel 8 Pro with the bench adapter and no vehicle; it has not been run
-against a vehicle or an ECU (`docs/phase-11-android.md`).
+services 01, 02, 03, 07, 09 and 0A, and refuses anything else. CI builds a debug and a release APK. It has run on the
+LDPlayer emulator and on a Pixel 8 Pro with the bench adapter, and on one vehicle (2026-12-08 and 2026-12-09, read-only
+requests, under OD-14 approval given in chat; `docs/phase-11-android.md` and Phase 14 of the plan).
 
 Pins: Kotlin 2.4.21, Gradle 9.9.2, AGP 9.5.1, compileSdk 37.1, build-tools 37.0.0, minSdk 26,
 Compose BOM 2026.11.01, JNA 5.12.0 (the minimum the UniFFI 0.32 manual names), JUnit 4.13.2. All are

@@ -126,4 +126,4 @@ release.
 macOS or arm64, the loopback gate (it needs the firmware repository's driver) and the phone `androidTest`s. There are
 no caches, so runs are slow, and the build is not checked for byte-for-byte reproducibility. The desktop image's apt
 packages are not version-pinned. `WebView2Loader.dll` is Microsoft's, under Microsoft's terms, which have not been
-checked. Nothing here has run on a vehicle.
+checked. Only the Android app has run on a vehicle (2026-12-08 and 2026-12-09); the packages built here for the command line and the desktop window have not.

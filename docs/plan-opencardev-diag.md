@@ -1,6 +1,6 @@
 # OpenCarDev-Diag plan
 
-Status as of 2026-12-03 (Phase 12 built and run on the bench, see Phase 12; earlier: Phase 14 added and Phases 3, 4, 5, 7, 8, 9, 10 and 11 closed or moved 2026-12-02, see Phase 14; Phases 7, 8 and 9 and the Android commit count updated 2026-12-01; Phase 10 updated 2026-11-30: Phase 10-A is done, recorded in `154bee4`; BLE, 10-B, is deferred. Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
+Status as of 2026-12-09 (vehicle runs 2026-12-08 and 2026-12-09, Phase 14 status below; Phase 12 built and run on the bench, see Phase 12; earlier: Phase 14 added and Phases 3, 4, 5, 7, 8, 9, 10 and 11 closed or moved 2026-12-02, see Phase 14; Phases 7, 8 and 9 and the Android commit count updated 2026-12-01; Phase 10 updated 2026-11-30: Phase 10-A is done, recorded in `154bee4`; BLE, 10-B, is deferred. Where things stand, Phase 11, and Phases 5 to 8 and OD-6 updated 2026-11-22; the gate line below is from 2026-11-21; other sections last edited 2026-11-21 or earlier). The invariants live in the architecture spine
 (`docs/architecture-opencardev-diag/architecture-opencardev-diag.md`). The reasoning behind each decision is in
 its memlog. Firmware and driver concerns are in `docs/j2534-review-notes.md`. This plan replaces the status
 sections that the spine previously carried.
@@ -19,9 +19,10 @@ sections that the spine previously carried.
 
 **Not done, and not run:**
 
-- Drivers have been loaded and adapters reached, on the bench and never on a vehicle: the CLI loaded the x86 OpenDIAG
+- Drivers have been loaded and adapters reached, on the bench: the CLI loaded the x86 OpenDIAG
   driver (Phase 10), and the desktop window loaded the OpenDIAG x64 driver on a Windows 10 machine (2026-12-03, user
-  report). No command has reached a vehicle. Hardware tests need explicit authorization (workspace rule).
+  report). Neither the CLI nor the desktop window has reached a vehicle. The Android app has (2026-12-08 and 2026-12-09,
+  see the Phase 14 status). Hardware tests need explicit authorization (workspace rule).
 - Phase 7 (Part A, 2026-11-29) and Phase 8 code exists: the preflight framework in `crates/core`, with no write path,
   and the read-only `opencardev` binary in `crates/cli`. Tests passed in the 2026-11-29 gate (599 tests, host only).
   On hardware, the Phase 10 bench steps (5 and 7) read pin 16 voltage through the driver, with no vehicle.
@@ -334,7 +335,7 @@ Order, lowest risk first: adapter voltage read (done, bench), receive-only liste
 
 Each run records the vehicle, the adapter, the evidence label (vehicle), and what was sent. Exit: each item has a recorded result, or is dropped by decision.
 
-Status (2026-12-03): nothing has run on a vehicle, and no item is approved. Item 8 (the desktop window) has been run on the bench without a vehicle: stage 1 and parts of stages 2 and 3 are done on user reports (see [desktop-bench-checklist.md](desktop-bench-checklist.md)); stage 4 (a named vehicle) has not run and needs its own written approval. The adapter's firmware was flashed on 2026-12-03 for the failed-search fix; that change is in `opendiag-firmware` pull request 5.
+Status (2026-12-09, corrects the 2026-12-03 line that follows): the Android app has run read-only requests on one vehicle, under OD-14 approval the user gave in chat for each session, with the adapter on the OBD-II connector and a Pixel 8 Pro over USB. **Vehicle** evidence, from the app's debug log, the monitor logs and screenshots (`plans/2026-12-07-opencardev-diag-bug-list.md` has the detail): 2026-12-08, engine running: Find ECUs and Read DID failed on `ATCRA` (B1), mode 03 and 07 reads failed on an odd-length reply (B2, fixed), and a 30 s CAN capture lost frames (B3, fixed by firmware rev 4 batching). 2026-12-09, ignition on and engine off, app 0.1.10, adapter `v1.0.5-15-g6d9c516`: Find ECUs `7E0:7E8` got the ECU's answer (negative response 0x12 to `3E00`), modes 03 and 07 read `no codes`, Read DID `22 F190` got negative response 0x31, and a 60 s listen-only capture recorded 36,535 frames with no loss marker. This covers items 2 and 5 only in part (one ECU, read-only requests, Android app, ELM327 over USB, one capture with and one without the engine on different firmware images) and step 7 of Phase 9 in part. Not covered: the CLI and the desktop window on a vehicle, J2534 requests on a vehicle, a second vehicle or ECU, multi-frame ISO-TP, mode 0A (it gave UNABLE TO CONNECT), the DTC screen with codes present, writes of any kind (none exist). Status (2026-12-03, historical): nothing had run on a vehicle, and no item was approved. Item 8 (the desktop window) has been run on the bench without a vehicle: stage 1 and parts of stages 2 and 3 are done on user reports (see [desktop-bench-checklist.md](desktop-bench-checklist.md)); stage 4 (a named vehicle) has not run and needs its own written approval. The adapter's firmware was flashed on 2026-12-03 for the failed-search fix; that change is in `opendiag-firmware` pull request 5.
 
 ## Decisions needed
 

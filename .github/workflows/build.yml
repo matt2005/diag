@@ -412,7 +412,8 @@ jobs:
               echo "- There are two APKs, a debug build and a release build, signed with a **throwaway key** (this run"
               echo "  had no signing secrets): they will not install over an earlier build. Uninstall that one first."
             fi
-            echo "- Nothing here has been run on a vehicle. Do not connect an adapter to a vehicle without"
+            echo "- Only the Android app has been run on a vehicle (read-only, one vehicle); the command line and the"
+            echo "  desktop window have not. Do not connect an adapter to a vehicle without"
             echo "  authorization; use a bench setup first."
             echo "- A program loads only a J2534 driver of its own bitness. The Windows command line comes in 32-bit"
             echo "  (for 32-bit drivers, most third-party ones) and 64-bit (for the OpenDIAG x64 driver); the"

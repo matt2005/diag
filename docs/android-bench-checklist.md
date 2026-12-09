@@ -1,6 +1,6 @@
 # Android bench and vehicle checklist
 
-**Status:** the Test adapter and Scan over USB steps have run on a Pixel 8 Pro with the bench adapter and no vehicle (see `phase-11-android.md`, milestone 6). No step has run on a vehicle, and the other steps are untested. Treat each step as untested until its result is recorded on this page with the device and the bus used.
+**Status:** the Test adapter and Scan over USB steps have run on a Pixel 8 Pro with the bench adapter and no vehicle (see `phase-11-android.md`, milestone 6). On a vehicle (2026-12-08 and 2026-12-09, read-only, OD-14 approval given in chat) the app ran Test adapter, Find ECUs, Read DID, modes 03 and 07 and the CAN monitor; details are in Phase 14 of `plan-opencardev-diag.md`. The other steps are untested. Treat each step as untested until its result is recorded on this page with the device and the bus used.
 
 ## What the app can do
 
