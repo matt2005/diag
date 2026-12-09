@@ -134,7 +134,12 @@ impl MonitorArgs {
             port: Elm327Args {
                 port: text(form.port),
             },
-            config: MonitorConfig::from_text(form.bitrate, form.seconds, form.frames)?,
+            config: MonitorConfig::from_text(
+                form.bitrate,
+                form.seconds,
+                form.frames,
+                crate::locale::output_locale(),
+            )?,
             evidence: Evidence::parse(form.evidence)?,
             format,
             out: text(form.out),

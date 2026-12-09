@@ -7,6 +7,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.AdapterInfo
 import uniffi.opencardev_android.describeAdapterInfo
@@ -23,10 +24,6 @@ sealed interface ScanUiState {
     /** The scan could not start (for example the native library did not load). Not an FfiError. */
     data class NotRun(val reason: String) : ScanUiState
 }
-
-const val USB_READ_ONLY_NOTICE =
-    "Read-only: OBD mode 01 only. Connect the adapter on the bench first; " +
-        "do not connect it to a vehicle without authorization."
 
 /**
  * Scan results over whatever pipe [onRun] uses. The caller says where the bytes come from.
@@ -45,18 +42,18 @@ fun ScanScreen(
     Section(null, modifier, AdapterUse.SCAN) {
         Button(onClick = onRun, enabled = state != ScanUiState.Running) { Text(runLabel) }
         if (onRunUsb != null) {
-            Button(onClick = onRunUsb, enabled = usbEnabled && state != ScanUiState.Running) { Text("Scan over USB") }
-            Text(USB_READ_ONLY_NOTICE)
+            Button(onClick = onRunUsb, enabled = usbEnabled && state != ScanUiState.Running) { Text(stringResource(R.string.scan_usb_button)) }
+            Text(stringResource(R.string.scan_usb_notice))
         }
         when (state) {
-            ScanUiState.Idle -> ResultMessage("Scan", "No scan has run.")
-            ScanUiState.Running -> ResultMessage("Scan", "Scanning...")
-            is ScanUiState.NotRun -> ResultMessage("Scan did not run", state.reason)
+            ScanUiState.Idle -> ResultMessage(stringResource(R.string.scan_heading), stringResource(R.string.scan_idle))
+            ScanUiState.Running -> ResultMessage(stringResource(R.string.scan_heading), stringResource(R.string.scan_running))
+            is ScanUiState.NotRun -> ResultMessage(stringResource(R.string.scan_not_run), state.reason)
             is ScanUiState.Done -> when (val outcome = state.outcome) {
-                is ScanOutcome.Failed -> FailureBox("Scan failed", outcome.failure)
+                is ScanOutcome.Failed -> FailureBox(stringResource(R.string.scan_failed), outcome.failure)
                 is ScanOutcome.Report -> {
                     if (outcome.ecus.isEmpty()) {
-                        ResultMessage("Scan", "No ECU answered.")
+                        ResultMessage(stringResource(R.string.scan_heading), stringResource(R.string.scan_no_ecu))
                     }
                     outcome.ecus.forEach { EcuBox(it) }
                 }
@@ -99,15 +96,15 @@ fun AdapterTestSection(
     modifier: Modifier = Modifier,
 ) {
     Section(null, modifier, AdapterUse.ADAPTER_TEST) {
-        Button(onClick = onTest, enabled = enabled && state != AdapterUiState.Running) { Text("Test adapter") }
+        Button(onClick = onTest, enabled = enabled && state != AdapterUiState.Running) { Text(stringResource(R.string.adapter_test_adapter)) }
         Text(
-            "Reads the adapter's version and settings only. Nothing is sent on the bus.",
+            stringResource(R.string.adapter_test_notice),
         )
         when (state) {
             AdapterUiState.Idle -> Unit
-            AdapterUiState.Running -> ResultMessage("Adapter", "Testing adapter...")
-            is AdapterUiState.NotRun -> ResultMessage("Adapter test did not run", state.reason)
-            is AdapterUiState.Failed -> FailureBox("Adapter test failed", state.failure)
+            AdapterUiState.Running -> ResultMessage(stringResource(R.string.adapter_heading), stringResource(R.string.adapter_testing))
+            is AdapterUiState.NotRun -> ResultMessage(stringResource(R.string.adapter_test_not_run), state.reason)
+            is AdapterUiState.Failed -> FailureBox(stringResource(R.string.adapter_test_failed), state.failure)
             is AdapterUiState.Info -> AdapterInfoBox(state.info)
         }
     }
@@ -115,7 +112,7 @@ fun AdapterTestSection(
 
 @Composable
 private fun AdapterInfoBox(info: AdapterInfo) {
-    ResultBox("Adapter") {
+    ResultBox(stringResource(R.string.adapter_heading)) {
         describeAdapterInfo(info).forEach { Text(it) }
     }
 }

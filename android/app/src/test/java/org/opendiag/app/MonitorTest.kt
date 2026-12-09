@@ -37,20 +37,20 @@ class MonitorTest {
 
     @Test
     fun theFormIsCheckedAndWordedByRust() {
-        val defaults = parseMonitorSettings("", "", "")
+        val defaults = parseMonitorSettings("", "", "", "en-US")
         assertEquals(MonitorSettings(500000u, 10u, 2000u), defaults)
-        assertTrue(describeMonitor(defaults).contains("Listen-only"))
-        assertTrue(describeMonitor(defaults).contains("Bench only"))
+        assertTrue(describeMonitor(defaults, "en-US").contains("Listen-only"))
+        assertTrue(describeMonitor(defaults, "en-US").contains("Bench only"))
 
-        val refused = parsed { parseMonitorSettings("400000", "", "") }
+        val refused = parsed { parseMonitorSettings("400000", "", "", "en-US") }
         assertEquals("bit rate takes 50000, 125000, 250000, 500000 or 1000000", refused.errorOrNull())
         assertEquals(
             "time limit takes whole seconds, 1 to 3600",
-            parsed { parseMonitorSettings("", "3601", "") }.errorOrNull(),
+            parsed { parseMonitorSettings("", "3601", "", "en-US") }.errorOrNull(),
         )
         // Seconds alone is a timed capture: the frame limit rises to its largest value.
-        assertEquals(MonitorSettings(500000u, 30u, 100000u), parseMonitorSettings("", "30", ""))
-        assertEquals(MonitorSettings(500000u, 30u, 500u), parseMonitorSettings("", "30", "500"))
+        assertEquals(MonitorSettings(500000u, 30u, 100000u), parseMonitorSettings("", "30", "", "en-US"))
+        assertEquals(MonitorSettings(500000u, 30u, 500u), parseMonitorSettings("", "30", "500", "en-US"))
         assertTrue(monitorFormHint().contains("timed capture"))
         assertEquals("not stated", monitorEvidenceLabel(MonitorEvidence.NOT_STATED))
         assertEquals("csv", monitorLogExtension(MonitorLogFormat.CSV))
@@ -180,6 +180,6 @@ class MonitorTest {
         val log = file.readLines()
         assertTrue(log.first().startsWith("# OpenCarDev-Diag CAN monitor log"))
         assertTrue(log.contains("# evidence: bench"))
-        assertEquals("# capture failed: timed out waiting for a reply. Next: check the connection, then run Test adapter", log.last())
+        assertEquals("# capture failed: failure.timeout", log.last())
     }
 }

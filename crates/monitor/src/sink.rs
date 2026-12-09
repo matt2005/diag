@@ -122,7 +122,7 @@ pub fn run_capture<S: ByteStream>(
         Err(error) => {
             log(&format!(
                 "# capture failed: {}",
-                opencardev_present::describe(error)
+                opencardev_present::describe_for_log(error)
             ));
         }
     }

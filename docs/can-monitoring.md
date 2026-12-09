@@ -98,7 +98,9 @@ tool that does not accept comments:
 
 `csv` has the same header, then `time_s,id,extended,length,data`. Times come from the adapter's 32-bit microsecond
 clock, followed across its wraps; the host's clock is used only for the `started` line. A failed capture writes
-`# capture failed: ...` as its last line, so a log never looks like a complete empty capture.
+`# capture failed: <message id> <parameters>` as its last line, for example `# capture failed: failure.timeout`, so a log
+never looks like a complete empty capture. The line is the message's id and raw parameters, not the English the user
+saw, so a log reads the same in any language.
 
 ## Limits
 

@@ -12,21 +12,23 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 /**
  * The four places the app is split into. Each holds the sections for one job, so a screen is short
  * enough to see at once. The names are labels only; what each section sends is unchanged.
  */
-enum class Screen(val label: String, val icon: ImageVector) {
-    ADAPTER("Adapter", NavIcons.Adapter),
-    READ("Read", NavIcons.Read),
-    MONITOR("Monitor", NavIcons.Monitor),
-    TERMINAL("Terminal", NavIcons.Terminal),
+enum class Screen(@StringRes val labelRes: Int, val icon: ImageVector) {
+    ADAPTER(R.string.nav_adapter, NavIcons.Adapter),
+    READ(R.string.nav_read, NavIcons.Read),
+    MONITOR(R.string.nav_monitor, NavIcons.Monitor),
+    TERMINAL(R.string.nav_terminal, NavIcons.Terminal),
 }
 
 /**
@@ -41,7 +43,7 @@ fun AppTopBar(adapterText: String, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("OpenCarDev-Diag", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.app_title), style = MaterialTheme.typography.titleLarge)
             Text(adapterText, style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -56,7 +58,7 @@ fun AppNavigationBar(selected: Screen, onSelect: (Screen) -> Unit) {
                 selected = screen == selected,
                 onClick = { onSelect(screen) },
                 icon = { Icon(screen.icon, contentDescription = null) },
-                label = { Text(screen.label) },
+                label = { Text(stringResource(screen.labelRes)) },
             )
         }
     }

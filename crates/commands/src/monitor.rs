@@ -369,7 +369,10 @@ mod tests {
             "{text}"
         );
         let log = std::fs::read_to_string(&path).unwrap();
-        assert!(log.contains("# capture failed: not supported:"), "{log}");
+        assert!(
+            log.contains("# capture failed: failure.unsupported capability="),
+            "{log}"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

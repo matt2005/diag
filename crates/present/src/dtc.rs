@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::failure::{ErrorView, describe_view};
+use crate::message::Locale;
 use crate::requests::{AUTO_SEARCH_NOTICE, ecu_id};
 
 pub use opencardev_services::obd::DtcList;
@@ -37,26 +38,26 @@ pub struct EcuCodes<'a> {
 
 /// One ECU's result line. An ECU whose reply was refused shows its failure, not "no codes":
 /// an empty list always means the ECU listed none.
-fn dtc_line(ecu: &EcuCodes<'_>) -> String {
+fn dtc_line(ecu: &EcuCodes<'_>, locale: Locale) -> String {
     let id = ecu_id(ecu.id);
     match &ecu.outcome {
         Ok([]) => format!("{id}: no codes"),
         Ok(codes) => format!("{id}: {}", codes.join(", ")),
-        Err(error) => format!("{id}: not read, {}", describe_view(*error)),
+        Err(error) => format!("{id}: not read, {}", describe_view(*error, locale)),
     }
 }
 
 /// The result lines, one per answering ECU. A silent bus is said so, not shown as empty.
-pub fn dtc_result_lines(ecus: &[EcuCodes<'_>]) -> Vec<String> {
+pub fn dtc_result_lines(ecus: &[EcuCodes<'_>], locale: Locale) -> Vec<String> {
     if ecus.is_empty() {
         return vec!["No ECU answered".to_owned()];
     }
-    ecus.iter().map(dtc_line).collect()
+    ecus.iter().map(|ecu| dtc_line(ecu, locale)).collect()
 }
 
 /// The result lines for the replies of `functional_dtc_list`, as the Android screen shows them
 /// (it reaches the same lines through the FFI records).
-pub fn dtc_reply_lines(replies: &[EcuDtcs]) -> Vec<String> {
+pub fn dtc_reply_lines(replies: &[EcuDtcs], locale: Locale) -> Vec<String> {
     let codes: Vec<Result<Vec<String>, ErrorView<'_>>> = replies
         .iter()
         .map(|reply| match &reply.codes {
@@ -75,7 +76,7 @@ pub fn dtc_reply_lines(replies: &[EcuDtcs]) -> Vec<String> {
             },
         })
         .collect();
-    dtc_result_lines(&views)
+    dtc_result_lines(&views, locale)
 }
 
 #[cfg(test)]
@@ -93,14 +94,17 @@ mod tests {
     fn an_ecu_with_codes_lists_them_under_its_id() {
         let list = ["P0133".to_owned(), "P0300".to_owned()];
         assert_eq!(
-            dtc_result_lines(&[codes(0x7E8, &list)]),
+            dtc_result_lines(&[codes(0x7E8, &list)], Locale::default()),
             ["0x7E8: P0133, P0300"]
         );
     }
 
     #[test]
     fn an_ecu_with_no_codes_says_so() {
-        assert_eq!(dtc_result_lines(&[codes(0x7E9, &[])]), ["0x7E9: no codes"]);
+        assert_eq!(
+            dtc_result_lines(&[codes(0x7E9, &[])], Locale::default()),
+            ["0x7E9: no codes"]
+        );
     }
 
     #[test]
@@ -113,7 +117,7 @@ mod tests {
             }),
         };
         assert_eq!(
-            dtc_result_lines(&[ecu]),
+            dtc_result_lines(&[ecu], Locale::default()),
             [
                 "0x7E8: not read, ECU refused service 0x03 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request"
             ]
@@ -148,25 +152,28 @@ mod tests {
             },
         ];
         assert_eq!(
-            dtc_reply_lines(&replies),
+            dtc_reply_lines(&replies, Locale::default()),
             [
                 "0x7E8: P0133",
                 "0x7E9: not read, ECU refused service 0x03 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request"
             ]
         );
-        assert_eq!(dtc_reply_lines(&[]), ["No ECU answered"]);
+        assert_eq!(dtc_reply_lines(&[], Locale::default()), ["No ECU answered"]);
     }
 
     #[test]
     fn a_silent_bus_is_said_not_shown_as_empty() {
-        assert_eq!(dtc_result_lines(&[]), ["No ECU answered"]);
+        assert_eq!(
+            dtc_result_lines(&[], Locale::default()),
+            ["No ECU answered"]
+        );
     }
 
     #[test]
     fn one_line_per_answering_ecu() {
         let one = ["P0133".to_owned()];
         assert_eq!(
-            dtc_result_lines(&[codes(0x7E8, &one), codes(0x7E9, &[])]),
+            dtc_result_lines(&[codes(0x7E8, &one), codes(0x7E9, &[])], Locale::default()),
             ["0x7E8: P0133", "0x7E9: no codes"]
         );
     }

@@ -1,140 +1,143 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- The words of this window live in the STRINGS object at the top of app.js. An element with
+     data-text="key" is filled from it at start-up, and data-placeholder="key" fills a placeholder;
+     write no English here. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>OpenCarDev-Diag</title>
+  <title data-text="pageTitle"></title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="banner">Read-only. This window reads from an adapter and never changes anything on a vehicle.</header>
+  <header class="banner" data-text="bannerReadOnly"></header>
 
   <main>
     <section>
-      <h2>Adapter</h2>
+      <h2 data-text="adapterHeading"></h2>
       <div class="row">
-        <label><input type="radio" name="transport" value="j2534" checked> J2534 driver</label>
-        <label><input type="radio" name="transport" value="elm327"> ELM327 serial</label>
+        <label><input type="radio" name="transport" value="j2534" checked> <span data-text="adapterJ2534Label"></span></label>
+        <label><input type="radio" name="transport" value="elm327"> <span data-text="adapterElm327Label"></span></label>
       </div>
       <div class="row">
-        <label>Found adapters <select id="choice" disabled></select></label>
-        <button id="list-adapters" type="button">Refresh list</button>
+        <label><span data-text="adapterFoundLabel"></span> <select id="choice" disabled></select></label>
+        <button id="list-adapters" type="button" data-text="adapterRefreshButton"></button>
       </div>
       <div id="j2534-fields" class="row">
-        <label>Driver path <input id="driver" type="text" size="44" spellcheck="false"></label>
-        <label>Device name <input id="device" type="text" size="20" spellcheck="false"></label>
+        <label><span data-text="adapterDriverLabel"></span> <input id="driver" type="text" size="44" spellcheck="false"></label>
+        <label><span data-text="adapterDeviceLabel"></span> <input id="device" type="text" size="20" spellcheck="false"></label>
       </div>
       <div id="elm327-fields" class="row" hidden>
-        <label>Serial port (empty: the OpenDIAG port) <input id="port" type="text" size="20" spellcheck="false"></label>
+        <label><span data-text="adapterPortLabel"></span> <input id="port" type="text" size="20" spellcheck="false"></label>
       </div>
       <div class="row">
-        <button id="adapter-info" type="button">Adapter info</button>
-        <button id="read-voltage" type="button">Read voltage</button>
-      </div>
-    </section>
-
-    <section>
-      <h2>Read a data identifier (DID)</h2>
-      <div class="row">
-        <label>Request ID <input id="request-id" type="text" size="10" spellcheck="false"></label>
-        <label>Reply ID <input id="response-id" type="text" size="10" spellcheck="false"></label>
-        <label>DID <input id="did" type="text" size="8" spellcheck="false"></label>
-        <button id="plan-read" type="button">Review read</button>
+        <button id="adapter-info" type="button" data-text="adapterInfoButton"></button>
+        <button id="read-voltage" type="button" data-text="adapterVoltageButton"></button>
       </div>
     </section>
 
     <section>
-      <h2>Trouble codes</h2>
-      <p class="hint">Needs the ELM327 serial adapter. Reads only; codes are never cleared.</p>
+      <h2 data-text="didHeading"></h2>
       <div class="row">
-        <label>List
+        <label><span data-text="didRequestLabel"></span> <input id="request-id" type="text" size="10" spellcheck="false"></label>
+        <label><span data-text="didReplyLabel"></span> <input id="response-id" type="text" size="10" spellcheck="false"></label>
+        <label><span data-text="didDidLabel"></span> <input id="did" type="text" size="8" spellcheck="false"></label>
+        <button id="plan-read" type="button" data-text="didReviewButton"></button>
+      </div>
+    </section>
+
+    <section>
+      <h2 data-text="dtcsHeading"></h2>
+      <p class="hint" data-text="dtcsHint"></p>
+      <div class="row">
+        <label><span data-text="dtcsListLabel"></span>
           <select id="dtc-list">
-            <option value="stored">Stored</option>
-            <option value="pending">Pending</option>
-            <option value="permanent">Permanent</option>
+            <option value="stored" data-text="dtcsListStored"></option>
+            <option value="pending" data-text="dtcsListPending"></option>
+            <option value="permanent" data-text="dtcsListPermanent"></option>
           </select>
         </label>
-        <button id="plan-dtcs" type="button" data-needs="elm327">Review read</button>
+        <button id="plan-dtcs" type="button" data-needs="elm327" data-text="dtcsReviewButton"></button>
       </div>
     </section>
 
     <section>
-      <h2>Current data</h2>
-      <p class="hint">Needs the ELM327 serial adapter. Reads OBD mode 01 only.</p>
+      <h2 data-text="currentHeading"></h2>
+      <p class="hint" data-text="currentHint"></p>
       <div class="row">
-        <button id="plan-current" type="button" data-needs="elm327">Review read</button>
+        <button id="plan-current" type="button" data-needs="elm327" data-text="currentReviewButton"></button>
       </div>
     </section>
 
     <section>
-      <h2>Find ECUs</h2>
-      <p class="hint">Needs the ELM327 serial adapter. Sends only TesterPresent to each pair.</p>
+      <h2 data-text="findHeading"></h2>
+      <p class="hint" data-text="findHint"></p>
       <div class="row">
-        <label>ECU pairs (REQUEST:REPLY) <input id="find-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
-        <button id="plan-find" type="button" data-needs="elm327">Review find</button>
+        <label><span data-text="findPairsLabel"></span> <input id="find-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
+        <button id="plan-find" type="button" data-needs="elm327" data-text="findReviewButton"></button>
       </div>
     </section>
 
     <section>
-      <h2>Scan</h2>
-      <p class="hint">Needs the J2534 driver. Sends only TesterPresent to each pair.</p>
+      <h2 data-text="scanHeading"></h2>
+      <p class="hint" data-text="scanHint"></p>
       <div class="row">
-        <label>ECU pairs (REQUEST:REPLY) <input id="scan-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
-        <button id="plan-scan" type="button" data-needs="j2534">Review scan</button>
+        <label><span data-text="scanPairsLabel"></span> <input id="scan-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
+        <button id="plan-scan" type="button" data-needs="j2534" data-text="scanReviewButton"></button>
       </div>
     </section>
 
     <section>
-      <h2>Terminal</h2>
-      <p class="hint">Needs the ELM327 serial adapter.</p>
+      <h2 data-text="terminalHeading"></h2>
+      <p class="hint" data-text="terminalHint"></p>
       <div class="row">
-        <label>Command <input id="terminal-command" type="text" size="30" spellcheck="false" autocomplete="off"></label>
-        <button id="plan-terminal" type="button" data-needs="elm327">Review send</button>
+        <label><span data-text="terminalCommandLabel"></span> <input id="terminal-command" type="text" size="30" spellcheck="false" autocomplete="off"></label>
+        <button id="plan-terminal" type="button" data-needs="elm327" data-text="terminalReviewButton"></button>
       </div>
       <div id="terminal-refusal" class="refusal"></div>
       <p id="terminal-notice" class="hint"></p>
     </section>
 
     <section>
-      <h2>CAN monitor</h2>
-      <p class="hint">Needs the ELM327 serial adapter. Listens to the bus without acknowledging or sending anything, and shows the frames when the capture ends. Empty fields take their defaults. Seconds alone is a timed capture: it listens for that long. Stop ends a capture early.</p>
+      <h2 data-text="monitorHeading"></h2>
+      <p class="hint" data-text="monitorHint"></p>
       <div class="row">
-        <label>Bit rate <input id="monitor-bitrate" type="text" size="10" spellcheck="false" placeholder="default"></label>
-        <label>Seconds <input id="monitor-seconds" type="text" size="6" spellcheck="false" placeholder="default"></label>
-        <label>Frames <input id="monitor-frames" type="text" size="8" spellcheck="false" placeholder="default"></label>
+        <label><span data-text="monitorBitrateLabel"></span> <input id="monitor-bitrate" type="text" size="10" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
+        <label><span data-text="monitorSecondsLabel"></span> <input id="monitor-seconds" type="text" size="6" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
+        <label><span data-text="monitorFramesLabel"></span> <input id="monitor-frames" type="text" size="8" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
       </div>
       <div class="row">
-        <label>This capture is
+        <label><span data-text="monitorEvidenceLabel"></span>
           <select id="monitor-evidence">
-            <option value="">not stated</option>
-            <option value="bench">bench</option>
-            <option value="vehicle">vehicle</option>
+            <option value="" data-text="evidenceNotStated"></option>
+            <option value="bench" data-text="evidenceBench"></option>
+            <option value="vehicle" data-text="evidenceVehicle"></option>
           </select>
         </label>
-        <label>Log format
+        <label><span data-text="monitorFormatLabel"></span>
           <select id="monitor-format">
-            <option value="candump">candump</option>
-            <option value="csv">csv</option>
+            <option value="candump" data-text="monitorFormatCandump"></option>
+            <option value="csv" data-text="monitorFormatCsv"></option>
           </select>
         </label>
-        <label>Save to file (empty: do not save) <input id="monitor-out" type="text" size="30" spellcheck="false"></label>
-        <button id="plan-monitor" type="button" data-needs="elm327">Review capture</button>
+        <label><span data-text="monitorOutLabel"></span> <input id="monitor-out" type="text" size="30" spellcheck="false"></label>
+        <button id="plan-monitor" type="button" data-needs="elm327" data-text="monitorReviewButton"></button>
       </div>
     </section>
 
     <section>
-      <h2>Debug log</h2>
-      <p class="hint">Needs the OpenDIAG adapter on USB. Records the adapter's own log lines, from its console (its second serial port), to a new file while the switch is on. The console is only read; nothing is sent to it. Leave the port empty to find the console by its USB interface; name it when two adapters are connected.</p>
+      <h2 data-text="debugHeading"></h2>
+      <p class="hint" data-text="debugHint"></p>
       <div class="row">
-        <label><input id="debug-on" type="checkbox"> Record the adapter's console</label>
-        <label>Folder <input id="debug-folder" type="text" size="30" spellcheck="false"></label>
-        <label>Console port (empty: find it) <input id="debug-port" type="text" size="10" spellcheck="false"></label>
-        <label>This log is
+        <label><input id="debug-on" type="checkbox"> <span data-text="debugOnLabel"></span></label>
+        <label><span data-text="debugFolderLabel"></span> <input id="debug-folder" type="text" size="30" spellcheck="false"></label>
+        <label><span data-text="debugPortLabel"></span> <input id="debug-port" type="text" size="10" spellcheck="false"></label>
+        <label><span data-text="debugEvidenceLabel"></span>
           <select id="debug-evidence">
-            <option value="">not stated</option>
-            <option value="bench">bench</option>
-            <option value="vehicle">vehicle</option>
+            <option value="" data-text="evidenceNotStated"></option>
+            <option value="bench" data-text="evidenceBench"></option>
+            <option value="vehicle" data-text="evidenceVehicle"></option>
           </select>
         </label>
       </div>
@@ -142,8 +145,8 @@
     </section>
 
     <section>
-      <h2>Output</h2>
-      <div class="row"><button id="stop-run" type="button" disabled>Stop capture</button></div>
+      <h2 data-text="outputHeading"></h2>
+      <div class="row"><button id="stop-run" type="button" disabled data-text="outputStopButton"></button></div>
       <div id="status" role="status"></div>
       <h3 id="output-title"></h3>
       <pre id="output"></pre>
@@ -151,12 +154,12 @@
   </main>
 
   <dialog id="confirm">
-    <h2>Confirm the read</h2>
+    <h2 data-text="confirmHeading"></h2>
     <pre id="confirm-lines"></pre>
     <p id="confirm-expiry"></p>
     <div class="row">
-      <button id="confirm-run" type="button">Confirm</button>
-      <button id="confirm-cancel" type="button">Cancel</button>
+      <button id="confirm-run" type="button" data-text="confirmRunButton"></button>
+      <button id="confirm-cancel" type="button" data-text="confirmCancelButton"></button>
     </div>
   </dialog>
 

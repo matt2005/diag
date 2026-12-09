@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
     private val usb by lazy { UsbAdapterConnector(this) }
 
-    private var coreVersionText by mutableStateOf("loading")
+    private var coreVersionText by mutableStateOf<String?>(null)
     private var scanState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
     private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
     private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
@@ -77,7 +78,7 @@ class MainActivity : ComponentActivity() {
             if (!attached) adapterState = AdapterUiState.Idle
         }
         worker.submit({ coreVersion() }) { result ->
-            coreVersionText = result.getOrElse { "unavailable (${it.javaClass.simpleName})" }
+            coreVersionText = result.getOrElse { getString(R.string.core_version_unavailable, it.javaClass.simpleName) }
         }
         setContent {
             OpenDiagTheme {
@@ -129,9 +130,9 @@ class MainActivity : ComponentActivity() {
         val answered = adapterState as? AdapterUiState.Info
         Text(
             if (adapterAttached) {
-                answered?.let { "Last answered: ${it.info.version}" } ?: "Run Test adapter to read its version."
+                answered?.let { stringResource(R.string.adapter_last_answered, it.info.version) } ?: stringResource(R.string.adapter_run_test_hint)
             } else {
-                "Plug in the adapter, or run Scan over USB to check."
+                stringResource(R.string.adapter_plug_in_hint)
             },
         )
         AdapterTestSection(
@@ -144,17 +145,19 @@ class MainActivity : ComponentActivity() {
             enabled = adapterAttached,
             onChange = ::setDebugLog,
         )
-        Text("Simulated scan: hand-written ELM327 text, no adapter involved.")
+        Text(stringResource(R.string.scan_simulated_notice))
         ScanScreen(
             state = scanState,
             onRun = ::runSimulatedScan,
             onRunUsb = ::runUsbScan,
-            runLabel = "Run simulated scan",
+            runLabel = stringResource(R.string.scan_simulated_button),
             usbEnabled = !busy.isBusy,
         )
         Card {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Core version: $coreVersionText", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.core_version, coreVersionText ?: stringResource(R.string.core_version_loading)),
+                    style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -438,11 +441,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun usbReason(error: Throwable): String = when ((error as? UsbOpenException)?.failure) {
-        UsbOpenFailure.NoSupport -> "this phone has no USB host support"
-        UsbOpenFailure.NoAdapter -> "no OpenDIAG adapter attached"
-        UsbOpenFailure.PermissionDenied -> "USB permission denied"
-        UsbOpenFailure.OpenFailed -> "could not open the adapter's data port"
-        UsbOpenFailure.RequestPending -> "a USB permission request is already waiting for an answer"
+        UsbOpenFailure.NoSupport -> getString(R.string.usb_no_support)
+        UsbOpenFailure.NoAdapter -> getString(R.string.usb_no_adapter)
+        UsbOpenFailure.PermissionDenied -> getString(R.string.usb_permission_denied)
+        UsbOpenFailure.OpenFailed -> getString(R.string.usb_open_failed)
+        UsbOpenFailure.RequestPending -> getString(R.string.usb_request_pending)
         null -> error.javaClass.simpleName
     }
 

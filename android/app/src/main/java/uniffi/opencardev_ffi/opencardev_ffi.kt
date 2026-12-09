@@ -791,7 +791,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_dtc_read(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_ffi_fn_func_describe_failure(`error`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_ffi_fn_func_describe_failure(`error`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_find_ecus(`pairs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -799,7 +799,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_j2534_read(`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_ffi_fn_func_describe_monitor(`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_ffi_fn_func_describe_monitor(`settings`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_read_did(`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -811,7 +811,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_dtc_kind_label(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_ffi_fn_func_dtc_result_lines(`ecus`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_ffi_fn_func_dtc_result_lines(`ecus`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_dtc_result_title(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -837,7 +837,7 @@ internal object UniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_fn_func_parse_ecu_pairs_11bit(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_ffi_fn_func_parse_monitor_settings(`bitrate`: RustBuffer.ByValue,`seconds`: RustBuffer.ByValue,`frames`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_ffi_fn_func_parse_monitor_settings(`bitrate`: RustBuffer.ByValue,`seconds`: RustBuffer.ByValue,`frames`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_parse_timeout_ms(`text`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
@@ -1002,7 +1002,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_dtc_read() and 0xFFFF) != 44395) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_failure() and 0xFFFF) != 59763) {
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_failure() and 0xFFFF) != 30332) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_find_ecus() and 0xFFFF) != 34314) {
@@ -1014,7 +1014,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_j2534_read() and 0xFFFF) != 46804) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_monitor() and 0xFFFF) != 59298) {
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_monitor() and 0xFFFF) != 1699) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_read_did() and 0xFFFF) != 38710) {
@@ -1032,7 +1032,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_kind_label() and 0xFFFF) != 18315) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_result_lines() and 0xFFFF) != 21672) {
+    if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_result_lines() and 0xFFFF) != 54909) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_dtc_result_title() and 0xFFFF) != 22728) {
@@ -1071,7 +1071,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_ffi_checksum_func_parse_ecu_pairs_11bit() and 0xFFFF) != 56569) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_monitor_settings() and 0xFFFF) != 33686) {
+    if ((lib.uniffi_opencardev_ffi_checksum_func_parse_monitor_settings() and 0xFFFF) != 11132) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_parse_timeout_ms() and 0xFFFF) != 25056) {
@@ -2560,13 +2560,14 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
         /**
          * The text every frontend shows for a failure. The wording is written once, in
          * `opencardev-present`, and the CLI shows the same sentences.
-         */ fun `describeFailure`(`error`: FfiException): kotlin.String {
+         */ fun `describeFailure`(`error`: FfiException, `locale`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_opencardev_ffi_fn_func_describe_failure(
     
         
-        FfiConverterTypeFfiError.lower(`error`),_status)
+        FfiConverterTypeFfiError.lower(`error`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }
@@ -2620,13 +2621,14 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
         /**
          * The sentence the confirmation dialog shows before a capture starts.
          */
-    @Throws(InputException::class) fun `describeMonitor`(`settings`: MonitorSettings): kotlin.String {
+    @Throws(InputException::class) fun `describeMonitor`(`settings`: MonitorSettings, `locale`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCallWithError(InputException) { _status ->
     UniffiLib.uniffi_opencardev_ffi_fn_func_describe_monitor(
     
         
-        FfiConverterTypeMonitorSettings.lower(`settings`),_status)
+        FfiConverterTypeMonitorSettings.lower(`settings`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }
@@ -2707,13 +2709,14 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
 
         /**
          * The result lines for one DTC read, one per answering ECU.
-         */ fun `dtcResultLines`(`ecus`: List<EcuDtcs>): List<kotlin.String> {
+         */ fun `dtcResultLines`(`ecus`: List<EcuDtcs>, `locale`: kotlin.String): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_opencardev_ffi_fn_func_dtc_result_lines(
     
         
-        FfiConverterSequenceTypeEcuDtcs.lower(`ecus`),_status)
+        FfiConverterSequenceTypeEcuDtcs.lower(`ecus`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }
@@ -2896,7 +2899,7 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
          * The monitor form: bit rate, time limit and frame limit as typed. An empty field takes its
          * default. Each refusal names the field, with the words the CLI uses.
          */
-    @Throws(InputException::class) fun `parseMonitorSettings`(`bitrate`: kotlin.String, `seconds`: kotlin.String, `frames`: kotlin.String): MonitorSettings {
+    @Throws(InputException::class) fun `parseMonitorSettings`(`bitrate`: kotlin.String, `seconds`: kotlin.String, `frames`: kotlin.String, `locale`: kotlin.String): MonitorSettings {
             return FfiConverterTypeMonitorSettings.lift(
     uniffiRustCallWithError(InputException) { _status ->
     UniffiLib.uniffi_opencardev_ffi_fn_func_parse_monitor_settings(
@@ -2904,7 +2907,8 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
         
         FfiConverterString.lower(`bitrate`),
         FfiConverterString.lower(`seconds`),
-        FfiConverterString.lower(`frames`),_status)
+        FfiConverterString.lower(`frames`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }

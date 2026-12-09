@@ -47,7 +47,7 @@ impl fmt::Display for Failure {
 
 impl From<CoreError> for Failure {
     fn from(error: CoreError) -> Self {
-        Self::Operation(describe(&error))
+        Self::Operation(describe(&error, crate::locale::output_locale()))
     }
 }
 
@@ -95,7 +95,10 @@ mod tests {
             },
         ] {
             let failure = Failure::from(error.clone());
-            assert_eq!(failure, Failure::Operation(describe(&error)));
+            assert_eq!(
+                failure,
+                Failure::Operation(describe(&error, crate::locale::output_locale()))
+            );
             assert_eq!(failure.exit_code(), 1);
         }
         assert_eq!(

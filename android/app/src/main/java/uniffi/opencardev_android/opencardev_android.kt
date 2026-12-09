@@ -910,7 +910,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_describe_adapter_info(`info`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_android_fn_func_describe_ecu_answer(`answer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_android_fn_func_describe_ecu_answer(`answer`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_describe_find_summary(`answers`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -924,7 +924,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_read_dtcs(`pipe`: Long,`kind`: RustBufferDtcKind.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_android_fn_func_elm327_scan_current_data(`pipe`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_android_fn_func_elm327_scan_current_data(`pipe`: Long,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_terminal_command(`pipe`: Long,`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1060,7 +1060,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_describe_adapter_info() and 0xFFFF) != 23031) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_func_describe_ecu_answer() and 0xFFFF) != 41651) {
+    if ((lib.uniffi_opencardev_android_checksum_func_describe_ecu_answer() and 0xFFFF) != 35505) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_describe_find_summary() and 0xFFFF) != 8232) {
@@ -1081,7 +1081,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_dtcs() and 0xFFFF) != 17267) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_func_elm327_scan_current_data() and 0xFFFF) != 19180) {
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_scan_current_data() and 0xFFFF) != 36992) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_terminal_command() and 0xFFFF) != 8786) {
@@ -3910,13 +3910,14 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
 
         /**
          * One result line, worded as the CLI words it: what the ECU did, or why it was not checked.
-         */ fun `describeEcuAnswer`(`answer`: EcuAnswer): kotlin.String {
+         */ fun `describeEcuAnswer`(`answer`: EcuAnswer, `locale`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_opencardev_android_fn_func_describe_ecu_answer(
     
         
-        FfiConverterTypeEcuAnswer.lower(`answer`),_status)
+        FfiConverterTypeEcuAnswer.lower(`answer`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }
@@ -4045,13 +4046,14 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
          * first call is the call's failure; a later one is recorded on the ECUs that listed the PID.
          * Blocks until the replies or a timeout, so call it from the worker thread.
          */
-    @Throws(ScanException::class) fun `elm327ScanCurrentData`(`pipe`: BytePipe): List<EcuReportRecord> {
+    @Throws(ScanException::class) fun `elm327ScanCurrentData`(`pipe`: BytePipe, `locale`: kotlin.String): List<EcuReportRecord> {
             return FfiConverterSequenceTypeEcuReportRecord.lift(
     uniffiRustCallWithError(ScanException) { _status ->
     UniffiLib.uniffi_opencardev_android_fn_func_elm327_scan_current_data(
     
         
-        FfiConverterTypeBytePipe.lower(`pipe`),_status)
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }

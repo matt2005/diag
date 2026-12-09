@@ -816,7 +816,7 @@ fn run_capture_records_a_failure_in_the_log_and_returns_it() {
     assert!(
         log.last()
             .unwrap()
-            .starts_with("# capture failed: not supported:")
+            .starts_with("# capture failed: failure.unsupported capability=")
     );
     assert!(
         log.iter()

@@ -138,7 +138,9 @@ pub struct EcuReportRecord {
 #[uniffi::export]
 pub fn elm327_scan_current_data(
     pipe: Arc<dyn BytePipe>,
+    locale: String,
 ) -> Result<Vec<EcuReportRecord>, ScanError> {
+    let locale = opencardev_present::Locale::from_tag(&locale);
     let mut link = elm327::pipe_link(pipe);
     link.initialise()?;
     let scan = opencardev_services::obd::scan_current_data(
@@ -146,7 +148,7 @@ pub fn elm327_scan_current_data(
         opencardev_services::exchange::Timing::default(),
         opencardev_present::decoded_pid_numbers(),
     )?;
-    Ok(opencardev_present::ecu_cards(&scan)
+    Ok(opencardev_present::ecu_cards(&scan, locale)
         .into_iter()
         .map(|card| EcuReportRecord {
             id: card.id,
@@ -266,8 +268,13 @@ impl EcuAnswer {
 
 /// One result line, worded as the CLI words it: what the ECU did, or why it was not checked.
 #[uniffi::export]
-pub fn describe_ecu_answer(answer: EcuAnswer) -> String {
-    opencardev_present::describe_ecu_check(answer.request_id, answer.response_id, answer.check())
+pub fn describe_ecu_answer(answer: EcuAnswer, locale: String) -> String {
+    opencardev_present::describe_ecu_check(
+        answer.request_id,
+        answer.response_id,
+        answer.check(),
+        opencardev_present::Locale::from_tag(&locale),
+    )
 }
 
 /// The closing line of a find-ECUs result: how many ECUs are there.

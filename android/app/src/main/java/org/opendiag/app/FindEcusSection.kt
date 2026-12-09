@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.EcuAnswer
@@ -64,35 +65,35 @@ fun FindEcusSection(
     val pairs = parsedPairs.valueOrNull()
     val valid = pairs != null
 
-    Section("Find ECUs", modifier, AdapterUse.FIND_ECUS) {
+    Section(stringResource(R.string.find_ecus_title), modifier, AdapterUse.FIND_ECUS) {
         OutlinedTextField(
             value = pairsText,
             onValueChange = { pairsText = it },
-            label = { Text("ECU pairs (REQUEST:REPLY)") },
-            supportingText = { Text(parsedPairs.errorOrNull() ?: "1 to 32 pairs, e.g. 7E0:7E8 or 7E0:7E8, 7E1:7E9") },
+            label = { Text(stringResource(R.string.find_ecus_pairs_label)) },
+            supportingText = { Text(parsedPairs.errorOrNull() ?: stringResource(R.string.find_ecus_pairs_hint)) },
             isError = !valid,
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != FindEcusUiState.Running,
-        ) { Text("Find") }
+        ) { Text(stringResource(R.string.find_ecus_button)) }
         Text(
-            "Read-only: sends OBD mode 01 PID 00 once to find the protocol, then only TesterPresent (0x3E 00) to each listed request ID. You confirm before it is sent.",
+            stringResource(R.string.find_ecus_notice),
         )
         when (state) {
             FindEcusUiState.Idle -> Unit
-            FindEcusUiState.Running -> ResultMessage("Find ECUs", "Finding...")
-            is FindEcusUiState.NotRun -> ResultMessage("Find ECUs did not complete", state.message)
+            FindEcusUiState.Running -> ResultMessage(stringResource(R.string.find_ecus_title), stringResource(R.string.find_ecus_running))
+            is FindEcusUiState.NotRun -> ResultMessage(stringResource(R.string.find_ecus_not_completed), state.message)
             is FindEcusUiState.Done -> FindEcusResultCard(state)
         }
     }
 
     if (confirming && pairs != null) {
         ConfirmSend(
-            title = "Send find?",
+            title = stringResource(R.string.find_ecus_confirm_title),
             text = describeFindEcus(pairs),
-            confirmLabel = "Send",
+            confirmLabel = stringResource(R.string.find_ecus_confirm_send),
             onConfirm = { onFind(pairs) },
             onDismiss = { confirming = false },
         )
@@ -101,9 +102,9 @@ fun FindEcusSection(
 
 @Composable
 private fun FindEcusResultCard(done: FindEcusUiState.Done) {
-    ResultBox("Results") {
+    ResultBox(stringResource(R.string.find_ecus_results)) {
         for (answer in done.answers) {
-            Text(describeEcuAnswer(answer))
+            Text(describeEcuAnswer(answer, appLocaleTag()))
         }
         Text(describeFindSummary(done.answers))
     }

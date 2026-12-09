@@ -34,7 +34,7 @@ inline fun <T> scanCall(onFailure: (String) -> T, call: () -> T): T =
     try {
         call()
     } catch (e: ScanException.Failed) {
-        onFailure(describeFailure(e.error))
+        onFailure(describeFailure(e.error, appLocaleTag()))
     }
 
 /**
@@ -50,7 +50,7 @@ inline fun <T> scanCall(onFailure: (String) -> T, call: () -> T): T =
 fun runScan(pipe: BytePipe): ScanOutcome =
     scanCall({ ScanOutcome.Failed(it) }) {
         ScanOutcome.Report(
-            elm327ScanCurrentData(pipe).map { ecu ->
+            elm327ScanCurrentData(pipe, appLocaleTag()).map { ecu ->
                 EcuReport(
                     id = ecu.id.toInt(),
                     supportedPids = ecu.supportedPids.map { it.toInt() },

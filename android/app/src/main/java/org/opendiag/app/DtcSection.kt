@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.elm327ReadDtcs
@@ -54,31 +55,31 @@ fun DtcSection(
 ) {
     var confirming by remember { mutableStateOf<DtcKind?>(null) }
 
-    Section("Trouble codes", modifier, AdapterUse.TROUBLE_CODES) {
+    Section(stringResource(R.string.dtc_title), modifier, AdapterUse.TROUBLE_CODES) {
         for (kind in DtcKind.entries) {
             Button(
                 onClick = { confirming = kind },
                 enabled = enabled && state != DtcUiState.Running,
-            ) { Text("Read ${dtcKindLabel(kind)}") }
+            ) { Text(stringResource(R.string.dtc_read_button, dtcKindLabel(kind))) }
         }
         Text(
-            "Read-only: sends OBD modes 03, 07 or 0A. Codes are never cleared. You confirm before it is sent.",
+            stringResource(R.string.dtc_notice),
         )
         when (state) {
             DtcUiState.Idle -> Unit
-            DtcUiState.Running -> ResultMessage("Trouble codes", "Reading...")
-            is DtcUiState.NotRun -> ResultMessage("Trouble codes did not complete", state.message)
+            DtcUiState.Running -> ResultMessage(stringResource(R.string.dtc_title), stringResource(R.string.dtc_running))
+            is DtcUiState.NotRun -> ResultMessage(stringResource(R.string.dtc_not_completed), state.message)
             is DtcUiState.Done -> ResultBox(dtcResultTitle(state.kind)) {
-                for (line in dtcResultLines(state.ecus)) Text(line)
+                for (line in dtcResultLines(state.ecus, appLocaleTag())) Text(line)
             }
         }
     }
 
     confirming?.let { kind ->
         ConfirmSend(
-            title = "Send read?",
+            title = stringResource(R.string.dtc_confirm_title),
             text = describeDtcRead(kind),
-            confirmLabel = "Send",
+            confirmLabel = stringResource(R.string.dtc_confirm_send),
             onConfirm = { onRead(kind) },
             onDismiss = { confirming = null },
         )

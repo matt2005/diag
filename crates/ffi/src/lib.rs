@@ -153,8 +153,11 @@ impl<'a> From<&'a FfiError> for opencardev_present::ErrorView<'a> {
 /// The text every frontend shows for a failure. The wording is written once, in
 /// `opencardev-present`, and the CLI shows the same sentences.
 #[uniffi::export]
-pub fn describe_failure(error: FfiError) -> String {
-    opencardev_present::describe_view((&error).into())
+pub fn describe_failure(error: FfiError, locale: String) -> String {
+    opencardev_present::describe_view(
+        (&error).into(),
+        opencardev_present::Locale::from_tag(&locale),
+    )
 }
 
 /// What one ECU answered to a functional request: the data bytes, or why its reply
@@ -417,8 +420,10 @@ pub fn parse_monitor_settings(
     bitrate: String,
     seconds: String,
     frames: String,
+    locale: String,
 ) -> Result<MonitorSettings, InputError> {
-    opencardev_monitor::MonitorConfig::from_text(&bitrate, &seconds, &frames)
+    let locale = opencardev_present::Locale::from_tag(&locale);
+    opencardev_monitor::MonitorConfig::from_text(&bitrate, &seconds, &frames, locale)
         .map(|config| MonitorSettings {
             bitrate_bps: config.bitrate_bps(),
             seconds: config.seconds(),
@@ -429,11 +434,12 @@ pub fn parse_monitor_settings(
 
 /// The sentence the confirmation dialog shows before a capture starts.
 #[uniffi::export]
-pub fn describe_monitor(settings: MonitorSettings) -> Result<String, InputError> {
+pub fn describe_monitor(settings: MonitorSettings, locale: String) -> Result<String, InputError> {
+    let locale = opencardev_present::Locale::from_tag(&locale);
     settings
         .config()
         .map(|config| opencardev_monitor::describe_monitor(&config))
-        .map_err(|error| invalid(opencardev_present::describe(&error)))
+        .map_err(|error| invalid(opencardev_present::describe(&error, locale)))
 }
 
 /// The hint under the monitor form: the defaults, and that seconds alone is a timed capture.
@@ -638,7 +644,7 @@ pub fn describe_dtc_read(kind: DtcKind) -> String {
 
 /// The result lines for one DTC read, one per answering ECU.
 #[uniffi::export]
-pub fn dtc_result_lines(ecus: Vec<EcuDtcs>) -> Vec<String> {
+pub fn dtc_result_lines(ecus: Vec<EcuDtcs>, locale: String) -> Vec<String> {
     let views: Vec<_> = ecus
         .iter()
         .map(|ecu| opencardev_present::EcuCodes {
@@ -649,7 +655,7 @@ pub fn dtc_result_lines(ecus: Vec<EcuDtcs>) -> Vec<String> {
             },
         })
         .collect();
-    opencardev_present::dtc_result_lines(&views)
+    opencardev_present::dtc_result_lines(&views, opencardev_present::Locale::from_tag(&locale))
 }
 
 #[cfg(test)]
@@ -805,30 +811,69 @@ mod tests {
             CoreError::SessionClosed,
         ];
         for error in cases {
-            let text = opencardev_present::describe(&error);
-            assert_eq!(describe_failure(error.into()), text);
+            let text = opencardev_present::describe(&error, opencardev_present::Locale::default());
+            assert_eq!(describe_failure(error.into(), "en-US".to_owned()), text);
         }
     }
 
     #[test]
-    fn dtc_lines_show_each_ecu_and_keep_a_refusal_as_its_own_failure() {
-        let lines = dtc_result_lines(vec![
-            EcuDtcs {
+    fn the_language_tag_a_frontend_passes_reaches_the_wording() {
+        let timeout = || FfiError::Timeout;
+        let us = describe_failure(timeout(), "en-US".to_owned());
+        // Britain spells the same words the same way, apart from the few that differ.
+        assert_eq!(describe_failure(timeout(), "en-GB".to_owned()), us);
+        let refusal = || FfiError::NotAuthorized {
+            reason: RefusalReason::TokenMismatch,
+        };
+        assert_eq!(
+            describe_failure(refusal(), "en-US".to_owned()),
+            "not authorized: authorization does not match this write"
+        );
+        assert_eq!(
+            describe_failure(refusal(), "en-GB".to_owned()),
+            "not authorised: authorisation does not match this write"
+        );
+        // The pseudo-locale (Android's en-XA) shows the words came through the catalogue.
+        let pseudo = describe_failure(timeout(), "en-XA".to_owned());
+        assert!(pseudo.starts_with('[') && pseudo.ends_with(']'), "{pseudo}");
+        assert_ne!(pseudo, us);
+        // A language with no translation falls back to the default.
+        assert_eq!(describe_failure(timeout(), "de-DE".to_owned()), us);
+        // The list functions take the tag too.
+        let lines = dtc_result_lines(
+            vec![EcuDtcs {
                 id: 0x7E8,
-                outcome: DtcOutcome::Codes {
-                    codes: vec!["P0133".to_owned(), "P0300".to_owned()],
-                },
-            },
-            EcuDtcs {
-                id: 0x7E9,
                 outcome: DtcOutcome::Failed {
-                    error: FfiError::NegativeResponse {
-                        service: 0x03,
-                        code: 0x12,
+                    error: FfiError::Timeout,
+                },
+            }],
+            "en-XA".to_owned(),
+        );
+        assert!(lines[0].contains('['), "{lines:?}");
+    }
+
+    #[test]
+    fn dtc_lines_show_each_ecu_and_keep_a_refusal_as_its_own_failure() {
+        let lines = dtc_result_lines(
+            vec![
+                EcuDtcs {
+                    id: 0x7E8,
+                    outcome: DtcOutcome::Codes {
+                        codes: vec!["P0133".to_owned(), "P0300".to_owned()],
                     },
                 },
-            },
-        ]);
+                EcuDtcs {
+                    id: 0x7E9,
+                    outcome: DtcOutcome::Failed {
+                        error: FfiError::NegativeResponse {
+                            service: 0x03,
+                            code: 0x12,
+                        },
+                    },
+                },
+            ],
+            "en-US".to_owned(),
+        );
         assert_eq!(
             lines,
             [
@@ -836,7 +881,10 @@ mod tests {
                 "0x7E9: not read, ECU refused service 0x03 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request"
             ]
         );
-        assert_eq!(dtc_result_lines(vec![]), ["No ECU answered"]);
+        assert_eq!(
+            dtc_result_lines(vec![], "en-US".to_owned()),
+            ["No ECU answered"]
+        );
     }
 
     #[test]
@@ -903,7 +951,12 @@ The console is only read; nothing is sent to it."
 
     #[test]
     fn the_monitor_form_is_checked_and_worded_by_the_shared_crate() {
-        let defaults = parse_monitor_settings(String::new(), String::new(), String::new());
+        let defaults = parse_monitor_settings(
+            String::new(),
+            String::new(),
+            String::new(),
+            "en-US".to_owned(),
+        );
         assert_eq!(
             defaults,
             Ok(MonitorSettings {
@@ -913,20 +966,28 @@ The console is only read; nothing is sent to it."
             })
         );
         assert_eq!(
-            parse_monitor_settings("400000".to_owned(), String::new(), String::new()),
+            parse_monitor_settings(
+                "400000".to_owned(),
+                String::new(),
+                String::new(),
+                "en-US".to_owned()
+            ),
             Err(InputError::Invalid {
                 text: "bit rate takes 50000, 125000, 250000, 500000 or 1000000".to_owned()
             })
         );
-        let text = describe_monitor(defaults.unwrap()).unwrap();
+        let text = describe_monitor(defaults.unwrap(), "en-US".to_owned()).unwrap();
         assert!(text.contains("Listen-only"));
         assert!(text.contains("500000 bit/s"));
         assert!(
-            describe_monitor(MonitorSettings {
-                bitrate_bps: 1,
-                seconds: 1,
-                max_frames: 1
-            })
+            describe_monitor(
+                MonitorSettings {
+                    bitrate_bps: 1,
+                    seconds: 1,
+                    max_frames: 1
+                },
+                "en-US".to_owned()
+            )
             .is_err()
         );
         assert_eq!(monitor_log_extension(MonitorLogFormat::Csv), "csv");

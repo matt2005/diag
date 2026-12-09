@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.BufferedWriter
 import java.io.File
@@ -199,24 +200,24 @@ fun MonitorSection(
 
     // One Rust check of the three fields. Its sentence names the field it refuses, so it is shown
     // as it is, once, under the fields.
-    val settings = parsed { parseMonitorSettings(bitrateText, secondsText, framesText) }
+    val settings = parsed { parseMonitorSettings(bitrateText, secondsText, framesText, appLocaleTag()) }
     val refusal = settings.errorOrNull()
     val running = state is MonitorUiState.Running
 
-    Section("CAN monitor", modifier, AdapterUse.CAN_MONITOR) {
+    Section(stringResource(R.string.monitor_title), modifier, AdapterUse.CAN_MONITOR) {
         Text(monitorFormHint())
-        IdField("Bit rate (empty: default)", bitrateText, null) { bitrateText = it }
-        IdField("Seconds (empty: default)", secondsText, null) { secondsText = it }
-        IdField("Frames (empty: default)", framesText, null) { framesText = it }
+        IdField(stringResource(R.string.monitor_bit_rate), bitrateText, null) { bitrateText = it }
+        IdField(stringResource(R.string.monitor_seconds), secondsText, null) { secondsText = it }
+        IdField(stringResource(R.string.monitor_frames), framesText, null) { framesText = it }
         refusal?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Text("This capture is")
+        Text(stringResource(R.string.monitor_evidence_heading))
         for (choice in MonitorEvidence.entries) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = evidence == choice, onClick = { evidence = choice })
                 Text(monitorEvidenceLabel(choice))
             }
         }
-        Text("Log format")
+        Text(stringResource(R.string.monitor_log_format))
         for (choice in MonitorLogFormat.entries) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = format == choice, onClick = { format = choice })
@@ -226,21 +227,21 @@ fun MonitorSection(
         Button(
             onClick = { confirming = true },
             enabled = enabled && settings.valueOrNull() != null && !running,
-        ) { Text("Start capture") }
+        ) { Text(stringResource(R.string.monitor_start_button)) }
         Text(
-            "Listen-only: the adapter receives frames and never transmits. You confirm before it starts.",
+            stringResource(R.string.monitor_notice),
         )
         when (state) {
             MonitorUiState.Idle -> Unit
-            is MonitorUiState.Running -> ResultBox("CAN monitor") {
+            is MonitorUiState.Running -> ResultBox(stringResource(R.string.monitor_title)) {
                 MonitorLines(state.lines)
             }
-            is MonitorUiState.NotRun -> ResultMessage("CAN monitor did not complete", state.message)
-            is MonitorUiState.Done -> ResultBox("CAN monitor") {
+            is MonitorUiState.NotRun -> ResultMessage(stringResource(R.string.monitor_not_completed), state.message)
+            is MonitorUiState.Done -> ResultBox(stringResource(R.string.monitor_title)) {
                 // Rust words the banner; a capture that lost frames is never shown as a complete one.
                 if (state.lost) Text(monitorLostNotice(), color = MaterialTheme.colorScheme.error)
                 Text(state.summary)
-                state.logPath?.let { Text("Log: $it") }
+                state.logPath?.let { Text(stringResource(R.string.monitor_log_path, it)) }
                 MonitorLines(state.lines)
             }
         }
@@ -249,9 +250,9 @@ fun MonitorSection(
     val checked = settings.valueOrNull()
     if (confirming && checked != null) {
         ConfirmSend(
-            title = "Start capture?",
-            text = describeMonitor(checked),
-            confirmLabel = "Start capture",
+            title = stringResource(R.string.monitor_confirm_title),
+            text = describeMonitor(checked, appLocaleTag()),
+            confirmLabel = stringResource(R.string.monitor_start_button),
             onConfirm = { onStart(checked, evidence, format) },
             onDismiss = { confirming = false },
         )
@@ -280,10 +281,10 @@ fun MonitorRunBar(state: MonitorUiState.Running, onStop: () -> Unit, modifier: M
             horizontalArrangement = Arrangement.spacedBy(SECTION_GAP),
         ) {
             Text(
-                if (state.stopping) "Stopping..." else monitorProgressLine(state.frames.toUInt(), state.settings),
+                if (state.stopping) stringResource(R.string.monitor_stopping) else monitorProgressLine(state.frames.toUInt(), state.settings),
                 modifier = Modifier.weight(1f),
             )
-            Button(onClick = onStop, enabled = !state.stopping) { Text("Stop capture") }
+            Button(onClick = onStop, enabled = !state.stopping) { Text(stringResource(R.string.monitor_stop_button)) }
         }
     }
 }

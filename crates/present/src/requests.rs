@@ -4,6 +4,7 @@ use opencardev_services::uds::TesterPresentReply;
 
 use crate::failure::{ErrorView, describe_view};
 use crate::input::EcuIdPair;
+use crate::message::Locale;
 
 /// The first two sentences of the send dialogs that may start the adapter's AUTO protocol
 /// search.
@@ -102,11 +103,15 @@ pub fn describe_tester_present_malformed(request_id: u32, response_id: u32, what
 
 /// The line for an ECU that could not be checked at all (a timeout, an adapter error, a lost
 /// link), which is not the same as one that stayed silent.
-pub fn describe_tester_present_failure(request_id: u32, failure: ErrorView<'_>) -> String {
+pub fn describe_tester_present_failure(
+    request_id: u32,
+    failure: ErrorView<'_>,
+    locale: Locale,
+) -> String {
     format!(
         "request {}: not checked, {}",
         ecu_id(request_id),
-        describe_view(failure)
+        describe_view(failure, locale)
     )
 }
 
@@ -145,10 +150,15 @@ impl<'a> From<&'a EcuProbe> for EcuCheck<'a> {
 
 /// One result line of a find-ECUs list, worded as the CLI words a scan line: what the ECU did,
 /// or why it was not checked.
-pub fn describe_ecu_check(request_id: u32, response_id: u32, check: EcuCheck<'_>) -> String {
+pub fn describe_ecu_check(
+    request_id: u32,
+    response_id: u32,
+    check: EcuCheck<'_>,
+    locale: Locale,
+) -> String {
     let reply = match check {
         EcuCheck::NotChecked(view) => {
-            return describe_tester_present_failure(request_id, view);
+            return describe_tester_present_failure(request_id, view, locale);
         }
         EcuCheck::Malformed(what) => {
             return describe_tester_present_malformed(request_id, response_id, what);
@@ -161,10 +171,10 @@ pub fn describe_ecu_check(request_id: u32, response_id: u32, check: EcuCheck<'_>
 }
 
 /// The result lines of a find-ECUs call: one per candidate, then the summary.
-pub fn find_ecus_lines(probes: &[EcuProbe]) -> Vec<String> {
+pub fn find_ecus_lines(probes: &[EcuProbe], locale: Locale) -> Vec<String> {
     let mut lines: Vec<String> = probes
         .iter()
-        .map(|probe| describe_ecu_check(probe.request_id, probe.response_id, probe.into()))
+        .map(|probe| describe_ecu_check(probe.request_id, probe.response_id, probe.into(), locale))
         .collect();
     let answered = probes.iter().filter(|probe| probe.responded()).count();
     lines.push(describe_scan_summary(answered, probes.len()));
@@ -205,7 +215,7 @@ mod tests {
         ];
 
         assert_eq!(
-            find_ecus_lines(&probes),
+            find_ecus_lines(&probes, Locale::default()),
             [
                 "request 0x7E0: answered at response 0x7E8 with a negative response (code 0x12)",
                 "request 0x7E1: no reply",
@@ -239,7 +249,7 @@ mod tests {
     #[test]
     fn an_ecu_that_could_not_be_checked_says_why() {
         assert_eq!(
-            describe_tester_present_failure(0x7E1, ErrorView::Timeout),
+            describe_tester_present_failure(0x7E1, ErrorView::Timeout, Locale::default()),
             "request 0x7E1: not checked, timed out waiting for a reply. Next: check the connection, then run Test adapter"
         );
     }

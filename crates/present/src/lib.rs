@@ -10,6 +10,7 @@ mod adapter;
 mod dtc;
 mod failure;
 mod input;
+mod message;
 mod pids;
 mod plan;
 mod requests;
@@ -21,11 +22,12 @@ pub use dtc::{
     DtcList, EcuCodes, describe_dtc_read, dtc_list_label, dtc_reply_lines, dtc_result_lines,
     dtc_result_title,
 };
-pub use failure::{ErrorView, describe, describe_view};
+pub use failure::{ErrorView, describe, describe_for_log, describe_view, failure_message};
 pub use input::{
     EcuIdPair, MAX_ECU_PAIRS, MAX_TIMEOUT_MS, ReadDidFields, parse_did, parse_ecu_pairs, parse_hex,
     parse_id, parse_read_did_fields, parse_timeout_ms,
 };
+pub use message::{AdapterLine, FailureMessage, Locale, Message};
 pub use pids::{
     EcuCard, PidFailureView, PidReading, PidValueView, decode_pid, decoded_pid_numbers,
     describe_current_data_read, ecu_cards, scan_card_lines, supported_pid_numbers,

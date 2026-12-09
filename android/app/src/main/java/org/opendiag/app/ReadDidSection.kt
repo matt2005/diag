@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.elm327ReadDid
@@ -69,30 +70,30 @@ fun ReadDidSection(
     val did = didField.valueOrNull()
     val valid = requestId != null && responseId != null && did != null
 
-    Section("Read data identifier", modifier, AdapterUse.READ_DID) {
-        IdField("Request ID (11-bit hex)", requestText, request.errorOrNull()) { requestText = it }
-        IdField("Reply ID (11-bit hex)", responseText, response.errorOrNull()) { responseText = it }
-        IdField("DID (hex)", didText, didField.errorOrNull()) { didText = it }
+    Section(stringResource(R.string.read_did_title), modifier, AdapterUse.READ_DID) {
+        IdField(stringResource(R.string.read_did_request_id), requestText, request.errorOrNull()) { requestText = it }
+        IdField(stringResource(R.string.read_did_reply_id), responseText, response.errorOrNull()) { responseText = it }
+        IdField(stringResource(R.string.read_did_did), didText, didField.errorOrNull()) { didText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != ReadDidUiState.Running,
-        ) { Text("Read") }
+        ) { Text(stringResource(R.string.read_did_button)) }
         Text(
-            "Read-only: sends OBD mode 01 PID 00 once to find the protocol, then ReadDataByIdentifier (0x22) for one DID. You confirm before it is sent.",
+            stringResource(R.string.read_did_notice),
         )
         when (state) {
             ReadDidUiState.Idle -> Unit
-            ReadDidUiState.Running -> ResultMessage("Read", "Reading...")
-            is ReadDidUiState.NotRun -> ResultMessage("Read did not complete", state.message)
+            ReadDidUiState.Running -> ResultMessage(stringResource(R.string.read_did_button), stringResource(R.string.read_did_running))
+            is ReadDidUiState.NotRun -> ResultMessage(stringResource(R.string.read_did_not_completed), state.message)
             is ReadDidUiState.Done -> ReadDidResultCard(state)
         }
     }
 
     if (confirming && requestId != null && responseId != null && did != null) {
         ConfirmSend(
-            title = "Send read?",
+            title = stringResource(R.string.read_did_confirm_title),
             text = describeReadDid(requestId.toUInt(), responseId.toUInt(), did.toUShort()),
-            confirmLabel = "Send read",
+            confirmLabel = stringResource(R.string.read_did_confirm_send),
             onConfirm = { onRead(requestId, responseId, did) },
             onDismiss = { confirming = false },
         )

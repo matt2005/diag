@@ -187,7 +187,7 @@ pub fn dtc_lines_on_stream<S: ByteStream>(
     let mut link = Elm327Link::new(stream);
     link.initialise()?;
     let replies = functional_dtc_list(&mut link, Timing::default(), list)?;
-    Ok(dtc_reply_lines(&replies))
+    Ok(dtc_reply_lines(&replies, crate::locale::output_locale()))
 }
 
 /// Reads the current data (mode 01) from every ECU that answers over an ELM327 stream and returns
@@ -197,7 +197,10 @@ pub fn current_data_lines_on_stream<S: ByteStream>(stream: S) -> Result<Vec<Stri
     let mut link = Elm327Link::new(stream);
     link.initialise()?;
     let scan = scan_current_data(&mut link, Timing::default(), decoded_pid_numbers())?;
-    Ok(scan_card_lines(&ecu_cards(&scan)))
+    Ok(scan_card_lines(&ecu_cards(
+        &scan,
+        crate::locale::output_locale(),
+    )))
 }
 
 /// Checks each `(request, response)` candidate with TesterPresent over an ELM327 stream and
@@ -207,7 +210,7 @@ pub fn find_ecus_lines_on_stream<S: ByteStream>(
     candidates: &[(u32, u32)],
 ) -> Result<Vec<String>, Failure> {
     let probes = Elm327Link::new(stream).find_ecus(candidates)?;
-    Ok(find_ecus_lines(&probes))
+    Ok(find_ecus_lines(&probes, crate::locale::output_locale()))
 }
 
 /// Sends one terminal command over an ELM327 stream and returns the reply lines. The command is

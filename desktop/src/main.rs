@@ -128,6 +128,12 @@ async fn debug_log_stop(backend: State<'_, Backend>) -> Result<Lines, GuiError> 
     backend.debug_log_stop()
 }
 
+/// Tells the backend the window's language, once at start-up, so results are worded in it.
+#[tauri::command(rename_all = "snake_case")]
+fn set_language(tag: String) {
+    opencardev_gui::set_language(&tag);
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Backend::new())
@@ -148,6 +154,7 @@ fn main() {
             stop_run,
             debug_log_start,
             debug_log_stop,
+            set_language,
         ])
         .run(tauri::generate_context!())
         .expect("the OpenCarDev-Diag window failed to start");
@@ -267,6 +274,233 @@ mod tests {
             ] {
                 assert!(!text.contains(banned), "found {banned}");
             }
+        }
+    }
+
+    const STRINGS_START: &str = "const STRINGS = {";
+    const TELL: &str = "Add the text to the STRINGS object at the top of desktop/ui/app.js \
+        (key in camelCase, text unchanged) and refer to it: data-text=\"key\" in index.html, \
+        STRINGS.key in app.js. The window's own words live there so they can be translated.";
+
+    /// The STRINGS object, from `const STRINGS = {` to its closing `};`.
+    fn strings_block() -> &'static str {
+        let start = SCRIPT
+            .find(STRINGS_START)
+            .expect("STRINGS object in app.js");
+        let end = start + SCRIPT[start..].find("\n};").expect("end of STRINGS");
+        &SCRIPT[start..end + 3]
+    }
+
+    /// The script without the STRINGS object and without `//` comments.
+    fn script_outside_strings() -> String {
+        let block = strings_block();
+        let start = SCRIPT.find(block).expect("block in script");
+        let rest = format!("{}{}", &SCRIPT[..start], &SCRIPT[start + block.len()..]);
+        rest.lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The keys of the STRINGS object: one `key: "text",` entry per line.
+    fn string_keys() -> Vec<String> {
+        strings_block()
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let (key, _) = line.trim().split_once(": ")?;
+                key.chars()
+                    .all(|c| c.is_ascii_alphanumeric())
+                    .then(|| key.to_owned())
+            })
+            .collect()
+    }
+
+    /// The string literals in `text`, in order, without their quotes.
+    fn literals(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut chars = text.chars();
+        while let Some(quote) = chars.next() {
+            if !matches!(quote, '"' | '\'' | '`') {
+                continue;
+            }
+            let mut literal = String::new();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    literal.push(c);
+                    literal.extend(chars.next());
+                } else if c == quote {
+                    break;
+                } else {
+                    literal.push(c);
+                }
+            }
+            found.push(literal);
+        }
+        found
+    }
+
+    /// Words a person would read: a literal with a letter in it, once `\n` is taken out.
+    fn is_words(literal: &str) -> bool {
+        literal.replace("\\n", "").chars().any(char::is_alphabetic)
+    }
+
+    /// Every user-visible literal the script sets outside STRINGS, described for the message.
+    fn script_literals() -> Vec<String> {
+        let code = script_outside_strings();
+        let mut found = Vec::new();
+        // Assignments to a property a person reads.
+        for property in [
+            ".textContent",
+            ".innerText",
+            ".innerHTML",
+            ".placeholder",
+            ".title",
+            ".label",
+            ".ariaLabel",
+        ] {
+            for (at, _) in code.match_indices(property) {
+                let after = code[at + property.len()..].trim_start();
+                if after.starts_with('=') && !after.starts_with("==") {
+                    let statement = after[1..].split(';').next().unwrap_or("");
+                    found.extend(
+                        literals(statement)
+                            .into_iter()
+                            .filter(|literal| is_words(literal))
+                            .map(|literal| format!("{property} = \"{literal}\"")),
+                    );
+                }
+            }
+        }
+        // Calls whose first argument is shown: a literal there is a sentence or a title.
+        for call in ["setStatus(", "showLines(", "listing(", "alert("] {
+            for (at, _) in code.match_indices(call) {
+                let first = code[at + call.len()..].trim_start();
+                if first.starts_with(['"', '\'', '`']) {
+                    found.extend(
+                        literals(first)
+                            .into_iter()
+                            .take(1)
+                            .filter(|literal| is_words(literal))
+                            .map(|literal| format!("{call}\"{literal}\"")),
+                    );
+                }
+            }
+        }
+        // setAttribute("title" | "placeholder" | "aria-label" | "alt" | "label", "words").
+        for (at, _) in code.match_indices("setAttribute(") {
+            let all = literals(code[at..].split(')').next().unwrap_or(""));
+            let shown = ["title", "placeholder", "aria-label", "alt", "label"];
+            if all.len() > 1 && shown.contains(&all[0].as_str()) && is_words(&all[1]) {
+                found.push(format!("setAttribute(\"{}\", \"{}\")", all[0], all[1]));
+            }
+        }
+        found
+    }
+
+    /// The page without comments and script blocks.
+    fn page_markup() -> String {
+        let mut page = PAGE.to_owned();
+        for (open, close) in [("<!--", "-->"), ("<script", "</script>")] {
+            while let Some(start) = page.find(open) {
+                let end = page[start..].find(close).expect("closed block") + close.len();
+                page.replace_range(start..start + end, "");
+            }
+        }
+        page
+    }
+
+    /// The visible English the page holds itself: text between tags and words in the attributes
+    /// a person reads. Elements filled from STRINGS are empty, so any text here is a literal.
+    fn page_literals() -> Vec<String> {
+        let page = page_markup();
+        let mut found = Vec::new();
+        let mut rest = page.as_str();
+        while let Some(open) = rest.find('<') {
+            let text = rest[..open].trim();
+            if text.chars().any(char::is_alphabetic) {
+                found.push(format!("text \"{text}\""));
+            }
+            let close = rest[open..].find('>').expect("end of tag") + open;
+            let tag = &rest[open..close];
+            for attribute in ["placeholder", "title", "alt", "aria-label", "label"] {
+                let marker = format!(" {attribute}=\"");
+                if let Some(at) = tag.find(&marker) {
+                    let value = tag[at + marker.len()..].split('"').next().unwrap_or("");
+                    if value.chars().any(char::is_alphabetic) {
+                        found.push(format!("{attribute}=\"{value}\""));
+                    }
+                }
+            }
+            rest = &rest[close + 1..];
+        }
+        found
+    }
+
+    /// The values of `attribute="..."` in the page, for `data-text` and `data-placeholder`.
+    fn page_keys(attribute: &str) -> Vec<String> {
+        let marker = format!(" {attribute}=\"");
+        let page = page_markup();
+        page.match_indices(&marker)
+            .map(|(at, _)| {
+                page[at + marker.len()..]
+                    .split('"')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// The script sets no user-visible text of its own: every sentence is in STRINGS.
+    #[test]
+    fn the_script_sets_no_text_outside_strings() {
+        let found = script_literals();
+        assert!(
+            found.is_empty(),
+            "app.js sets text outside STRINGS: {found:?}. {TELL}"
+        );
+    }
+
+    /// The page holds no English: its text comes from STRINGS through data-text.
+    #[test]
+    fn the_page_holds_no_text_outside_strings() {
+        let found = page_literals();
+        assert!(
+            found.is_empty(),
+            "index.html holds text outside STRINGS: {found:?}. {TELL}"
+        );
+    }
+
+    /// The scans are not blind: they find literals when there are some.
+    #[test]
+    fn the_text_scans_see_a_literal() {
+        assert_eq!(literals(r#"a "x y" + 'z\'w'"#), ["x y", "z\\'w"]);
+        assert!(is_words("Working...") && !is_words("\\n") && !is_words(""));
+        assert!(string_keys().len() > 50);
+        assert!(string_keys().contains(&"working".to_owned()));
+    }
+
+    /// Every key the page or the script uses is in STRINGS, and every entry is used.
+    #[test]
+    fn strings_and_their_uses_match() {
+        let keys = string_keys();
+        let mut used = page_keys("data-text");
+        used.extend(page_keys("data-placeholder"));
+        let code = script_outside_strings();
+        for (at, _) in code.match_indices("STRINGS.") {
+            used.push(
+                code[at + 8..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect(),
+            );
+        }
+        for key in &used {
+            assert!(keys.contains(key), "{key} is used but is not in STRINGS");
+        }
+        for key in &keys {
+            assert!(used.contains(key), "{key} is in STRINGS but never used");
         }
     }
 }

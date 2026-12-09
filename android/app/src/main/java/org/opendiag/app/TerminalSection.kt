@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.elm327TerminalCommand
@@ -74,11 +75,11 @@ fun TerminalSection(
     val refusal = terminalRefusal(commandText)
     val showRefusal = refusal != null && commandText.isNotEmpty()
 
-    Section("Terminal", modifier, AdapterUse.TERMINAL) {
+    Section(stringResource(R.string.terminal_title), modifier, AdapterUse.TERMINAL) {
         OutlinedTextField(
             value = commandText,
             onValueChange = { commandText = it },
-            label = { Text("Command") },
+            label = { Text(stringResource(R.string.terminal_command)) },
             singleLine = true,
             isError = showRefusal,
             supportingText = if (showRefusal) ({ Text(refusal) }) else null,
@@ -87,16 +88,16 @@ fun TerminalSection(
         Button(
             onClick = { pending = normaliseTerminalCommand(commandText) },
             enabled = enabled && refusal == null && !state.running,
-        ) { Text("Send") }
+        ) { Text(stringResource(R.string.terminal_send_button)) }
         Text(terminalNotice())
         when {
-            state.running -> ResultMessage("Terminal", "Sending...")
-            state.notRun != null -> ResultMessage("Terminal did not complete", state.notRun)
+            state.running -> ResultMessage(stringResource(R.string.terminal_title), stringResource(R.string.terminal_sending))
+            state.notRun != null -> ResultMessage(stringResource(R.string.terminal_not_completed), state.notRun)
         }
         if (state.history.isNotEmpty()) {
-            ResultBox("Terminal output") {
+            ResultBox(stringResource(R.string.terminal_output)) {
                 state.history.forEach { entry ->
-                    Text("> ${entry.command}")
+                    Text(stringResource(R.string.terminal_echo, entry.command))
                     Text(terminalReplyText(entry.reply))
                 }
             }
@@ -105,9 +106,9 @@ fun TerminalSection(
 
     pending?.let { command ->
         ConfirmSend(
-            title = "Send to adapter?",
+            title = stringResource(R.string.terminal_confirm_title),
             text = describeTerminalSend(command),
-            confirmLabel = "Send",
+            confirmLabel = stringResource(R.string.terminal_confirm_send),
             onConfirm = { onSend(command) },
             onDismiss = { pending = null },
         )

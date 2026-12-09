@@ -3,9 +3,123 @@
 
 // The window only renders and forwards. It parses no field, words no message and decides
 // nothing: every check, every sentence and every result line comes from the Rust backend, and
-// an operation runs only after the backend's own plan is confirmed by its id.
+// an operation runs only after the backend's own plan is confirmed by its id. Its own words are
+// the STRINGS object below.
+
+// The window's own words, in one place so a translation has one object to replace. Text that
+// the Rust backend sends (plan lines, results, failure lines) is not here: it arrives worded.
+// Static text sits in index.html as data-text="key" (data-placeholder="key" for a placeholder)
+// and is filled from here at start-up; every sentence this script sets itself comes from here
+// too. Keep each entry on one line, and add new words here, never as a literal elsewhere
+// (a desktop test fails on a literal).
+const STRINGS = {
+  // Window and banner
+  pageTitle: "OpenCarDev-Diag",
+  bannerReadOnly: "Read-only. This window reads from an adapter and never changes anything on a vehicle.",
+  // Adapter
+  adapterHeading: "Adapter",
+  adapterJ2534Label: "J2534 driver",
+  adapterElm327Label: "ELM327 serial",
+  adapterFoundLabel: "Found adapters",
+  adapterRefreshButton: "Refresh list",
+  adapterDriverLabel: "Driver path",
+  adapterDeviceLabel: "Device name",
+  adapterPortLabel: "Serial port (empty: the OpenDIAG port)",
+  adapterInfoButton: "Adapter info",
+  adapterVoltageButton: "Read voltage",
+  // Read a data identifier
+  didHeading: "Read a data identifier (DID)",
+  didRequestLabel: "Request ID",
+  didReplyLabel: "Reply ID",
+  didDidLabel: "DID",
+  didReviewButton: "Review read",
+  // Trouble codes
+  dtcsHeading: "Trouble codes",
+  dtcsHint: "Needs the ELM327 serial adapter. Reads only; codes are never cleared.",
+  dtcsListLabel: "List",
+  dtcsListStored: "Stored",
+  dtcsListPending: "Pending",
+  dtcsListPermanent: "Permanent",
+  dtcsReviewButton: "Review read",
+  // Current data
+  currentHeading: "Current data",
+  currentHint: "Needs the ELM327 serial adapter. Reads OBD mode 01 only.",
+  currentReviewButton: "Review read",
+  // Find ECUs
+  findHeading: "Find ECUs",
+  findHint: "Needs the ELM327 serial adapter. Sends only TesterPresent to each pair.",
+  findPairsLabel: "ECU pairs (REQUEST:REPLY)",
+  findReviewButton: "Review find",
+  // Scan
+  scanHeading: "Scan",
+  scanHint: "Needs the J2534 driver. Sends only TesterPresent to each pair.",
+  scanPairsLabel: "ECU pairs (REQUEST:REPLY)",
+  scanReviewButton: "Review scan",
+  // Terminal
+  terminalHeading: "Terminal",
+  terminalHint: "Needs the ELM327 serial adapter.",
+  terminalCommandLabel: "Command",
+  terminalReviewButton: "Review send",
+  // CAN monitor
+  monitorHeading: "CAN monitor",
+  monitorHint: "Needs the ELM327 serial adapter. Listens to the bus without acknowledging or sending anything, and shows the frames when the capture ends. Empty fields take their defaults. Seconds alone is a timed capture: it listens for that long. Stop ends a capture early.",
+  monitorBitrateLabel: "Bit rate",
+  monitorSecondsLabel: "Seconds",
+  monitorFramesLabel: "Frames",
+  monitorDefaultPlaceholder: "default",
+  monitorEvidenceLabel: "This capture is",
+  monitorFormatLabel: "Log format",
+  monitorFormatCandump: "candump",
+  monitorFormatCsv: "csv",
+  monitorOutLabel: "Save to file (empty: do not save)",
+  monitorReviewButton: "Review capture",
+  // Debug log
+  debugHeading: "Debug log",
+  debugHint: "Needs the OpenDIAG adapter on USB. Records the adapter's own log lines, from its console (its second serial port), to a new file while the switch is on. The console is only read; nothing is sent to it. Leave the port empty to find the console by its USB interface; name it when two adapters are connected.",
+  debugOnLabel: "Record the adapter's console",
+  debugFolderLabel: "Folder",
+  debugPortLabel: "Console port (empty: find it)",
+  debugEvidenceLabel: "This log is",
+  // Evidence choices, shared by the monitor and the debug log
+  evidenceNotStated: "not stated",
+  evidenceBench: "bench",
+  evidenceVehicle: "vehicle",
+  // Output
+  outputHeading: "Output",
+  outputStopButton: "Stop capture",
+  working: "Working...",
+  adaptersTitle: "Adapters",
+  adapterInfoTitle: "Adapter info",
+  voltageTitle: "Voltage",
+  // Confirmation dialog
+  confirmHeading: "Confirm the read",
+  confirmRunButton: "Confirm",
+  confirmCancelButton: "Cancel",
+};
+
+// Fills the static text from STRINGS. The script is the last thing in the body and the page and
+// script are local files, so this runs before the first paint of a window that matters. A key
+// that is missing throws, so a typo shows at once instead of leaving an empty button.
+function fillStrings() {
+  const word = (key) => {
+    if (!Object.hasOwn(STRINGS, key)) {
+      throw new Error("no STRINGS entry for " + key);
+    }
+    return STRINGS[key];
+  };
+  document.querySelectorAll("[data-text]").forEach((element) => {
+    element.textContent = word(element.dataset.text);
+  });
+  document.querySelectorAll("[data-placeholder]").forEach((element) => {
+    element.placeholder = word(element.dataset.placeholder);
+  });
+}
+fillStrings();
 
 const { invoke } = window.__TAURI__.core;
+
+// Tell the backend the window's language, so what it words comes back in it.
+invoke("set_language", { tag: navigator.language });
 
 const $ = (id) => document.getElementById(id);
 const buttons = [...document.querySelectorAll("button")];
@@ -70,7 +184,7 @@ function showError(error) {
 async function whileBusy(work) {
   busy = true;
   updateButtons();
-  setStatus("Working...", "");
+  setStatus(STRINGS.working, "");
   try {
     await work();
   } catch (error) {
@@ -121,7 +235,7 @@ async function refreshAdapters() {
   showOptions({ options: [] });
   const result = await invoke("list_adapters", { transport: transport() });
   showOptions(result);
-  showLines("Adapters", result.lines);
+  showLines(STRINGS.adaptersTitle, result.lines);
   setStatus("", "");
 }
 
@@ -135,8 +249,8 @@ function listing(title, command) {
 
 $("list-adapters").addEventListener("click", () => whileBusy(refreshAdapters));
 $("choice").addEventListener("change", applyChoice);
-$("adapter-info").addEventListener("click", listing("Adapter info", () => invoke("adapter_info", { transport: transport() })));
-$("read-voltage").addEventListener("click", listing("Voltage", () => invoke("read_voltage", { transport: transport() })));
+$("adapter-info").addEventListener("click", listing(STRINGS.adapterInfoTitle, () => invoke("adapter_info", { transport: transport() })));
+$("read-voltage").addEventListener("click", listing(STRINGS.voltageTitle, () => invoke("read_voltage", { transport: transport() })));
 
 // Every operation is the same two steps: the backend plans it and answers with the text to
 // confirm and a plan id; a confirmation sends back only that id.
@@ -227,8 +341,7 @@ $("debug-on").addEventListener("change", async () => {
     const result = on
       ? await invoke("debug_log_start", { input })
       : await invoke("debug_log_stop");
-    $("debug-status").textContent = result.lines.join("
-");
+    $("debug-status").textContent = result.lines.join("\n");
     for (const id of ["debug-folder", "debug-port", "debug-evidence"]) {
       $(id).disabled = on;
     }

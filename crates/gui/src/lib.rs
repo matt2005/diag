@@ -30,6 +30,13 @@ pub use platform::{
 };
 pub use worker::Worker;
 
+/// Sets the language results are worded in, from the webview's language tag
+/// (`navigator.language`). The window calls it once, at start-up; it changes no state on an
+/// adapter or a bus, only the words. Only the first call counts (`set_output_locale`).
+pub fn set_language(tag: &str) {
+    opencardev_commands::set_output_locale(opencardev_present::Locale::from_tag(tag));
+}
+
 /// The commands the webview may call, and nothing else. The Tauri shell registers exactly these
 /// and its capability file grants exactly these (a test in the shell, step 5).
 pub const COMMANDS: &[&str] = &[
@@ -49,6 +56,7 @@ pub const COMMANDS: &[&str] = &[
     "stop_run",
     "debug_log_start",
     "debug_log_stop",
+    "set_language",
 ];
 
 #[cfg(test)]
@@ -59,7 +67,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_list_is_exactly_the_sixteen_read_only_commands() {
+    fn the_command_list_is_exactly_the_seventeen_listed_commands() {
         assert_eq!(
             COMMANDS,
             [
@@ -78,7 +86,8 @@ mod tests {
                 "discard_plan",
                 "stop_run",
                 "debug_log_start",
-                "debug_log_stop"
+                "debug_log_stop",
+                "set_language"
             ]
         );
         let mut sorted = COMMANDS.to_vec();

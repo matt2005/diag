@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.BytePipe
 import uniffi.opencardev_android.J2534Message
@@ -64,30 +65,30 @@ fun J2534Section(
     val timeoutMs = timeout.valueOrNull()
     val valid = requestId != null && responseId != null && timeoutMs != null
 
-    Section("J2534 read", modifier, AdapterUse.J2534_READ) {
-        IdField("Request ID (11-bit hex)", requestText, request.errorOrNull()) { requestText = it }
-        IdField("Reply ID (11-bit hex)", responseText, response.errorOrNull()) { responseText = it }
-        IdField("Timeout (ms)", timeoutText, timeout.errorOrNull()) { timeoutText = it }
+    Section(stringResource(R.string.j2534_title), modifier, AdapterUse.J2534_READ) {
+        IdField(stringResource(R.string.j2534_request_id), requestText, request.errorOrNull()) { requestText = it }
+        IdField(stringResource(R.string.j2534_reply_id), responseText, response.errorOrNull()) { responseText = it }
+        IdField(stringResource(R.string.j2534_timeout), timeoutText, timeout.errorOrNull()) { timeoutText = it }
         Button(
             onClick = { confirming = true },
             enabled = enabled && valid && state != J2534UiState.Running,
-        ) { Text("Read messages") }
+        ) { Text(stringResource(R.string.j2534_button)) }
         Text(
-            "Listen-only, read-only: switches the adapter to J2534 mode and reads CAN messages. You confirm before it starts.",
+            stringResource(R.string.j2534_notice),
         )
         when (state) {
             J2534UiState.Idle -> Unit
-            J2534UiState.Running -> ResultMessage("J2534 read", "Reading...")
-            is J2534UiState.NotRun -> ResultMessage("J2534 read did not complete", state.message)
+            J2534UiState.Running -> ResultMessage(stringResource(R.string.j2534_title), stringResource(R.string.j2534_running))
+            is J2534UiState.NotRun -> ResultMessage(stringResource(R.string.j2534_not_completed), state.message)
             is J2534UiState.Done -> J2534ResultCard(state)
         }
     }
 
     if (confirming && requestId != null && responseId != null && timeoutMs != null) {
         ConfirmSend(
-            title = "Send read?",
+            title = stringResource(R.string.j2534_confirm_title),
             text = describeJ2534Read(requestId.toUInt(), responseId.toUInt(), timeoutMs.toUInt()),
-            confirmLabel = "Send read",
+            confirmLabel = stringResource(R.string.j2534_confirm_send),
             onConfirm = { onRead(requestId, responseId, timeoutMs) },
             onDismiss = { confirming = false },
         )
@@ -96,7 +97,7 @@ fun J2534Section(
 
 @Composable
 private fun J2534ResultCard(done: J2534UiState.Done) {
-    ResultBox("${done.messages.size} messages") {
+    ResultBox(stringResource(R.string.j2534_messages_heading, done.messages.size)) {
         for (message in done.messages) {
             Text(describeJ2534Message(message.id, message.data))
         }

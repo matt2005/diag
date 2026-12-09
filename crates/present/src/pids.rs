@@ -2,6 +2,7 @@
 use opencardev_services::obd::{self, EcuScan};
 
 use crate::failure::{ErrorView, describe_view};
+use crate::message::Locale;
 use crate::requests::AUTO_SEARCH_NOTICE;
 use crate::results::{ecu_title, pid_failure_line, pid_value_line, supported_pids_line};
 
@@ -71,7 +72,7 @@ pub struct EcuCard {
 }
 
 /// The cards of a scan: PIDs this scan does not show are left out, every failure is kept.
-pub fn ecu_cards(ecus: &[EcuScan]) -> Vec<EcuCard> {
+pub fn ecu_cards(ecus: &[EcuScan], locale: Locale) -> Vec<EcuCard> {
     ecus.iter()
         .map(|ecu| {
             let mut values = Vec::new();
@@ -89,7 +90,7 @@ pub fn ecu_cards(ecus: &[EcuScan]) -> Vec<EcuCard> {
                     }
                     Err(error) => failures.push(PidFailureView {
                         pid: read.pid,
-                        failure: describe_view(ErrorView::from(error)),
+                        failure: describe_view(ErrorView::from(error), locale),
                     }),
                 }
             }
@@ -169,7 +170,7 @@ mod tests {
             ],
         }];
 
-        let cards = ecu_cards(&scan);
+        let cards = ecu_cards(&scan, Locale::default());
 
         assert_eq!(cards[0].values.len(), 1);
         assert_eq!(cards[0].failures[0].pid, 0x0C);

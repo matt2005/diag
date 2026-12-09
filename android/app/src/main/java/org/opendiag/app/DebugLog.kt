@@ -8,6 +8,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -140,7 +141,7 @@ fun DebugLogSection(
     onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Section("Debug log", modifier) {
+    Section(stringResource(R.string.debug_log_title), modifier) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SECTION_GAP),
@@ -152,14 +153,14 @@ fun DebugLogSection(
                 // while the console opens it waits.
                 enabled = (enabled && state != DebugLogUiState.Starting) || state is DebugLogUiState.On,
             )
-            Text("Record the adapter's console")
+            Text(stringResource(R.string.debug_log_switch))
         }
         Text(debugLogNotice())
         when (state) {
             DebugLogUiState.Off -> Unit
-            DebugLogUiState.Starting -> ResultMessage("Debug log", "Opening the adapter's console...")
-            is DebugLogUiState.On -> ResultMessage("Debug log", state.line)
-            is DebugLogUiState.Ended -> ResultMessage("Debug log ended", state.summary)
+            DebugLogUiState.Starting -> ResultMessage(stringResource(R.string.debug_log_title), stringResource(R.string.debug_log_opening))
+            is DebugLogUiState.On -> ResultMessage(stringResource(R.string.debug_log_title), state.line)
+            is DebugLogUiState.Ended -> ResultMessage(stringResource(R.string.debug_log_ended), state.summary)
         }
     }
 }

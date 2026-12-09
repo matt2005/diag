@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- British English: only the strings whose spelling differs from res/values/strings.xml. Android falls back to that file for every other string. -->
+<resources>
+    <string name="scan_usb_notice">Read-only: OBD mode 01 only. Connect the adapter on the bench first; do not connect it to a vehicle without authorisation.</string>
+</resources>

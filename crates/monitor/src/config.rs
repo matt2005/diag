@@ -4,6 +4,7 @@
 //! form and the Android form refuse the same input with the same words.
 
 use opencardev_core::CoreError;
+use opencardev_present::Locale;
 
 /// The bit rates the firmware's CAN driver accepts (`can_rate_supported`), in bit/s.
 pub const BITRATES_BPS: [u32; 5] = [50_000, 125_000, 250_000, 500_000, 1_000_000];
@@ -63,7 +64,12 @@ impl MonitorConfig {
     /// becomes its largest value (`MAX_FRAMES`) and the capture runs for the time asked, not until
     /// the default 2000 frames. The frame limit stays set, so a capture is still bounded. Each
     /// error names the field, as the other forms' errors do.
-    pub fn from_text(bitrate: &str, seconds: &str, frames: &str) -> Result<Self, String> {
+    pub fn from_text(
+        bitrate: &str,
+        seconds: &str,
+        frames: &str,
+        locale: Locale,
+    ) -> Result<Self, String> {
         let timed_frames = if seconds.trim().is_empty() {
             DEFAULT_FRAMES
         } else {
@@ -91,7 +97,7 @@ impl MonitorConfig {
             &format!("takes a whole number of frames, 1 to {MAX_FRAMES}"),
         )?;
         Self::new(bitrate_bps, seconds, max_frames)
-            .map_err(|error| opencardev_present::describe(&error))
+            .map_err(|error| opencardev_present::describe(&error, locale))
     }
 
     pub fn bitrate_bps(&self) -> u32 {
@@ -162,7 +168,7 @@ mod tests {
     #[test]
     fn empty_fields_take_the_defaults() {
         assert_eq!(
-            MonitorConfig::from_text("", " ", ""),
+            MonitorConfig::from_text("", " ", "", Locale::default()),
             Ok(MonitorConfig::default())
         );
         let config = MonitorConfig::default();
@@ -174,16 +180,16 @@ mod tests {
 
     #[test]
     fn a_time_limit_alone_is_a_timed_capture_that_runs_for_that_time() {
-        let timed = MonitorConfig::from_text("", "30", "").unwrap();
+        let timed = MonitorConfig::from_text("", "30", "", Locale::default()).unwrap();
         assert_eq!((timed.seconds(), timed.max_frames()), (30, MAX_FRAMES));
         // A frame limit given with it still wins, and neither given is the defaults.
-        let both = MonitorConfig::from_text("", "30", "500").unwrap();
+        let both = MonitorConfig::from_text("", "30", "500", Locale::default()).unwrap();
         assert_eq!((both.seconds(), both.max_frames()), (30, 500));
         assert_eq!(
-            MonitorConfig::from_text("", "", "").unwrap(),
+            MonitorConfig::from_text("", "", "", Locale::default()).unwrap(),
             MonitorConfig::default()
         );
-        let frames_only = MonitorConfig::from_text("", "", "50").unwrap();
+        let frames_only = MonitorConfig::from_text("", "", "50", Locale::default()).unwrap();
         assert_eq!((frames_only.seconds(), frames_only.max_frames()), (10, 50));
     }
 
@@ -199,19 +205,21 @@ mod tests {
             ("", "", "100001", "frame limit"),
             ("", "", "-1", "frame limit"),
         ] {
-            let error = MonitorConfig::from_text(bitrate, seconds, frames).unwrap_err();
+            let error =
+                MonitorConfig::from_text(bitrate, seconds, frames, Locale::default()).unwrap_err();
             assert!(error.starts_with(name), "{error}");
         }
     }
 
     #[test]
     fn the_limits_are_inclusive() {
-        let config = MonitorConfig::from_text("1000000", "3600", "100000").unwrap();
+        let config =
+            MonitorConfig::from_text("1000000", "3600", "100000", Locale::default()).unwrap();
         assert_eq!(
             (config.bitrate_bps(), config.seconds(), config.max_frames()),
             (1_000_000, 3_600, 100_000)
         );
-        assert!(MonitorConfig::from_text("50000", "1", "1").is_ok());
+        assert!(MonitorConfig::from_text("50000", "1", "1", Locale::default()).is_ok());
     }
 
     #[test]
