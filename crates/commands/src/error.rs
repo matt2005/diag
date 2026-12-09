@@ -104,7 +104,7 @@ mod tests {
                 code: 0x31,
             })
             .to_string(),
-            "ECU refused service 0x22 with response code 0x31"
+            "ECU refused service 0x22 with response code 0x31 (request out of range). Next: this ECU answered, so the connection works; it did not accept that request"
         );
     }
 

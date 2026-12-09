@@ -833,7 +833,7 @@ mod tests {
             lines,
             [
                 "0x7E8: P0133, P0300",
-                "0x7E9: not read, ECU refused service 0x03 with response code 0x12"
+                "0x7E9: not read, ECU refused service 0x03 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request"
             ]
         );
         assert_eq!(dtc_result_lines(vec![]), ["No ECU answered"]);

@@ -209,7 +209,7 @@ mod tests {
             [
                 "request 0x7E0: answered at response 0x7E8 with a negative response (code 0x12)",
                 "request 0x7E1: no reply",
-                "request 0x7E2: not checked, timed out waiting for a reply",
+                "request 0x7E2: not checked, timed out waiting for a reply. Next: check the connection, then run Test adapter",
                 "1 of 3 ECUs answered."
             ]
         );
@@ -240,7 +240,7 @@ mod tests {
     fn an_ecu_that_could_not_be_checked_says_why() {
         assert_eq!(
             describe_tester_present_failure(0x7E1, ErrorView::Timeout),
-            "request 0x7E1: not checked, timed out waiting for a reply"
+            "request 0x7E1: not checked, timed out waiting for a reply. Next: check the connection, then run Test adapter"
         );
     }
 

@@ -56,7 +56,7 @@ class FakePipeScanTest {
         val report = (scanWith(RecordedElm327(replies)) as ScanOutcome.Report).ecus
         assertTrue(report[0].failures.isEmpty())
         assertEquals(
-            listOf(EcuFailure(0x0C, "ECU refused service 0x01 with response code 0x12")),
+            listOf(EcuFailure(0x0C, "ECU refused service 0x01 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request")),
             report[1].failures,
         )
     }
@@ -74,7 +74,7 @@ class FakePipeScanTest {
         for (ecu in report) {
             val failure = ecu.failures.single()
             assertEquals(0x0C, failure.pid)
-            assertTrue(failure.failure, failure.failure.startsWith("adapter refused the request"))
+            assertTrue(failure.failure, failure.failure.startsWith("the adapter reported CAN ERROR"))
         }
         assertTrue("010D" in source.written)
     }
@@ -93,7 +93,7 @@ class FakePipeScanTest {
         val source = RecordedElm327(replies)
         val outcome = scanWith(source)
         assertEquals(
-            ScanOutcome.Failed("protocol error: the port did not identify as an ELM327"),
+            ScanOutcome.Failed("protocol error: the port did not identify as an ELM327. Next: try again; if it repeats, record it with the debug log and report it"),
             outcome,
         )
         assertEquals(listOf("ATI"), source.written)
@@ -125,7 +125,7 @@ class FakePipeScanTest {
     fun aDroppedRunOfBytesIsATransportFailureNotAPartialReply() {
         // Capacity 4 cannot hold a 7-byte chunk, so the queue drops it and counts it.
         val outcome = runScan(QueuedBytePipe(RecordedElm327(), capacityBytes = 4))
-        assertEquals(ScanOutcome.Failed("transport failed (Other)"), outcome)
+        assertEquals(ScanOutcome.Failed("transport failed (Other). Next: run Test adapter; if it fails again, unplug and replug the adapter"), outcome)
     }
 
     @Test

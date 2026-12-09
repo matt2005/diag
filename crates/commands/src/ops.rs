@@ -1144,7 +1144,10 @@ mod tests {
         let failure = voltage(&mut source, &mut Vec::<u8>::new()).expect_err("timeout");
         assert_eq!(
             failure,
-            Failure::Operation("timed out waiting for a reply".to_owned())
+            Failure::Operation(
+                "timed out waiting for a reply. Next: check the connection, then run Test adapter"
+                    .to_owned()
+            )
         );
     }
 
@@ -1416,7 +1419,7 @@ mod tests {
 
         assert_eq!(
             failure,
-            Failure::Operation("ECU refused service 0x22 with response code 0x31".to_owned())
+            Failure::Operation("ECU refused service 0x22 with response code 0x31 (request out of range). Next: this ECU answered, so the connection works; it did not accept that request".to_owned())
         );
     }
 
@@ -1470,7 +1473,10 @@ mod tests {
         let mut timeout = FakeAtrv(Err(CoreError::Timeout));
         let failure = elm327_voltage(&mut timeout, "COM5", &mut out).expect_err("timeout");
         assert!(matches!(failure, Failure::Operation(_)));
-        assert_eq!(failure.to_string(), "timed out waiting for a reply");
+        assert_eq!(
+            failure.to_string(),
+            "timed out waiting for a reply. Next: check the connection, then run Test adapter"
+        );
         assert!(out.is_empty());
     }
 }

@@ -19,10 +19,10 @@ class ScanModelTest {
     @Test
     fun aFailureIsShownAsRustWordsIt() {
         assertEquals(
-            "ECU refused service 0x01 with response code 0x12",
+            "ECU refused service 0x01 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request",
             describeFailure(FfiException.NegativeResponse(1u, 0x12u)),
         )
-        assertEquals("transport failed (RadioOff)", describeFailure(FfiException.Transport(TransportReason.RADIO_OFF)))
+        assertEquals("transport failed (RadioOff). Next: turn Bluetooth on, then try again", describeFailure(FfiException.Transport(TransportReason.RADIO_OFF)))
         assertEquals(
             "not authorized: ECU identity does not match the vehicle",
             describeFailure(FfiException.NotAuthorized(RefusalReason.IDENTITY_MISMATCH)),
@@ -37,11 +37,11 @@ class ScanModelTest {
         )
         assertEquals("request 0x7E0: no reply", describeEcuAnswer(EcuAnswer(0x7E0u, 0x7E8u, TesterReply.Silent, null)))
         assertEquals(
-            "request 0x7E1: not checked, timed out waiting for a reply",
+            "request 0x7E1: not checked, timed out waiting for a reply. Next: check the connection, then run Test adapter",
             describeEcuAnswer(EcuAnswer(0x7E1u, 0x7E9u, TesterReply.Silent, FfiException.Timeout())),
         )
         assertEquals(
-            "request 0x7E1: not checked, adapter refused the request (status 0x00): CAN ERROR",
+            "request 0x7E1: not checked, the adapter reported CAN ERROR. Next: check the connector, the ignition and the protocol, then try again",
             describeEcuAnswer(EcuAnswer(0x7E1u, 0x7E9u, TesterReply.Silent, FfiException.Adapter(0u, "CAN ERROR"))),
         )
     }

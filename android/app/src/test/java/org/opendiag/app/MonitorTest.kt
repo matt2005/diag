@@ -173,13 +173,13 @@ class MonitorTest {
             session,
         )
 
-        assertEquals(MonitorUiState.NotRun("timed out waiting for a reply"), state)
+        assertEquals(MonitorUiState.NotRun("timed out waiting for a reply. Next: check the connection, then run Test adapter"), state)
         // The adapter never says it is an ELM327, so the mode switch is never written.
         assertEquals(listOf("ATI\r"), written)
         // The log was created and closed, with the header and the failure and no frames.
         val log = file.readLines()
         assertTrue(log.first().startsWith("# OpenCarDev-Diag CAN monitor log"))
         assertTrue(log.contains("# evidence: bench"))
-        assertEquals("# capture failed: timed out waiting for a reply", log.last())
+        assertEquals("# capture failed: timed out waiting for a reply. Next: check the connection, then run Test adapter", log.last())
     }
 }

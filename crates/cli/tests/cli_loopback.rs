@@ -149,5 +149,8 @@ fn read_did_with_no_ecu_answering_exits_1_with_a_timeout() {
         run.stdout
     );
     assert!(!run.stdout.contains("bytes:"), "{}", run.stdout);
-    assert_eq!(run.stderr, "opencardev: timed out waiting for a reply\n");
+    assert_eq!(
+        run.stderr,
+        "opencardev: timed out waiting for a reply. Next: check the connection, then run Test adapter\n"
+    );
 }

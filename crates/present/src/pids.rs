@@ -179,7 +179,7 @@ mod tests {
                 "ECU 0x7E8",
                 "  Supported PIDs: 05 0C",
                 "  PID 05 Coolant temperature: 50 °C",
-                "  PID 0C - ECU refused service 0x01 with response code 0x12"
+                "  PID 0C - ECU refused service 0x01 with response code 0x12 (sub-function not supported). Next: this ECU answered, so the connection works; it did not accept that request"
             ]
         );
         assert_eq!(scan_card_lines(&[]), ["No ECU answered."]);
