@@ -9,8 +9,8 @@
 # failure is reported once and is never run again until it passes.
 #
 # Run from the android/ directory inside the build container:  sh gradle-retry.sh <gradle args>
-attempts=3
-pause=20
+attempts=5
+pause=30
 log=$(mktemp)
 trap 'rm -f "$log" "$log.rc"' EXIT
 
