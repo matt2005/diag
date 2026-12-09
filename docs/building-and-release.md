@@ -17,7 +17,7 @@ script a local `docker run` would.
 | `docker compose run --rm --build cli-windows-x64` | the command line for 64-bit Windows, for the OpenDIAG x64 driver (AD-11), packaged | `opencardev-cli-<v>-windows-x64.zip` |
 | `docker compose run --rm --build desktop-linux` | the desktop window, Linux x86_64: the shell's fmt, clippy and tests, then build and package | `opencardev-desktop-<v>-linux-x86_64.tar.gz` |
 | `docker compose run --rm --build desktop-windows` | the desktop window, Windows x64 (gnu), packaged with `WebView2Loader.dll` | `opencardev-desktop-<v>-windows-x64.zip` |
-| `bash tools/docker/build-android.sh` | the Android app: the Rust gate, the native library for arm64-v8a, armeabi-v7a, x86 and x86_64, the UniFFI Kotlin bindings, Gradle unit tests and the debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` |
+| `bash tools/docker/build-android.sh` | the Android app: the Rust gate, the native library for arm64-v8a, armeabi-v7a, x86 and x86_64, the UniFFI Kotlin bindings, Gradle unit tests, the debug APK and the release APK | `android/app/build/outputs/apk/debug/app-debug.apk` and `android/app/build/outputs/apk/release/app-release.apk` |
 
 The Android script needs two images first: `docker build -t opencardev-android -f docker/android.Dockerfile docker`
 and `docker build -t opencardev-test -f docker/rust.Dockerfile .`. Pass `--skip-rust`, `--skip-bindings` or
@@ -50,7 +50,7 @@ hand. It is modelled on `opendiag-firmware`'s workflow.
    x86_64 and Windows x64), running the services above. The shared action `.github/actions/archive` unpacks each
    archive and checks it against its own `SHA256SUMS` before uploading it.
 3. `mobile`: a matrix for the mobile apps, with one entry today, Android. It runs the Android script without its Rust
-   stage (`check` already runs those tests), then names the APK `opencardev-android-<v>-debug.apk`. `<v>` in every
+   stage (`check` already runs those tests), then names the APKs `opencardev-android-<v>-debug.apk` and `opencardev-android-<v>-release.apk`. `<v>` in every
    archive name is the `version` job's version.
 4. `release`, after everything above passes, on a push to `main` (a release), a push to `dev` (a pre-release) or a
    `v*.*.*` tag pushed by hand, or a manual run of one of those branches with the `release` input ticked: downloads everything, checks it again, tags the commit `v<version>` (CI pushes the tag
@@ -96,8 +96,8 @@ passwords are passed by name, not on the command line.
 On GitHub, set the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 opencardev.jks`),
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and, if it differs, `ANDROID_KEY_PASSWORD`. A tag build fails
 without the keystore secret; other runs without it (forks, pull requests) get a throwaway debug key. Keep a backup of
-the key: losing it means every installed copy must be uninstalled once. The APK is still a debug build, not a store
-build.
+the key: losing it means every installed copy must be uninstalled once. Both APKs (debug and release) use the key. The release
+build is not minified and not a store build.
 
 ## Signing the Windows programs
 

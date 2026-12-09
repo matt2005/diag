@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Builds and tests the Android app in Docker: the Rust gate for the Android and J2534
-# crates, the UniFFI Kotlin bindings, and the Gradle unit tests and debug APK. Run it
+# crates, the UniFFI Kotlin bindings, and the Gradle unit tests, debug APK and release APK. Run it
 # from WSL (wsl -d Debian -- bash tools/docker/build-android.sh). Nothing is installed
 # on a device and nothing is committed.
 #
 # Options, each stage on by default:
 #   --skip-rust      skip the fmt, clippy and cargo test stage
 #   --skip-bindings  skip the .so build and the Kotlin bindings regeneration
-#   --skip-gradle    skip the Gradle unit tests and the debug APK
+#   --skip-gradle    skip the Gradle unit tests and the APKs
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -57,7 +57,7 @@ if [ "$RUN_BINDINGS" = 1 ]; then
 fi
 
 if [ "$RUN_GRADLE" = 1 ]; then
-    echo "== Gradle: unit tests and debug APK (not installed)"
+    echo "== Gradle: unit tests, debug APK and release APK (not installed)"
     # A shared signing key, so a new APK installs over the last one. OPENCARDEV_KEYSTORE is a
     # host path; the passwords are passed by name so they stay out of the command line.
     signing=()
@@ -80,7 +80,7 @@ if [ "$RUN_GRADLE" = 1 ]; then
         -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e TZ=UTC \
         -v "$REPO":/project -v opencardev-gradle-cache:/root/.gradle \
         -v opencardev-android-keys:/root/.android -w /project/android \
-        opencardev-android sh /project/tools/docker/gradle-retry.sh --no-daemon testDebugUnitTest assembleDebug
+        opencardev-android sh /project/tools/docker/gradle-retry.sh --no-daemon testDebugUnitTest assembleDebug assembleRelease
 fi
 
 echo "== Android build finished"

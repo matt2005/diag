@@ -53,6 +53,15 @@ android {
         }
     }
 
+    // The release build is signed with the shared key too (the machine's debug key without one), so
+    // it installs like the debug build. It is not minified: UniFFI and JNA find the Rust library by
+    // name, and nothing here has been tested with shrinking.
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("shared") ?: signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
     }

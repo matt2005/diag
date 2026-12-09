@@ -62,7 +62,8 @@ docker run --rm --init --platform linux/amd64 -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 
 
 On Windows, run this inside WSL (`wsl -d Debian`).
 
-The APK lands at `android/app/build/outputs/apk/debug/app-debug.apk`. It is not committed.
+The APK lands at `android/app/build/outputs/apk/debug/app-debug.apk`. It is not committed. `assembleRelease` builds
+`android/app/build/outputs/apk/release/app-release.apk`, not minified and signed like the debug one; CI builds both.
 
 The Compose UI tests, `ScanScreenTest.kt` and `DtcSectionTest.kt`, are under `androidTest` and need
 a device or emulator (or Robolectric, which is not a dependency here); `testDebugUnitTest` does not

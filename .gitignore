@@ -21,3 +21,4 @@ logs/
 # Core dumps a crashed test or build process leaves (core.<pid>). Not a bare `core`, which
 # would also ignore the crates/core directory.
 core.[0-9]*
+android/.kotlin/sessions/kotlin-compiler-*

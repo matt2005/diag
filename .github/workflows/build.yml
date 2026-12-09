@@ -183,15 +183,15 @@ jobs:
           product: desktop
 
   # The mobile apps. Android: the native library for every shipped ABI, the UniFFI Kotlin
-  # bindings, the Gradle unit tests and the debug APK. The Rust gate for these crates already runs
-  # in `check`. The APK is signed with the debug key, not a release key: it can be installed to
-  # try, and is not a store build.
+  # bindings, the Gradle unit tests and the debug and release APKs. The Rust gate for these crates already runs
+  # in `check`. Both APKs are signed with the shared key (a throwaway debug key without it): they can
+  # be installed to try, and neither is a store build.
   mobile:
     name: Build ${{ matrix.name }}
     strategy:
       matrix:
         include:
-          - { name: "Android (debug APK)", image: opencardev-android, dockerfile: docker/android.Dockerfile }
+          - { name: "Android (debug and release APKs)", image: opencardev-android, dockerfile: docker/android.Dockerfile }
       fail-fast: false
     runs-on: ubuntu-24.04
     needs: version
@@ -236,27 +236,38 @@ jobs:
           OPENCARDEV_VERSION_CODE: ${{ needs.version.outputs.version_code }}
         run: bash tools/docker/build-android.sh --skip-rust
 
-      - name: Name the APK
+      - name: Name the APKs
         id: apk
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           version=$VERSION
-          source=android/app/build/outputs/apk/debug/app-debug.apk
-          if [[ ! -f "$source" ]]; then
-            echo "No $source was produced" >&2
-            exit 1
-          fi
-          name="opencardev-android-$version-debug.apk"
-          cp "$source" "$name"
-          unzip -tq "$name"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          for type in debug release; do
+            source=android/app/build/outputs/apk/$type/app-$type.apk
+            if [[ ! -f "$source" ]]; then
+              echo "No $source was produced" >&2
+              exit 1
+            fi
+            name="opencardev-android-$version-$type.apk"
+            cp "$source" "$name"
+            unzip -tq "$name"
+            echo "$type=$name" >> "$GITHUB_OUTPUT"
+          done
 
-      - name: Upload the APK
+      - name: Upload the debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.apk.outputs.name }}
-          path: ${{ steps.apk.outputs.name }}
+          name: ${{ steps.apk.outputs.debug }}
+          path: ${{ steps.apk.outputs.debug }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.apk.outputs.release }}
+          path: ${{ steps.apk.outputs.release }}
           archive: false
           if-no-files-found: error
           retention-days: 30
@@ -296,13 +307,13 @@ jobs:
           shopt -s nullglob
           packages=(dist/opencardev-cli-*.zip dist/opencardev-cli-*.tar.gz
                     dist/opencardev-desktop-*.zip dist/opencardev-desktop-*.tar.gz)
-          apks=(dist/opencardev-android-*-debug.apk)
+          apks=(dist/opencardev-android-*-debug.apk dist/opencardev-android-*-release.apk)
           if (( ${#packages[@]} != 5 )); then
             echo "Expected five CLI and desktop packages, found ${#packages[@]}: ${packages[*]}" >&2
             exit 1
           fi
-          if (( ${#apks[@]} != 1 )); then
-            echo "Expected one Android APK, found ${#apks[@]}" >&2
+          if (( ${#apks[@]} != 2 )); then
+            echo "Expected a debug and a release Android APK, found ${#apks[@]}: ${apks[*]}" >&2
             exit 1
           fi
           verification_root=$(mktemp -d)
@@ -316,7 +327,7 @@ jobs:
             esac
             (cd "$verification_dir" && sha256sum --check SHA256SUMS)
           done
-          unzip -tq "${apks[0]}"
+          for apk in "${apks[@]}"; do unzip -tq "$apk"; done
           # One checksum file for everything attached to the release.
           (cd dist && sha256sum opencardev-* > SHA256SUMS)
 
@@ -395,11 +406,11 @@ jobs:
               echo "  SmartScreen may warn when you start them."
             fi
             if [[ "$SHARED_KEY" == true ]]; then
-              echo "- The APK is a debug build signed with the project's shared key, so it installs over the"
-              echo "  previous build signed with it."
+              echo "- There are two APKs, a debug build and a release build (not minified), both signed with the"
+              echo "  project's shared key, so each installs over the previous build signed with it."
             else
-              echo "- The APK is a debug build signed with a **throwaway key** (this run had no signing secrets): it"
-              echo "  will not install over an earlier build. Uninstall that one first."
+              echo "- There are two APKs, a debug build and a release build, signed with a **throwaway key** (this run"
+              echo "  had no signing secrets): they will not install over an earlier build. Uninstall that one first."
             fi
             echo "- Nothing here has been run on a vehicle. Do not connect an adapter to a vehicle without"
             echo "  authorization; use a bench setup first."
