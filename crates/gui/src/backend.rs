@@ -1390,10 +1390,12 @@ pub(crate) mod tests {
             Ok(vec!["Action: listen".to_owned()])
         }
         fn run(&self, _: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure> {
+            // Read the flag before saying "started": the test stops the run as soon as it hears
+            // that, so reading it afterwards could see its own stop and fail at random.
+            self.frames_seen.lock().unwrap().push(stop.is_set());
             if let Some(started) = self.started.lock().unwrap().take() {
                 started.send(()).unwrap();
             }
-            self.frames_seen.lock().unwrap().push(stop.is_set());
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             while !stop.is_set() && std::time::Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(2));
