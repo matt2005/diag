@@ -21,8 +21,8 @@ import uniffi.opencardev_ffi.debugLogStartedLine
 /** What the app says the adapter's console is, for the log header. The core words the rest. */
 const val DEBUG_LOG_ADAPTER = "OpenDIAG adapter console over USB"
 
-/** What the console port is called in the started line. Android has no port name to show. */
-const val DEBUG_LOG_SOURCE = "the adapter's USB console"
+/** Where the console is, in the started line. Android has no port name; the console is USB interface 2. */
+const val DEBUG_LOG_SOURCE = "USB interface 2"
 
 /** Where the debug log is, as the switch shows it. Every sentence is worded in Rust. */
 sealed interface DebugLogUiState {

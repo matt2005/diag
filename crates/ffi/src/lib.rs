@@ -894,9 +894,10 @@ mod tests {
             "debug-20261130-005320.log"
         );
         assert!(debug_log_notice().contains("only read"));
-        assert!(
-            debug_log_started_line("debug-1.log".to_owned(), "the USB console".to_owned())
-                .starts_with("Debug log recording to debug-1.log from the console port the USB")
+        assert_eq!(
+            debug_log_started_line("debug-1.log".to_owned(), "USB interface 2".to_owned()),
+            "Debug log recording to debug-1.log from the adapter's console (USB interface 2). \
+The console is only read; nothing is sent to it."
         );
     }
 

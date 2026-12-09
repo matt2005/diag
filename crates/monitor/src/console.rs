@@ -109,11 +109,12 @@ pub fn describe_console_summary(summary: &ConsoleSummary) -> String {
 pub const CONSOLE_NOTICE: &str = "Records the adapter's own log lines, from its console (the second USB serial port), to a \
 file. The console is only read; nothing is sent to it.";
 
-/// The line shown when a debug log has started.
+/// The line shown when a debug log has started. `port` says where the console is: a port name
+/// (`COM6`) on a PC, the USB interface on Android, which has no port name.
 pub fn describe_console_started(path: &str, port: &str) -> String {
     format!(
-        "Debug log recording to {path} from the console port {port}. The console is only read; \
-nothing is sent to it."
+        "Debug log recording to {path} from the adapter's console ({port}). The console is only \
+read; nothing is sent to it."
     )
 }
 
@@ -363,6 +364,20 @@ mod tests {
             },
         );
         (log, summary)
+    }
+
+    /// SIMULATED. The started line reads the same whether the console is a port name or, on
+    /// Android, the USB interface: it names the console once, in brackets.
+    #[test]
+    fn the_started_line_names_the_console_once() {
+        assert_eq!(
+            describe_console_started("debug-1.log", "COM6"),
+            "Debug log recording to debug-1.log from the adapter's console (COM6). The console is only read; nothing is sent to it."
+        );
+        assert!(
+            describe_console_started("d.log", "USB interface 2")
+                .contains("from the adapter's console (USB interface 2).")
+        );
     }
 
     /// SIMULATED. ESP-IDF colour escapes are removed and the text is kept.
