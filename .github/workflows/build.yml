@@ -4,8 +4,18 @@ on:
   push:
     branches: [main, dev]
     tags: ["v*.*.*"]
+    # A change that touches only documentation builds and releases nothing. Nothing in a build
+    # reads these files, so a docs commit cannot change what a release contains.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "COMMIT_MESSAGE"
   pull_request:
     branches: [main, dev]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "COMMIT_MESSAGE"
   workflow_dispatch:
     inputs:
       release:
