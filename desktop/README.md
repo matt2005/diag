@@ -12,6 +12,12 @@ direction). The backend (`crates/gui`) holds every check, sentence and result; `
 and forwards, and `src/main.rs` only forwards. Tests in `src/main.rs` keep the registered commands,
 the script's calls, the capability file and the page's content in line with `opencardev_gui::COMMANDS`.
 
+The window's own words are in the `STRINGS` object at the top of `ui/app.js`; `index.html` holds no
+English (elements carry `data-text` keys that `fillStrings()` fills at start-up), and tests fail on a
+literal set outside `STRINGS` or on a key that is unused or missing. The page calls the `set_language`
+command once with `navigator.language`, so the backend words results in that language
+(`docs/translation.md`). The native window title is in `tauri.conf.json`, not in `STRINGS`.
+
 ## Build and package (Docker, in WSL)
 
 ```sh

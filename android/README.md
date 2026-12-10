@@ -46,6 +46,13 @@ show the same text for the same input:
   code, malformed, silent, or not checked), the DID card, J2534 lines, scan card text and the
   adapter-test lines (`describeAdapterInfo`).
 
+The app's own words (buttons, headings, notices) are in `app/src/main/res/values/strings.xml`, with
+`values-en-rGB/strings.xml` for the few whose British spelling differs; a JVM test fails on a string
+literal in a Compose text call, and another fails when an en-GB entry has no original or a new string
+uses an American spelling with no en-GB entry. Every call that words a failure passes
+`appLocaleTag()` (the phone's language) to Rust, which words it in that locale
+(`docs/translation.md`); regenerate the bindings after changing such a signature.
+
 What stays in Kotlin is platform glue: the USB permission flow, the Compose layout, and
 `QueuedBytePipe`, the thread-safe byte queue between the USB callbacks and Rust. The JVM tests for
 the moved logic now run in Rust (`cargo test -p opencardev-present`).

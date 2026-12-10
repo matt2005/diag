@@ -2,6 +2,8 @@
 
 Status (2026-12-03): **partly run, by the user, on the bench with no vehicle.** The window ran on a Windows 10 machine through the installed OpenDIAG x64 driver and a bench adapter; the ELM327 path and most read-only screens answered as designed. Nothing has run on a vehicle, and nothing else is approved. Moving this to Phase 14 does not authorize it. It is step 9 of Phase 12 (`plans/2026-12-02-phase-12-desktop-gui-follows-android.md`).
 
+Observed 2026-12-10 (desktop label, no adapter attached, Windows 10): the v0.1.14 x64 package from the release, SHA-256 matched `SHA256SUMS`, started, answered (`Responding`), and its window showed every heading, label and button filled from the strings object, with the J2534 list showing "OpenDIAG (J2534 05.00, 64-bit)" from the registry. It was closed afterwards; no button was clicked and nothing was sent to an adapter. **The Linux x86_64 window was not run:** in WSL Debian it fails to start because `libwebkit2gtk-4.1`, `libsoup-3.0` and `libjavascriptcoregtk-4.1` are not installed (the package README lists WebKitGTK 4.1 and GTK 3 as requirements).
+
 The window's results below are user reports, not runs I observed; the records and the reasoning are in `plans/2026-12-02-phase-12-step-1-findings.md`. Each stage states what it settles. Record for every run: the date, the package SHA-256, the machine, the adapter, the evidence label, and what was sent.
 
 Evidence labels: **desktop** (the window ran, no adapter), **bench** (an OpenDIAG adapter on the bench, no vehicle), **vehicle** (a named vehicle). A result at one label says nothing about the next.

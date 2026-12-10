@@ -40,6 +40,8 @@ docker compose run --rm --build desktop-windows
 
 - [docs/plan-opencardev-diag.md](docs/plan-opencardev-diag.md): the plan and where each phase stands.
 - [docs/architecture-opencardev-diag/](docs/architecture-opencardev-diag/): the architecture spine and its decisions.
+- [docs/translation.md](docs/translation.md): how messages are worded once, shown in three frontends, and
+  translated.
 - [docs/desktop-bench-checklist.md](docs/desktop-bench-checklist.md) and
   [docs/android-bench-checklist.md](docs/android-bench-checklist.md): what has and has not been run on a real machine.
 
