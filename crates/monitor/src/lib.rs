@@ -37,7 +37,7 @@ pub use format::{
     screen_line, screen_lines, utc_text,
 };
 pub use session::{
-    ACCEPTED_WIRE_REVISIONS, CONNECT_LISTEN_ONLY, MAX_READ_TIMEOUT_MS, ReadMessage, Sink, Timing,
+    CONNECT_LISTEN_ONLY, MAX_READ_TIMEOUT_MS, ReadMessage, Sink, Timing, WIRE_REVISION,
     check_read_arguments, monitor, read_messages,
 };
 pub use sink::{Capture, CaptureCallbacks, LineSink, run_capture};

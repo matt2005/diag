@@ -595,17 +595,17 @@ mod tests {
     }
 
     /// The identity `opendiag_fw::open` returns for the driver's firmware peer text
-    /// (`"OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset"`).
+    /// (`"OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset"`).
     fn identified() -> Identification {
         Identification {
             version: Version {
-                firmware: "OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset".to_owned(),
+                firmware: "OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset".to_owned(),
                 dll: "OpenDIAG v1.0.5".to_owned(),
                 api: "05.00".to_owned(),
             },
             identity: Ok(OpenDiagIdentity {
                 firmware: "host-test".to_owned(),
-                wire: 3,
+                wire: 4,
                 dll: "v1.0.5".to_owned(),
             }),
         }
@@ -634,15 +634,15 @@ mod tests {
             },
             identity: Err(Unidentified::DriverNotOpenDiag),
         };
-        let wire_4 = Identification {
+        let wire_3 = Identification {
             version: Version {
-                firmware: "OpenDIAG v1.1.0; protobuf wire 4; J2534 05.00 subset".to_owned(),
-                dll: "OpenDIAG v1.1.0".to_owned(),
+                firmware: "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset".to_owned(),
+                dll: "OpenDIAG v1.0.5".to_owned(),
                 api: "05.00".to_owned(),
             },
-            identity: Err(Unidentified::WireRevision { found: 4 }),
+            identity: Err(Unidentified::WireRevision { found: 3 }),
         };
-        vec![mock_peer(), third_party, wire_4]
+        vec![mock_peer(), third_party, wire_3]
     }
 
     /// The refusal text names the identity check's own reason.
@@ -1060,7 +1060,7 @@ mod tests {
                 "refused: the driver did not identify an OpenDIAG adapter (the firmware \
                  reports no protobuf wire revision). It reported firmware \"OpenDIAG \
                  deterministic test peer\", DLL \"OpenDIAG v1.0.5\", API \"05.00\". Only the \
-                 OpenDIAG driver with OpenDIAG firmware at protobuf wire 3 or 4 gets the OpenDIAG \
+                 OpenDIAG driver with OpenDIAG firmware at protobuf wire 4 gets the OpenDIAG \
                  profile, so voltage, scan and read-did are refused before any bus connect \
                  or pin read."
                     .to_owned()
@@ -1451,9 +1451,9 @@ mod tests {
             lines,
             [
                 "Driver DLL: OpenDIAG v1.0.5",
-                "Firmware: OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset",
+                "Firmware: OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset",
                 "API: 05.00",
-                "Identity: OpenDIAG firmware host-test at protobuf wire 3",
+                "Identity: OpenDIAG firmware host-test at protobuf wire 4",
             ]
         );
         let refused = j2534_info_lines(&mock_peer());

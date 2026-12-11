@@ -5,7 +5,7 @@
 //! its own. It wraps [`J2534Transport`] and decides which capabilities that
 //! transport declares. The OpenDIAG profile ([`opendiag_capabilities`]) is
 //! declared only when the driver's version strings identify OpenDIAG firmware at
-//! the pinned wire revision ([`identify`], [`PROFILE_WIRE_REVISIONS`]). Any other
+//! the pinned wire revision ([`identify`], [`PROFILE_WIRE_REVISION`]). Any other
 //! driver keeps the empty set, so every bus is refused before connect (AD-7, D3).
 //! That fails closed: a third-party driver, or an OpenDIAG build this crate has
 //! not been checked against, gets refusals rather than a profile it may not honour.
@@ -13,8 +13,7 @@
 mod identity;
 
 pub use identity::{
-    API_VERSION, OpenDiagIdentity, PROFILE_WIRE_REVISIONS, Unidentified, identify,
-    profile_wire_text,
+    API_VERSION, OpenDiagIdentity, PROFILE_WIRE_REVISION, Unidentified, identify, profile_wire_text,
 };
 
 use opencardev_core::{Capabilities, CoreError};
@@ -120,7 +119,7 @@ mod tests {
     #[test]
     fn an_identified_firmware_gets_the_opendiag_profile() {
         let api = api_reporting(
-            "OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset",
+            "OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset",
             "OpenDIAG v1.0.5",
         );
         let (mut transport, identification) = open(api, "").expect("open");
@@ -165,7 +164,7 @@ mod tests {
     #[test]
     fn identify_and_declare_is_refused_while_connected() {
         let api = api_reporting(
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
             "OpenDIAG v1.0.5",
         );
         let (mut transport, _) = open(api, "").expect("open");
@@ -187,7 +186,7 @@ mod tests {
     #[test]
     fn identify_and_declare_while_connected_refuses_before_reading() {
         let api = api_reporting(
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
             "OpenDIAG v1.0.5",
         );
         let (mut transport, _) = open(api, "").expect("open");
@@ -218,7 +217,7 @@ mod tests {
         // ERR_FAILED (0x07) and ERR_DEVICE_NOT_CONNECTED (0x08), SAE J2534-1 §7.3.
         for status in [0x07, 0x08] {
             let api = api_reporting(
-                "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+                "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
                 "OpenDIAG v1.0.5",
             );
             let (mut transport, _) = open(api, "").expect("open");
@@ -251,7 +250,7 @@ mod tests {
     #[test]
     fn a_later_unidentified_read_withdraws_the_profile() {
         let api = api_reporting(
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
             "OpenDIAG v1.0.5",
         );
         let (mut transport, _) = open(api, "").expect("open");
@@ -271,8 +270,7 @@ mod tests {
         assert_eq!(transport.capabilities(), &Capabilities::most_restrictive());
     }
 
-    /// SIMULATED: a revision 4 firmware (the batched read) gets the same profile as revision 3,
-    /// because it changes no bus, pin or voltage behaviour.
+    /// SIMULATED: a revision 4 firmware gets the OpenDIAG profile.
     #[test]
     fn a_wire_4_firmware_gets_the_opendiag_profile() {
         let api = api_reporting(
@@ -290,7 +288,7 @@ mod tests {
     #[test]
     fn open_makes_no_bus_call() {
         let api = api_reporting(
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
             "OpenDIAG v1.0.5",
         );
         let (transport, _) = open(api, "").expect("open");

@@ -286,7 +286,7 @@ untested on hardware.
 
 Usage: the driver's data port is USB interface 00, the first CDC port, which carries protocol traffic. The CLI reads
 `OPENDIAG_DRIVER_CONFIG` only as the driver does: the CLI neither reads nor sets it (D5). `voltage`, `scan` and
-`read-did` refuse any driver that is not identified as OpenDIAG firmware at protobuf wire 3 (D3).
+`read-did` refuse any driver that is not identified as OpenDIAG firmware at protobuf wire 4 (D3; wire 3 was dropped on 2026-12-11, older firmware must be updated).
 
 ### Phase 11 — Android app
 

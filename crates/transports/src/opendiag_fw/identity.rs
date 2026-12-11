@@ -17,22 +17,19 @@ use std::fmt;
 
 use crate::j2534::Version;
 
-/// The wire revisions the OpenDIAG profile was derived from (D4, AD-14), as a set and not a
-/// range: a revision outside it is refused.
+/// The one wire revision the OpenDIAG profile was derived from (D4, AD-14): any other revision
+/// is refused, older firmware included. There is no compatibility with older adapters while the
+/// project is early; the adapter must be updated.
 ///
-/// The firmware reports `J2534_PROTOCOL_REVISION` (`main/j2534.h`, 3 at v1.0.5, 4 with the
-/// batched read). The driver accepts the same two. Revision 4 adds a batched `Read` and
-/// changes no bus, pin or voltage behaviour, so the capability set derived from revision 3
-/// holds for it. A firmware and driver bumped together to a revision not listed here would pass
-/// the driver's check with a bus set that `opendiag_capabilities()` was never compared
-/// against; pinning the set here catches that case. Change it only together with the profile.
-pub const PROFILE_WIRE_REVISIONS: [u32; 2] = [3, 4];
+/// The firmware reports `J2534_PROTOCOL_REVISION` (`main/j2534.h`), and its driver accepts the
+/// same one. A firmware and driver bumped together to a revision not listed here would pass the
+/// driver's check with a bus set that `opendiag_capabilities()` was never compared against;
+/// pinning the revision here catches that case. Change it only together with the profile.
+pub const PROFILE_WIRE_REVISION: u32 = 4;
 
-/// The revisions of [`PROFILE_WIRE_REVISIONS`] as the refusal and usage texts word them,
-/// for example `3 or 4`.
+/// [`PROFILE_WIRE_REVISION`] as the refusal and usage texts word it, for example `4`.
 pub fn profile_wire_text() -> String {
-    let revisions: Vec<String> = PROFILE_WIRE_REVISIONS.iter().map(u32::to_string).collect();
-    revisions.join(" or ")
+    PROFILE_WIRE_REVISION.to_string()
 }
 
 /// The only API version the transport speaks (OD-5).
@@ -57,7 +54,7 @@ pub struct OpenDiagIdentity {
     /// The firmware's build tag, for example `v1.0.5`, or `host-test` for the
     /// firmware core built for the host.
     pub firmware: String,
-    /// The firmware's wire revision. Always one of [`PROFILE_WIRE_REVISIONS`] here, because
+    /// The firmware's wire revision. Always [`PROFILE_WIRE_REVISION`] here, because
     /// any other value is unidentified.
     pub wire: u32,
     /// The driver's build tag, for example `v1.0.5`.
@@ -129,7 +126,7 @@ fn parse_dll(text: &str) -> Result<&str, Unidentified> {
 }
 
 /// `"OpenDIAG <tag>; protobuf wire <n>; J2534 05.00 subset"`, returning the tag and
-/// the revision. The revision must be one of [`PROFILE_WIRE_REVISIONS`].
+/// the revision. The revision must be [`PROFILE_WIRE_REVISION`].
 fn parse_firmware(text: &str) -> Result<(&str, u32), Unidentified> {
     let Some(rest) = text.strip_prefix(NAME_PREFIX) else {
         return Err(Unidentified::FirmwareNotOpenDiag);
@@ -145,7 +142,7 @@ fn parse_firmware(text: &str) -> Result<(&str, u32), Unidentified> {
     if !is_tag(tag) || fields.next() != Some(SUBSET_FIELD) || fields.next().is_some() {
         return Err(Unidentified::UnknownFormat);
     }
-    if !PROFILE_WIRE_REVISIONS.contains(&wire) {
+    if wire != PROFILE_WIRE_REVISION {
         return Err(Unidentified::WireRevision { found: wire });
     }
     Ok((tag, wire))
@@ -191,12 +188,12 @@ mod tests {
     /// SIMULATED: the text the firmware J2534 core built for the host returns, as
     /// the driver's firmware peer serves it (`test/host/stubs/idf_stub.c:69`).
     #[test]
-    fn the_firmware_peer_text_is_identified_at_wire_3() {
+    fn the_firmware_peer_text_is_identified_at_wire_4() {
         assert_eq!(
-            firmware("OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset"),
+            firmware("OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset"),
             Ok(OpenDiagIdentity {
                 firmware: "host-test".to_string(),
-                wire: 3,
+                wire: 4,
                 dll: "v1.0.5".to_string(),
             })
         );
@@ -207,10 +204,10 @@ mod tests {
     #[test]
     fn a_v1_0_5_release_text_is_identified() {
         assert_eq!(
-            firmware("OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset"),
+            firmware("OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset"),
             Ok(OpenDiagIdentity {
                 firmware: "v1.0.5".to_string(),
-                wire: 3,
+                wire: 4,
                 dll: "v1.0.5".to_string(),
             })
         );
@@ -220,22 +217,25 @@ mod tests {
     /// The tag is reported, not pinned; only the wire revision is (D4).
     #[test]
     fn a_git_describe_tag_is_identified() {
-        let text = "OpenDIAG v1.0.5-3-g1a2b3c4-dirty; protobuf wire 3; J2534 05.00 subset";
+        let text = "OpenDIAG v1.0.5-3-g1a2b3c4-dirty; protobuf wire 4; J2534 05.00 subset";
         let identity = firmware(text).expect("identified");
         assert_eq!(identity.firmware, "v1.0.5-3-g1a2b3c4-dirty");
     }
 
-    /// SIMULATED: an older wire revision is refused even though the name matches.
+    /// SIMULATED: older wire revisions, 3 included, are refused even though the name matches.
     #[test]
-    fn wire_2_is_unidentified() {
-        assert_eq!(
-            firmware("OpenDIAG v1.0.1; protobuf wire 2; J2534 05.00 subset"),
-            Err(Unidentified::WireRevision { found: 2 })
-        );
+    fn wire_2_and_wire_3_are_unidentified() {
+        for found in [2, 3] {
+            assert_eq!(
+                firmware(&format!(
+                    "OpenDIAG v1.0.5; protobuf wire {found}; J2534 05.00 subset"
+                )),
+                Err(Unidentified::WireRevision { found })
+            );
+        }
     }
 
-    /// SIMULATED: revision 4 (the batched read) is identified like 3, and the identity
-    /// reports the revision found.
+    /// SIMULATED: revision 4 is identified, and the identity reports the revision found.
     #[test]
     fn wire_4_is_identified() {
         let identity =
@@ -243,12 +243,11 @@ mod tests {
         assert_eq!((identity.firmware.as_str(), identity.wire), ("v1.1.0", 4));
     }
 
-    /// SIMULATED: the pinned revisions are a set, not a range: the next revision, 0 and a
-    /// huge one are refused, because the profile was derived from revision 3 and 4 code (D4,
-    /// AD-14).
+    /// SIMULATED: only the pinned revision is identified, not a range: the next revision, 0 and
+    /// a huge one are refused, because the profile was derived from revision 4 code (D4, AD-14).
     #[test]
-    fn a_revision_outside_the_set_is_unidentified() {
-        for found in [0, 1, 2, 5, 6, 100] {
+    fn a_revision_other_than_the_pinned_one_is_unidentified() {
+        for found in [0, 1, 2, 3, 5, 6, 100] {
             let text = format!("OpenDIAG v1.1.0; protobuf wire {found}; J2534 05.00 subset");
             assert_eq!(
                 firmware(&text),
@@ -256,10 +255,10 @@ mod tests {
                 "{text}"
             );
         }
-        assert_eq!(profile_wire_text(), "3 or 4");
+        assert_eq!(profile_wire_text(), "4");
         assert_eq!(
-            Unidentified::WireRevision { found: 5 }.to_string(),
-            "the firmware reports protobuf wire 5, and the OpenDIAG profile is for wire 3 or 4"
+            Unidentified::WireRevision { found: 3 }.to_string(),
+            "the firmware reports protobuf wire 3, and the OpenDIAG profile is for wire 4"
         );
     }
 
@@ -309,16 +308,16 @@ mod tests {
             Err(Unidentified::FirmwareNotOpenDiag)
         );
         assert_eq!(
-            firmware("Not OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset"),
+            firmware("Not OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset"),
             Err(Unidentified::FirmwareNotOpenDiag)
         );
         assert_eq!(
-            firmware("OpenDIAGX v1.0.5; protobuf wire 3; J2534 05.00 subset"),
+            firmware("OpenDIAGX v1.0.5; protobuf wire 4; J2534 05.00 subset"),
             Err(Unidentified::FirmwareNotOpenDiag)
         );
         assert_eq!(
             identify(&version(
-                "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+                "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
                 "Tactrix OpenPort 2.0",
                 "05.00",
             )),
@@ -332,7 +331,7 @@ mod tests {
         for api in ["04.04", "05.00 ", "5.00", ""] {
             assert_eq!(
                 identify(&version(
-                    "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+                    "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
                     DLL_V105,
                     api,
                 )),
@@ -348,7 +347,7 @@ mod tests {
         assert_eq!(firmware(""), Err(Unidentified::FirmwareNotOpenDiag));
         assert_eq!(
             identify(&version(
-                "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset",
+                "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset",
                 "",
                 "05.00",
             )),
@@ -365,12 +364,12 @@ mod tests {
     #[test]
     fn an_unknown_layout_is_unidentified() {
         for text in [
-            "OpenDIAG ; protobuf wire 3; J2534 05.00 subset",
-            "OpenDIAG v1 0 5; protobuf wire 3; J2534 05.00 subset",
-            "OpenDIAG v1.0.5; protobuf wire 3",
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 full",
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset; extra",
-            "OpenDIAG v1.0.5; protobuf wire 3; J2534 05.00 subset ",
+            "OpenDIAG ; protobuf wire 4; J2534 05.00 subset",
+            "OpenDIAG v1 0 5; protobuf wire 4; J2534 05.00 subset",
+            "OpenDIAG v1.0.5; protobuf wire 4",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 full",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset; extra",
+            "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset ",
         ] {
             assert_eq!(firmware(text), Err(Unidentified::UnknownFormat), "{text}");
         }

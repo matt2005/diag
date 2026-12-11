@@ -40,8 +40,7 @@ pub struct Summary {
     pub stop: StopReason,
     /// Bus time from the first to the last frame, in microseconds.
     pub span_us: u64,
-    /// The receive buffer the adapter granted the channel, in bytes; 0 when it did not say (a
-    /// revision 3 firmware).
+    /// The receive buffer the adapter granted the channel, in bytes; 0 when it did not say.
     pub rx_queue_bytes: u32,
 }
 

@@ -16,10 +16,11 @@ Status: **simulated and JVM only**. Nothing here has run against an adapter, on 
    again whichever frontend opened it, and an adapter left in another mode, or one that is not an ELM327, is refused with
    `ATI` the only byte sent. (The Android "J2534 read" now starts the same way; before this change it did not ask.)
 2. `AT VIF PASSTHRU` switches the adapter to its J2534 binary link and must answer `OK`.
-3. `Capabilities` must report **wire revision 3 or 4** (exactly those two, not a range). Any other revision, or no
-   answer, stops here: the listen-only flag was read from the firmware at revision 3 and revision 4 keeps it, so a
-   firmware at another revision never gets a Connect. At revision 4, with `read_batch_max` above 1, the capture reads
-   in batches (see Limits); at revision 3 it reads one frame per `Read`, as before.
+3. `Capabilities` must report **wire revision 4** (exactly that one, not a range). Any other revision, or no
+   answer, stops here: revision 3 and older firmware is not supported (update the adapter), and a firmware at another
+   revision may give the listen-only flag another meaning, so it never gets a Connect. With `read_batch_max` above 1
+   the capture reads in batches (see Limits); with `read_batch_max` 0, 1 or absent it reads one frame per `Read` and
+   sends no `max_messages`.
 4. `Open`, then `Connect` on CAN (pins 6 and 14) with `J2534_CONNECT_LISTEN_ONLY` and `CAN_ID_BOTH`, then a pass
    filter for 11-bit frames and one for 29-bit frames (a zero mask).
 5. `Read` in a loop, 200 ms at a time, until the frame limit, the time limit or a stop.
@@ -104,11 +105,12 @@ saw, so a log reads the same in any language.
 
 ## Limits
 
-- A revision 3 firmware answers one frame per `Read`, and its receive buffer is 8 KiB. A bus busier than the link keeps
-  up with loses frames: a vehicle capture at 500 kbit/s lost about 8% (evidence: vehicle, one log). A revision 4
-  firmware answers up to `read_batch_max` frames (32) per `Read` from a ring of its own per channel (64 KiB, stepping
-  down to 8 KiB if the adapter is short of memory). The capture asks for a batch only when the adapter reports
-  revision 4 and `read_batch_max` above 1, and stops in the middle of a batch at the frame limit or a stop request
+- Only revision 4 firmware is supported; revision 3 and older is refused (update the adapter). A revision 3 firmware
+  answered one frame per `Read` with an 8 KiB receive buffer, and a vehicle capture at 500 kbit/s lost about 8%
+  (evidence: vehicle, one log, before revision 3 was dropped). A revision 4 firmware answers up to `read_batch_max`
+  frames (32) per `Read` from a ring of its own per channel (a fixed 32 KiB for a CAN channel, halving down to 8 KiB
+  only if the adapter cannot allocate it; the size granted is reported on connect and stated in the capture summary). The capture asks for a batch only when `read_batch_max` is above 1 (a revision 4 device may report 0 or 1,
+  meaning no batching, and then gets `max_messages` 0), and stops in the middle of a batch at the frame limit or a stop request
   without delivering the rest. The adapter still reports a loss, the capture marks it on the frame after the gap
   (the line above, `Summary::lost`) and its summary says the capture is not complete. How busy a bus can be before
   that happens is not known for either revision: it needs a bench run, and nothing here has run against a revision 4

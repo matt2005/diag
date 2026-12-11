@@ -244,10 +244,12 @@ pub const ID_2: [u8; 2] = [0x10, 0x02];
 pub const ID_3: [u8; 2] = [0x10, 0x03];
 pub const ID_4: [u8; 2] = [0x10, 0x04];
 pub const ID_5: [u8; 2] = [0x10, 0x05];
-/// Capabilities { wire_version: 3 }.
-pub const CAPS_WIRE_3: [u8; 4] = [0x4A, 0x02, 0x08, 0x03];
-/// Capabilities { wire_version: 4 }: a revision 4 device that offers no batching.
+
+/// Capabilities { wire_version: 4 }: a revision 4 device that offers no batching (no
+/// `read_batch_max`).
 pub const CAPS_WIRE_4_SINGLE: [u8; 4] = [0x4A, 0x02, 0x08, 0x04];
+/// Capabilities { wire_version: 4, read_batch_max: 0 }: a device that reports no batching.
+pub const CAPS_WIRE_4_ZERO_BATCH: [u8; 6] = [0x4A, 0x04, 0x08, 0x04, 0x78, 0x00];
 /// Capabilities { wire_version: 4, read_batch_max: 32 }: field 15 is the tag 0x78.
 pub const CAPS_WIRE_4: [u8; 6] = [0x4A, 0x04, 0x08, 0x04, 0x78, 0x20];
 /// Capabilities { wire_version: 5 }: a revision the host does not know.
@@ -331,7 +333,7 @@ pub fn switch() -> Step {
 pub fn opened() -> Vec<Step> {
     vec![
         switch(),
-        ok(0, &CAPABILITIES, &CAPS_WIRE_3),
+        ok(0, &CAPABILITIES, &CAPS_WIRE_4_SINGLE),
         ok(1, &OPEN, &ID_1),
         ok(3, &CONNECT, &ID_2),
         ok(9, &FILTER_7E0, &ID_3),
@@ -343,7 +345,7 @@ pub fn opened() -> Vec<Step> {
 pub fn opened_for_capture() -> Vec<Step> {
     vec![
         switch(),
-        ok(0, &CAPABILITIES, &CAPS_WIRE_3),
+        ok(0, &CAPABILITIES, &CAPS_WIRE_4_SINGLE),
         ok(1, &OPEN, &ID_1),
         ok(3, &CONNECT_BOTH, &ID_2),
         ok(9, &FILTER_ALL_11, &ID_3),

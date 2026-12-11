@@ -7,7 +7,7 @@
 //! `OPENCARDEV_J2534_DRIVER` and `OPENCARDEV_LOOPBACK_PEER`. The two peers give two answers:
 //!
 //! - firmware: the firmware J2534 core with a faked bus, where nothing answers a request. Its
-//!   version text (`"OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset"`) is identified,
+//!   version text (`"OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset"`) is identified,
 //!   so the OpenDIAG profile is declared and the expectations below were taken from a run.
 //! - mock: the driver's `mock_peer.py`. Its version text (`"OpenDIAG deterministic test
 //!   peer"`) has no wire revision, so it is unidentified and every command is refused before

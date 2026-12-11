@@ -40,7 +40,7 @@ build loads 32-bit drivers, the 64-bit build 64-bit ones), libopendiag.so on Lin
 --device is the device name passed to PassThruOpen: the Name value that `adapters` lists, not
 the registry key. IDs are hex, with or without 0x.
 With --driver, voltage, scan and read-did first read the driver's version strings. Only the
-OpenDIAG driver reporting OpenDIAG firmware at protobuf wire 3 or 4 and J2534 API 05.00 is
+OpenDIAG driver reporting OpenDIAG firmware at protobuf wire 4 and J2534 API 05.00 is
 identified. Any other driver is refused, with the reason and the strings it reported, before
 any bus connect or pin 16 read. This includes voltage.
 The OpenDIAG driver finds its adapter (the COM port, or the device path on Linux) in its own
@@ -57,7 +57,7 @@ With --transport elm327, voltage opens --port (or the one OpenDIAG port on inter
 ATDP, ATDPN and ATRV. It prints the raw ATRV reply and its conversion. ATRV is the adapter's
 own reading, not a verdict on the vehicle battery. It writes nothing else.
 monitor listens to the CAN bus without ever driving it: it opens the serial port as above,
-switches the adapter to J2534 mode, requires firmware at protobuf wire 3 or 4, and opens a
+switches the adapter to J2534 mode, requires firmware at protobuf wire 4, and opens a
 listen-only channel for 11-bit and 29-bit IDs. The adapter does not acknowledge frames, send
 error frames or transmit, and no request is sent to any ECU. It prints each frame as it
 arrives and, with --out, writes the same frames to a new file (an existing file is never

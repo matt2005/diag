@@ -46,16 +46,11 @@ const CAN_29BIT_ID: u32 = 0x0000_0100;
 /// `J2534_RX_OVERFLOW`: frames were lost before this message.
 const RX_OVERFLOW: u32 = 64;
 
-/// The wire revisions the firmware may report before anything is connected: a set, not a range.
-/// `CONNECT_LISTEN_ONLY` was read from revision 3 and revision 4 keeps it; a firmware at any
-/// other revision may give the bit another meaning, so it never gets a Connect. A test pins this
-/// to the transports crate's `PROFILE_WIRE_REVISIONS`.
-pub const ACCEPTED_WIRE_REVISIONS: [u32; 2] = [3, 4];
-
-/// The first revision that can answer a `Read` with several frames. A device reporting it, and a
-/// `read_batch_max` above 1, is read in batches; at any other accepted revision, or without
-/// `read_batch_max`, every `Read` asks for one message, exactly as revision 3 does.
-const BATCH_WIRE_REVISION: u32 = 4;
+/// The one wire revision the firmware may report before anything is connected. Older firmware
+/// (revision 3 and below) is refused, not served in a reduced mode: the adapter must be updated.
+/// A firmware at any other revision may give `CONNECT_LISTEN_ONLY` another meaning, so it never
+/// gets a Connect. A test pins this to the transports crate's `PROFILE_WIRE_REVISION`.
+pub const WIRE_REVISION: u32 = 4;
 
 /// `J2534_CAN`, the only protocol the firmware connects on a physical channel.
 const PROTOCOL_CAN: u32 = 5;
@@ -266,23 +261,19 @@ impl<S: ByteStream> Exchange<S> {
         Ok(response)
     }
 
-    /// The identity gate: the adapter must report one of the accepted wire revisions before
-    /// anything is opened. It fails closed: a reply with no capabilities, or another revision,
-    /// stops here. It also decides how a capture reads: in batches only at revision 4 and when
-    /// the device offers more than one frame per `Read`.
+    /// The identity gate: the adapter must report `WIRE_REVISION` before anything is opened. It
+    /// fails closed: a reply with no capabilities, or another revision, stops here. It also
+    /// decides how a capture reads: in batches when the device offers more than one frame per
+    /// `Read`; a `read_batch_max` of 0 or 1, or none, means one message per `Read`.
     fn check_wire(&mut self) -> Result<(), CoreError> {
         let response = self.call_ok(&Request::Capabilities)?;
         match response.capabilities {
-            Some(capabilities) if ACCEPTED_WIRE_REVISIONS.contains(&capabilities.wire_version) => {
-                self.batch_max = if capabilities.wire_version >= BATCH_WIRE_REVISION {
-                    capabilities.read_batch_max.clamp(1, BATCH_MAX as u32)
-                } else {
-                    1
-                };
+            Some(capabilities) if capabilities.wire_version == WIRE_REVISION => {
+                self.batch_max = capabilities.read_batch_max.clamp(1, BATCH_MAX as u32);
                 Ok(())
             }
             _ => Err(CoreError::Unsupported {
-                capability: "monitoring needs OpenDIAG firmware at J2534 wire revision 3 or 4",
+                capability: "monitoring needs OpenDIAG firmware at J2534 wire revision 4",
             }),
         }
     }
@@ -300,7 +291,7 @@ impl<S: ByteStream> Exchange<S> {
     }
 
     /// One `Read` that the device holds for up to `timeout_ms`. `max_messages` is how many
-    /// frames it may answer with; 1 asks for the single-message form of revision 3 and is sent
+    /// frames it may answer with; 1 asks for the single-message form and is sent
     /// as no field at all.
     fn read(
         &mut self,
@@ -477,8 +468,8 @@ impl Clock {
 /// identifier width. Disconnect and Close are sent on success and on error. The adapter stays
 /// in J2534 mode until the caller closes the stream.
 ///
-/// At revision 3 the firmware answers one frame per `Read`, so a bus busier than the link can serve loses
-/// frames; the adapter says so and the capture marks it (`MonitorFrame::lost_before`,
+/// A firmware that offers no batching answers one frame per `Read`, so a bus busier than the link
+/// can serve loses frames; the adapter says so and the capture marks it (`MonitorFrame::lost_before`,
 /// `Summary::lost`). A capture that lost frames is never reported as complete.
 pub fn monitor<S: ByteStream>(
     mut stream: S,

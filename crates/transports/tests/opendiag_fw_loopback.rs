@@ -43,12 +43,12 @@ fn raw_can() -> Bus {
 }
 
 /// EMULATOR: the firmware core built for the host reports
-/// `"OpenDIAG host-test; protobuf wire 3; J2534 05.00 subset"`
+/// `"OpenDIAG host-test; protobuf wire 4; J2534 05.00 subset"`
 /// (`test/host/stubs/idf_stub.c:69`, `main/j2534.c:2039`). It is identified at the
 /// pinned wire revision, the full profile is declared, and a raw CAN connect
 /// succeeds. No frame is sent; the script checks the peer log for that.
 #[test]
-fn the_firmware_peer_is_identified_at_wire_3_with_the_full_profile() {
+fn the_firmware_peer_is_identified_at_wire_4_with_the_full_profile() {
     if peer() != "firmware" {
         eprintln!("skipped: this test is for the firmware peer");
         return;
@@ -63,7 +63,6 @@ fn the_firmware_peer_is_identified_at_wire_3_with_the_full_profile() {
         .identity
         .as_ref()
         .unwrap_or_else(|why| panic!("unidentified ({why}): {:?}", identification.version));
-    assert_eq!(identity.wire, 3);
     assert_eq!(identity.wire, PROFILE_WIRE_REVISION);
     assert_eq!(identity.firmware, "host-test");
     assert_eq!(transport.capabilities(), &opendiag_capabilities());

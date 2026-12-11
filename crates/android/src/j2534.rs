@@ -96,8 +96,8 @@ mod tests {
     use opencardev_core::TransportReason;
     use opencardev_ffi::FfiError;
     use opencardev_monitor::testing::{
-        CAPABILITIES, CAPS_WIRE_3, Device, ENTER, Event, IDENTIFY, MESSAGE, READ_500, Reply, Step,
-        full, ok, rpc, switch,
+        CAPABILITIES, CAPS_WIRE_4_SINGLE, Device, ENTER, Event, IDENTIFY, MESSAGE, READ_500, Reply,
+        Step, full, ok, rpc, switch,
     };
     use opencardev_monitor::{Evidence, LogFormat, MonitorConfig};
 
@@ -277,7 +277,7 @@ mod tests {
                 Step::Rpc(
                     0,
                     CAPABILITIES.to_vec(),
-                    Reply::Dropped(CAPS_WIRE_3.to_vec()),
+                    Reply::Dropped(CAPS_WIRE_4_SINGLE.to_vec()),
                 ),
             ],
             8,

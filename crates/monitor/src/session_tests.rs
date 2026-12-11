@@ -12,8 +12,8 @@ use opencardev_j2534_wire::session::{Transport, TransportError};
 use crate::config::{Evidence, MonitorConfig};
 use crate::format::{LogFormat, MonitorFrame, StopReason};
 use crate::session::{
-    ACCEPTED_WIRE_REVISIONS, CONNECT_LISTEN_ONLY, Exchange, Ids, ReadMessage, Sink, Timing,
-    check_allowed, connect_request, monitor, pass_all, pass_filter, read_messages,
+    CONNECT_LISTEN_ONLY, Exchange, Ids, ReadMessage, Sink, Timing, WIRE_REVISION, check_allowed,
+    connect_request, monitor, pass_all, pass_filter, read_messages,
 };
 use crate::sink::{Capture, CaptureCallbacks, run_capture};
 use crate::stream::StreamTransport;
@@ -199,7 +199,7 @@ fn an_error_in_connect_closes_the_device_and_returns_the_error() {
     let device = Device::new(
         vec![
             switch(),
-            ok(0, &CAPABILITIES, &CAPS_WIRE_3),
+            ok(0, &CAPABILITIES, &CAPS_WIRE_4_SINGLE),
             ok(1, &OPEN, &ID_1),
             ok(3, &CONNECT, &STATUS_CONFLICT),
             ok(2, &CLOSE, &[]),
@@ -333,7 +333,7 @@ fn the_switch_reply_may_carry_an_echo_and_arrive_in_pieces() {
 
 #[test]
 fn corrupt_short_and_dropped_frames_are_refused() {
-    let good = response_frame(0, 1, &CAPS_WIRE_3);
+    let good = response_frame(0, 1, &CAPS_WIRE_4_SINGLE);
     let mut bad_crc = good.clone();
     let last = bad_crc.len() - 1;
     bad_crc[last] ^= 1;
@@ -371,7 +371,7 @@ fn corrupt_short_and_dropped_frames_are_refused() {
             Step::Rpc(
                 0,
                 CAPABILITIES.to_vec(),
-                Reply::Dropped(CAPS_WIRE_3.to_vec()),
+                Reply::Dropped(CAPS_WIRE_4_SINGLE.to_vec()),
             ),
         ],
         8,
@@ -433,16 +433,16 @@ fn a_firmware_at_another_wire_revision_gets_no_open_and_no_connect() {
 }
 
 #[test]
-fn the_accepted_revisions_are_the_ones_the_transports_profile_is_for() {
+fn the_accepted_revision_is_the_one_the_transports_profile_is_for() {
     assert_eq!(
-        ACCEPTED_WIRE_REVISIONS,
-        opencardev_transports::opendiag_fw::PROFILE_WIRE_REVISIONS
+        WIRE_REVISION,
+        opencardev_transports::opendiag_fw::PROFILE_WIRE_REVISION
     );
 }
 
 #[test]
 fn no_revision_outside_the_accepted_set_passes_the_gate() {
-    for revision in [0u8, 1, 2, 5, 6, 100] {
+    for revision in [0u8, 1, 2, 3, 5, 6, 100] {
         let caps = [0x4A, 0x02, 0x08, revision];
         let device = Device::new(vec![switch(), ok(0, &CAPABILITIES, &caps)], 8);
         assert!(
@@ -1065,7 +1065,7 @@ fn a_batch_longer_than_asked_is_a_protocol_error() {
     // The close still runs.
     assert!(device.events().contains(&rpc(2, &CLOSE)));
 
-    // At revision 3 the read asks for one message, so a batch is not in the contract.
+    // When the device offers no batching the read asks for one message, so a batch is not in the contract.
     let device = Device::new(
         capture_script(vec![read_step(Reply::Payload(batch_reply(&[(
             0,
@@ -1080,11 +1080,14 @@ fn a_batch_longer_than_asked_is_a_protocol_error() {
     assert!(matches!(result, Err(CoreError::Protocol { .. })));
 }
 
-/// SIMULATED. A revision 4 device that does not offer batching, and a revision 3 device, are read
+/// SIMULATED. A revision 4 device that does not offer batching (`read_batch_max` absent or 0) is read
 /// one message at a time, with no `max_messages` on the wire.
 #[test]
 fn without_a_batch_offer_the_read_is_the_single_message_read() {
-    for caps in [CAPS_WIRE_4_SINGLE.as_slice(), CAPS_WIRE_3.as_slice()] {
+    for caps in [
+        CAPS_WIRE_4_SINGLE.as_slice(),
+        CAPS_WIRE_4_ZERO_BATCH.as_slice(),
+    ] {
         let mut script = opened_for_capture_with(caps);
         script.push(read_step(Reply::Payload(frame_reply(0, 10, 0x100, &[1]))));
         script.push(read_step(Reply::Payload(STATUS_EMPTY.to_vec())));

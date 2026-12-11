@@ -299,9 +299,8 @@ pub fn encode_connect_request(connect: &Connect) -> Vec<u8> {
 /// `Read` in `j2534.proto`: read from a channel, waiting on the device for up to
 /// `timeout_ms` (zero answers at once; the device caps it at 30 s). With
 /// `max_messages` 0 or 1 the device answers one message; above 1 a revision 4 device
-/// answers up to that many frames already received (`Response::batch`). A revision 3
-/// device ignores the field, so set it only after `Capabilities::read_batch_max`
-/// says the device batches.
+/// answers up to that many frames already received (`Response::batch`). Set it only
+/// after `Capabilities::read_batch_max` says the device batches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Read {
     pub id: u32,
@@ -1192,8 +1191,8 @@ mod tests {
         out
     }
 
-    /// SIMULATED: `Read.max_messages` is field 3, and zero is left out so a revision 3
-    /// request is byte for byte what it was.
+    /// SIMULATED: `Read.max_messages` is field 3, and zero is left out so a
+    /// single-message request is byte for byte what it was.
     #[test]
     fn read_max_messages_is_field_3_and_zero_is_omitted() {
         let read = |max_messages| {
