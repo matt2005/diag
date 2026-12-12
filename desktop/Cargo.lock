@@ -2266,6 +2266,7 @@ dependencies = [
  "libloading 0.8.9",
  "opencardev-core",
  "opencardev-elm327",
+ "opencardev-j2534-wire",
  "opencardev-link",
  "opencardev-services",
  "serialport",
