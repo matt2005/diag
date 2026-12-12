@@ -2267,6 +2267,7 @@ dependencies = [
  "opencardev-core",
  "opencardev-elm327",
  "opencardev-link",
+ "opencardev-services",
  "serialport",
 ]
 
