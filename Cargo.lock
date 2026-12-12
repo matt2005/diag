@@ -336,6 +336,7 @@ dependencies = [
  "opencardev-monitor",
  "opencardev-present",
  "opencardev-services",
+ "opencardev-transports",
  "uniffi",
 ]
 
@@ -449,7 +450,9 @@ dependencies = [
  "libloading",
  "opencardev-core",
  "opencardev-elm327",
+ "opencardev-j2534-wire",
  "opencardev-link",
+ "opencardev-services",
  "serialport",
 ]
 

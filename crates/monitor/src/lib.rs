@@ -41,6 +41,7 @@ pub use session::{
     check_read_arguments, monitor, read_messages,
 };
 pub use sink::{Capture, CaptureCallbacks, LineSink, run_capture};
+pub use stream::{StreamTransport, identify_and_switch};
 
 #[cfg(test)]
 mod session_tests;

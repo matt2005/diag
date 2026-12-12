@@ -3,6 +3,7 @@
 //! the frontend (the CLI's flags, the GUI's form) and checked here by the commands that use it.
 
 use opencardev_core::{Bus, CanIdWidth, IsoTpAddressing};
+use opencardev_present::VinMethod;
 
 /// The serial port for the ELM327 transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +96,62 @@ pub struct MonitorArgs {
 pub struct ReadDidArgs {
     pub driver: DriverArgs,
     pub bus: BusArgs,
+    pub target: Target,
+    pub did: u16,
+    pub yes: bool,
+}
+
+/// How a VIN is asked for, and of whom. The two physical methods name one ECU; the functional
+/// method names none, because it addresses every ECU on 0x7DF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VinRead {
+    /// UDS ReadDataByIdentifier, DID 0xF190.
+    Did(Target),
+    /// OBD mode 09 PID 02 to one ECU.
+    Obd(Target),
+    /// OBD mode 09 PID 02 to 0x7DF: one VIN per responding ECU.
+    Functional,
+}
+
+impl VinRead {
+    /// The one ECU this read is sent to, or `None` for the functional method.
+    pub fn target(self) -> Option<Target> {
+        match self {
+            Self::Did(target) | Self::Obd(target) => Some(target),
+            Self::Functional => None,
+        }
+    }
+
+    /// The method this read asks for, as the shared wording names it.
+    pub fn method(self) -> VinMethod {
+        match self {
+            Self::Did(_) => VinMethod::Did,
+            Self::Obd(_) => VinMethod::Obd,
+            Self::Functional => VinMethod::Functional,
+        }
+    }
+}
+
+/// The J2534 part of a VIN read: the driver, the bus and `--yes`. The method and the ECU come
+/// beside it (`VinRead`), so a function that needs an ECU is given one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadVinArgs {
+    pub driver: DriverArgs,
+    pub bus: BusArgs,
+    pub yes: bool,
+}
+
+/// The ELM327 part of a VIN read: the port and `--yes`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elm327ReadVinArgs {
+    pub port: Elm327Args,
+    pub yes: bool,
+}
+
+/// `read-did --transport elm327`: one DID from one ECU over the serial port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elm327ReadDidArgs {
+    pub port: Elm327Args,
     pub target: Target,
     pub did: u16,
     pub yes: bool,

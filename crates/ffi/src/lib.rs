@@ -350,6 +350,66 @@ pub fn describe_read_did(request_id: u32, response_id: u32, did: u16) -> String 
     opencardev_present::describe_read_did(request_id, response_id, did)
 }
 
+/// How a VIN is asked for. The names are the ones the CLI takes for `--method`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum VinMethod {
+    /// UDS ReadDataByIdentifier, DID 0xF190, to one ECU.
+    Did,
+    /// OBD mode 09 PID 02 to one ECU.
+    Obd,
+    /// OBD mode 09 PID 02 to 0x7DF: one VIN per responding ECU.
+    Functional,
+}
+
+impl From<VinMethod> for opencardev_present::VinMethod {
+    fn from(method: VinMethod) -> Self {
+        match method {
+            VinMethod::Did => Self::Did,
+            VinMethod::Obd => Self::Obd,
+            VinMethod::Functional => Self::Functional,
+        }
+    }
+}
+
+/// The sentence the confirmation dialog shows before a VIN is requested through the adapter's
+/// J2534 mode, worded by `opencardev_present::describe_read_vin_j2534` in `locale` (a BCP 47 tag).
+/// It says the request is transmitted on the bus. The IDs are ignored by the functional method,
+/// which names the 11-bit functional ID itself.
+#[uniffi::export]
+pub fn describe_read_vin_j2534(
+    method: VinMethod,
+    request_id: u32,
+    response_id: u32,
+    locale: String,
+) -> String {
+    let request_id = match method {
+        VinMethod::Functional => {
+            opencardev_services::obd::functional_addressing(opencardev_core::CanIdWidth::Bits11).0
+        }
+        VinMethod::Did | VinMethod::Obd => request_id,
+    };
+    opencardev_present::describe_read_vin_j2534(
+        method.into(),
+        request_id,
+        response_id,
+        opencardev_present::Locale::from_tag(&locale),
+    )
+}
+
+/// The sentence the confirmation dialog shows before a VIN is requested over ELM327, worded by
+/// `opencardev_present::describe_read_vin` (the DID method is `describe_read_did`'s own text).
+/// The IDs are ignored by the functional method, which names no ECU. The dialogs are English
+/// until the `present` request module moves into the catalogue, so no locale is passed.
+#[uniffi::export]
+pub fn describe_read_vin(method: VinMethod, request_id: u32, response_id: u32) -> String {
+    opencardev_present::describe_read_vin(
+        method.into(),
+        request_id,
+        response_id,
+        opencardev_present::Locale::default(),
+    )
+}
+
 /// The sentence the confirmation dialog shows before TesterPresent probes the pairs.
 #[uniffi::export]
 pub fn describe_find_ecus(pairs: Vec<EcuIdPair>) -> String {
@@ -921,6 +981,59 @@ mod tests {
             "PID 0C Engine speed: 1 rpm"
         );
         assert_eq!(pid_failure_line(0x0D, "x".into()), "PID 0D - x");
+    }
+
+    /// SIMULATED. The VIN dialog by method: the DID method is the DID read's own text, the OBD
+    /// method names mode 09 and the protocol probe the DID dialog names, and the functional
+    /// method names no ECU.
+    #[test]
+    fn the_vin_dialog_names_each_method_and_the_probe_the_did_dialog_names() {
+        let did_dialog = describe_read_did(0x7E0, 0x7E8, 0xF190);
+        assert!(
+            did_dialog.contains(opencardev_present::PROTOCOL_PROBE_NOTICE),
+            "{did_dialog}"
+        );
+        assert_eq!(describe_read_vin(VinMethod::Did, 0x7E0, 0x7E8), did_dialog);
+        assert_eq!(
+            describe_read_vin(VinMethod::Obd, 0x7E0, 0x7E8),
+            format!(
+                "{} It then sends {} and transmits OBD mode 09 PID 02 \
+(the VIN), a diagnostic read, not a write service, to ECU 0x7E0 (reply 0x7E8).",
+                auto_search_notice(),
+                opencardev_present::PROTOCOL_PROBE_NOTICE
+            )
+        );
+        let functional = describe_read_vin(VinMethod::Functional, 0x7E0, 0x7E8);
+        assert!(
+            functional.starts_with(&auto_search_notice()),
+            "{functional}"
+        );
+        assert!(
+            functional.contains("to every ECU (request 0x7DF)"),
+            "{functional}"
+        );
+        assert!(!functional.contains("0x7E0"), "{functional}");
+    }
+
+    /// SIMULATED. The J2534 VIN dialog is `present`'s text: it says the request is transmitted,
+    /// names no protocol search, follows the locale tag, and the functional method names the
+    /// 11-bit functional ID whatever IDs it is given.
+    #[test]
+    fn the_j2534_vin_dialog_says_the_request_is_transmitted() {
+        let did = describe_read_vin_j2534(VinMethod::Did, 0x7E0, 0x7E8, "en-US".to_owned());
+        assert!(did.contains("ReadDataByIdentifier 0x22 F190"), "{did}");
+        assert!(
+            did.contains("is transmitted on the bus to ECU 0x7E0 (reply 0x7E8)"),
+            "{did}"
+        );
+        assert!(!did.contains("AUTO") && !did.contains("Nothing"), "{did}");
+        let functional = describe_read_vin_j2534(VinMethod::Functional, 0, 0, "en-US".to_owned());
+        assert!(
+            functional.contains("to every ECU (request 0x7DF)"),
+            "{functional}"
+        );
+        let pseudo = describe_read_vin_j2534(VinMethod::Obd, 0x7E0, 0x7E8, "en-XA".to_owned());
+        assert!(pseudo.starts_with('[') && pseudo.ends_with(']'), "{pseudo}");
     }
 
     #[test]

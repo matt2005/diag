@@ -31,4 +31,4 @@ pub use transport::{
     Framing, IsoTpAddressing, KLines, KwpInit, Transport,
 };
 pub use version::VERSION;
-pub use vin::{ProjectLookup, VinRule, is_valid_vin, project_code};
+pub use vin::{ProjectLookup, VinRule, is_valid_vin, project_code, vin_from_reply};

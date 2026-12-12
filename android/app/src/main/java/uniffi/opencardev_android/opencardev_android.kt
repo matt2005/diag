@@ -41,10 +41,12 @@ import uniffi.opencardev_ffi.FfiConverterTypeFfiError
 import uniffi.opencardev_ffi.FfiConverterTypeMonitorEvidence
 import uniffi.opencardev_ffi.FfiConverterTypeMonitorLogFormat
 import uniffi.opencardev_ffi.FfiConverterTypeMonitorSettings
+import uniffi.opencardev_ffi.FfiConverterTypeVinMethod
 import uniffi.opencardev_ffi.FfiException
 import uniffi.opencardev_ffi.MonitorEvidence
 import uniffi.opencardev_ffi.MonitorLogFormat
 import uniffi.opencardev_ffi.MonitorSettings
+import uniffi.opencardev_ffi.VinMethod
 import uniffi.opencardev_ffi.RustBuffer as RustBufferDtcKind
 import uniffi.opencardev_ffi.RustBuffer as RustBufferEcuDtcs
 import uniffi.opencardev_ffi.RustBuffer as RustBufferEcuReading
@@ -52,6 +54,7 @@ import uniffi.opencardev_ffi.RustBuffer as RustBufferFfiError
 import uniffi.opencardev_ffi.RustBuffer as RustBufferMonitorEvidence
 import uniffi.opencardev_ffi.RustBuffer as RustBufferMonitorLogFormat
 import uniffi.opencardev_ffi.RustBuffer as RustBufferMonitorSettings
+import uniffi.opencardev_ffi.RustBuffer as RustBufferVinMethod
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -818,6 +821,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_read_dtcs(
     ): Int
+    external fun uniffi_opencardev_android_checksum_func_elm327_read_vin(
+    ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_scan_current_data(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_elm327_terminal_command(
@@ -825,6 +830,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_opencardev_android_checksum_func_elm327_terminal_refusal(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_j2534_read_messages(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_j2534_read_vin(
     ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_write(
     ): Int
@@ -924,6 +931,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_read_dtcs(`pipe`: Long,`kind`: RustBufferDtcKind.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_elm327_read_vin(`pipe`: Long,`method`: RustBufferVinMethod.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_scan_current_data(`pipe`: Long,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_elm327_terminal_command(`pipe`: Long,`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -931,6 +940,8 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_func_elm327_terminal_refusal(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_j2534_read_messages(`pipe`: Long,`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_j2534_read_vin(`pipe`: Long,`method`: RustBufferVinMethod.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_opencardev_android_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1081,6 +1092,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_dtcs() and 0xFFFF) != 17267) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_opencardev_android_checksum_func_elm327_read_vin() and 0xFFFF) != 897) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_android_checksum_func_elm327_scan_current_data() and 0xFFFF) != 36992) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1091,6 +1105,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_messages() and 0xFFFF) != 58418) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_vin() and 0xFFFF) != 5810) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_method_bytepipe_write() and 0xFFFF) != 33506) {
@@ -3841,6 +3858,8 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
 
 
 
+
+
         /**
          * Listens on the OBD-II CAN bus through the adapter's J2534 mode, listen-only, and hands each
          * frame to `listener` as a screen line and a log line until a limit of `settings` is reached or
@@ -4040,6 +4059,32 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
     
 
         /**
+         * Reads the VIN over an ELM327 adapter behind `pipe` and returns the result lines, worded in
+         * `locale` (a BCP 47 tag). Read-only: `Did` sends ReadDataByIdentifier 0xF190 and `Obd` sends
+         * OBD mode 09 PID 02, each to the ECU that listens on `request_id` and answers on `response_id`;
+         * `Functional` sends mode 09 PID 02 to every ECU and returns one line per ECU that answered
+         * (the IDs are ignored). Only 11-bit CAN IDs are accepted; a larger one fails with
+         * `InvalidArgument` before anything is sent. A reply that is not a VIN is a result line with
+         * its bytes. The VIN is returned to the caller and written nowhere else. Blocks until the reply
+         * or a timeout, so call it from the worker thread.
+         */
+    @Throws(ScanException::class) fun `elm327ReadVin`(`pipe`: BytePipe, `method`: VinMethod, `requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `locale`: kotlin.String): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_elm327_read_vin(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterTypeVinMethod.lower(`method`),
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Runs the whole current-data scan over an ELM327 adapter behind `pipe`: the supported-PID
          * bitmap, then each PID this scan decodes that some ECU lists (`obd::scan_current_data`, the
          * scan the desktop GUI runs too), and returns one record per ECU. Read-only. A failure of the
@@ -4125,6 +4170,41 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterUInt.lower(`requestId`),
         FfiConverterUInt.lower(`responseId`),
         FfiConverterUInt.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Reads the VIN through the adapter's J2534 mode and returns the result lines, worded in
+         * `locale` (a BCP 47 tag). Unlike `j2534_read_messages` this transmits: `Did` sends
+         * ReadDataByIdentifier 0xF190 and `Obd` sends OBD mode 09 PID 02, each to the ECU that listens on
+         * `request_id` and answers on `response_id`, and nothing else goes to the bus. Only 11-bit CAN IDs
+         * are accepted for now; a larger one fails with `InvalidArgument` before anything is sent.
+         * `Functional` fails with `Unsupported` before anything is sent: the adapter's logical channel
+         * carries one reply ID, so it cannot collect the replies of every ECU.
+         *
+         * The adapter is switched to J2534 mode, and only an OpenDIAG adapter at the pinned wire revision
+         * is used: any other fails with `Unsupported` after only `Open`, `Version` and `Close`. A DID reply
+         * that is not a VIN is a result line with its bytes; an OBD one fails with `Protocol`. The VIN is
+         * returned to the caller and written nowhere else. Only one J2534 call may run at a time (a second
+         * fails with an `Adapter` error, code 14). Blocks until the reply or a timeout, so call it from
+         * the worker thread.
+         *
+         * The adapter stays in J2534 mode after this returns. The caller must close the byte pipe; the
+         * link then reverts to ELM327 (`opendiag-firmware/docs/manual.md`, "Switching modes").
+         */
+    @Throws(ScanException::class) fun `j2534ReadVin`(`pipe`: BytePipe, `method`: VinMethod, `requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `locale`: kotlin.String): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_j2534_read_vin(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterTypeVinMethod.lower(`method`),
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }

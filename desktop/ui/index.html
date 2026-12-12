@@ -48,6 +48,25 @@
     </section>
 
     <section>
+      <h2 data-text="vinHeading"></h2>
+      <p class="hint" data-text="vinHint"></p>
+      <div class="row">
+        <label><span data-text="vinMethodLabel"></span>
+          <select id="vin-method">
+            <option value="did" data-text="vinMethodDid"></option>
+            <option value="obd" data-text="vinMethodObd"></option>
+            <option value="functional" data-text="vinMethodFunctional"></option>
+          </select>
+        </label>
+        <span id="vin-ecu-fields">
+          <label><span data-text="didRequestLabel"></span> <input id="vin-request-id" type="text" size="10" spellcheck="false"></label>
+          <label><span data-text="didReplyLabel"></span> <input id="vin-response-id" type="text" size="10" spellcheck="false"></label>
+        </span>
+        <button id="plan-vin" type="button" data-text="vinReviewButton"></button>
+      </div>
+    </section>
+
+    <section>
       <h2 data-text="dtcsHeading"></h2>
       <p class="hint" data-text="dtcsHint"></p>
       <div class="row">

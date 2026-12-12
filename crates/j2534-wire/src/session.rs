@@ -20,8 +20,9 @@
 //! Errors are framing, fragment, protobuf and transport failures. Nothing is
 //! retried.
 //!
-//! Only requests from the read-only table can be passed in, because [`Request`]
-//! has no other variant.
+//! Only requests from the table in `operation` can be passed in, because
+//! [`Request`] has no other variant, and a `Queue` is checked against the
+//! allow-list in `allow` before it is encoded.
 
 use crate::fragment::{
     FragmentError, HostFrameError, Reassembler, check_host_frame, fetch_frame, fragment_request,
@@ -515,6 +516,99 @@ mod tests {
                 .collect()
         };
         assert_eq!((frames[0].sequence, frames[1].sequence), (u32::MAX, 0));
+    }
+
+    /// SIMULATED: the VIN read sequence through a scripted peer, with the request bytes
+    /// written by hand. No firmware answered these.
+    #[test]
+    fn scripted_vin_read_sequence() {
+        use crate::allow::PROTOCOL_ISO15765;
+        use crate::protobuf::{LogicalConnect, Queue};
+        let version_text = {
+            let mut out = vec![0x42, 0x0F];
+            out.extend_from_slice(b"OpenDIAG 1.0.0!");
+            out
+        };
+        let mut session = Session::new(
+            Peer::new(vec![
+                (12, vec![0x6A, 0x02, 0x08, 0x01], version_text),
+                (
+                    18,
+                    vec![
+                        0x9A, 0x01, 0x10, 0x08, 0x02, 0x10, 0x06, 0x32, 0x04, 0, 0, 0x07, 0xE0,
+                        0x3A, 0x04, 0, 0, 0x07, 0xE8,
+                    ],
+                    vec![0x10, 0x04],
+                ),
+                (
+                    15,
+                    vec![
+                        0x82, 0x01, 0x0E, 0x08, 0x04, 0x12, 0x0A, 0x08, 0x06, 0x3A, 0x06, 0, 0,
+                        0x07, 0xDF, 0x09, 0x02,
+                    ],
+                    vec![],
+                ),
+            ]),
+            1,
+        );
+        let version = session.call(&Request::Version { id: 1 }).unwrap();
+        assert_eq!(version.text, "OpenDIAG 1.0.0!");
+        let logical = session
+            .call(&Request::LogicalConnect(LogicalConnect {
+                physical: 2,
+                protocol: PROTOCOL_ISO15765,
+                local_address: vec![0, 0, 0x07, 0xE0],
+                remote_address: vec![0, 0, 0x07, 0xE8],
+                ..LogicalConnect::default()
+            }))
+            .unwrap();
+        assert_eq!((logical.status, logical.id), (status::OK, 4));
+        // OBD mode 09 PID 02 (VIN) to the functional ID.
+        let queue = Queue {
+            channel: 4,
+            message: Message {
+                protocol: PROTOCOL_ISO15765,
+                data: vec![0, 0, 0x07, 0xDF, 0x09, 0x02],
+                ..Message::default()
+            },
+        };
+        assert!(session.call(&Request::Queue(queue)).is_ok());
+    }
+
+    /// SIMULATED: a refused `Queue` is an error before any frame is sent.
+    #[test]
+    fn refused_queue_is_not_sent() {
+        use crate::allow::{PROTOCOL_ISO15765, TransmitRefusal};
+        use crate::protobuf::Queue;
+        let mut session = Session::new(Peer::new(Vec::new()), 1);
+        for (data, refusal) in [
+            // WriteDataByIdentifier to a physical ID.
+            (
+                vec![0, 0, 0x07, 0xE0, 0x2E, 0xF1, 0x90],
+                TransmitRefusal::Service,
+            ),
+            // The allowed read to an ID that is not on the list.
+            (
+                vec![0, 0, 0x07, 0xE8, 0x22, 0xF1, 0x90],
+                TransmitRefusal::Id,
+            ),
+        ] {
+            let request = Request::Queue(Queue {
+                channel: 4,
+                message: Message {
+                    protocol: PROTOCOL_ISO15765,
+                    data,
+                    ..Message::default()
+                },
+            });
+            assert_eq!(
+                session.call(&request).unwrap_err(),
+                SessionError::Proto(ProtoError::Transmit(refusal))
+            );
+            assert!(request_frames(1, &request).is_err());
+            assert!(build_stream(1, &[request]).is_err());
+        }
+        assert!(session.transport().seen.is_empty());
     }
 
     #[test]

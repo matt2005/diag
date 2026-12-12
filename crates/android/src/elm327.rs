@@ -6,9 +6,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use opencardev_core::CoreError;
+use opencardev_core::{CanIdWidth, CoreError};
 pub use opencardev_elm327::check_standard_ids;
 use opencardev_elm327::{ByteStream, Elm327Link};
+use opencardev_ffi::VinMethod;
+use opencardev_present::{
+    Locale, Message, VIN_DID, checked_vin, functional_vin_lines, vin_from_obd_reply,
+};
+use opencardev_services::exchange::Timing;
+use opencardev_services::obd;
 
 use crate::BytePipe;
 
@@ -58,6 +64,49 @@ pub type PipeLink = Elm327Link<PipeStream>;
 /// A link over `pipe`, with the default reply wait.
 pub fn pipe_link(pipe: Arc<dyn BytePipe>) -> PipeLink {
     Elm327Link::new(PipeStream::new(pipe))
+}
+
+/// Reads the VIN over `link` by the chosen method and returns the result lines, worded in
+/// `locale`. Read-only: only ReadDataByIdentifier 0xF190 or OBD mode 09 PID 02 is sent, after the
+/// same setup and 11-bit ID check as a DID read (`initialise_and_read_did`, `check_standard_ids`).
+/// A reply that is not a VIN is a result line, not an error, with its bytes. The VIN is in the
+/// lines and nowhere else: no log, no file.
+///
+/// The checks and the lines are `opencardev-present`'s, the same ones `opencardev-commands` uses
+/// for the CLI and the desktop; that crate cannot be depended on here (it opens serial ports).
+pub fn read_vin_lines<S: ByteStream>(
+    link: &mut Elm327Link<S>,
+    method: VinMethod,
+    request_id: u32,
+    response_id: u32,
+    locale: Locale,
+) -> Result<Vec<String>, CoreError> {
+    let checked = match method {
+        VinMethod::Did => {
+            let data = link.initialise_and_read_did(request_id, response_id, VIN_DID)?;
+            checked_vin(response_id, &data, locale)
+        }
+        VinMethod::Obd => {
+            check_standard_ids(request_id, response_id)?;
+            link.initialise()?;
+            let data = link.read_vin_obd(request_id, response_id)?;
+            vin_from_obd_reply(response_id, &data, locale)
+        }
+        VinMethod::Functional => {
+            link.initialise()?;
+            let results = obd::functional_vin(link, Timing::default(), CanIdWidth::Bits11)?;
+            return functional_vin_lines(&results, locale);
+        }
+    };
+    Ok(vec![match checked {
+        Ok(vin) => Message::VinRead {
+            request_id,
+            response_id,
+            vin: &vin,
+        }
+        .render(locale),
+        Err(line) => line,
+    }])
 }
 
 // The framing tests moved to `opencardev-elm327`. These are the ones that need UniFFI
@@ -614,6 +663,166 @@ mod tests {
                     code: 0x33
                 }
             })
+        );
+    }
+
+    // Hand-written replies carrying a synthetic VIN (not a real vehicle's), as a multi-frame ISO-TP
+    // message: the 20 bytes are the 3-byte echo and the 17 characters.
+    const VIN_DID_REPLY: &str = "7E8 10 14 62 F1 90 31 48 47 \r7E8 21 43 4D 38 32 36 33 33 \r\
+                                 7E8 22 41 30 30 34 33 35 32 \r";
+    const VIN_OBD_REPLY: &str = "7E8 10 14 49 02 01 31 48 47 \r7E8 21 43 4D 38 32 36 33 33 \r\
+                                 7E8 22 41 30 30 34 33 35 32 \r";
+    const VIN_TEXT: &str = "1HGCM82633A004352";
+
+    fn read_vin(
+        pipe: &Arc<ScriptedPipe>,
+        method: VinMethod,
+        locale: &str,
+    ) -> Result<Vec<String>, ScanError> {
+        crate::elm327_read_vin(pipe.clone(), method, ECU, ECU_REPLY, locale.to_owned())
+    }
+
+    /// SIMULATED. The DID method sends the DID read and words the VIN as the CLI does.
+    #[test]
+    fn a_vin_read_by_did_is_one_line_with_the_vin() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}22F190\r{VIN_DID_REPLY}\r>{RESTORED}"),
+            6,
+        );
+        assert_eq!(
+            read_vin(&pipe, VinMethod::Did, "en-US"),
+            Ok(vec![format!(
+                "VIN read from ECU 0x7E0 (reply 0x7E8): {VIN_TEXT}"
+            )])
+        );
+        assert!(
+            pipe.written
+                .lock()
+                .unwrap()
+                .contains(&"22F190\r".to_owned())
+        );
+    }
+
+    /// SIMULATED. A reply that is not a VIN is a line with its bytes, not a VIN.
+    #[test]
+    fn a_did_reply_that_is_not_a_vin_is_shown_as_such() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}22F190\r7E8 05 62 F1 90 41 42 \r\r>{RESTORED}"),
+            6,
+        );
+        assert_eq!(
+            read_vin(&pipe, VinMethod::Did, "en-US"),
+            Ok(vec![
+                "the reply from ECU 0x7E8 is not a VIN: 41 42".to_owned()
+            ])
+        );
+    }
+
+    /// SIMULATED. The OBD method sends mode 09 PID 02 and no DID request.
+    #[test]
+    fn a_vin_read_by_obd_sends_mode_09_and_no_did_request() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}0902\r{VIN_OBD_REPLY}\r>{RESTORED}"),
+            6,
+        );
+        assert_eq!(
+            read_vin(&pipe, VinMethod::Obd, "en-US"),
+            Ok(vec![format!(
+                "VIN read from ECU 0x7E0 (reply 0x7E8): {VIN_TEXT}"
+            )])
+        );
+        let written = pipe.written.lock().unwrap();
+        assert!(written.contains(&"0902\r".to_owned()), "{written:?}");
+        assert!(!written.contains(&"22F190\r".to_owned()), "{written:?}");
+    }
+
+    /// SIMULATED. Only a message count of 1 is read by the OBD method.
+    #[test]
+    fn an_obd_reply_with_a_count_above_one_is_not_read_as_a_vin() {
+        let reply = VIN_OBD_REPLY.replace("49 02 01", "49 02 02");
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}0902\r{reply}\r>{RESTORED}"),
+            6,
+        );
+        let lines = read_vin(&pipe, VinMethod::Obd, "en-US").expect("a result line");
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("the reply from ECU 0x7E8 is not a VIN: 02 31 48 47"),
+            "{lines:?}"
+        );
+    }
+
+    /// SIMULATED. The functional method shows each ECU's VIN and says when they differ.
+    #[test]
+    fn a_functional_read_shows_every_ecu_and_says_when_the_vins_differ() {
+        let other = "7E9 10 14 49 02 01 31 48 47 \r7E9 21 43 4D 38 32 36 33 33 \r\
+                     7E9 22 41 30 30 34 33 35 33 \r";
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}0902\r{VIN_OBD_REPLY}{other}\r>{DPN_A6}"),
+            6,
+        );
+        let lines = read_vin(&pipe, VinMethod::Functional, "en-US").expect("lines");
+        assert_eq!(
+            lines[..2],
+            [
+                format!("ECU 0x7E8: VIN {VIN_TEXT}"),
+                "ECU 0x7E9: VIN 1HGCM82633A004353".to_owned()
+            ]
+        );
+        assert!(lines[2].contains("different VINs"), "{lines:?}");
+        assert_eq!(lines.len(), 3);
+    }
+
+    /// SIMULATED. A bus where no ECU answers is a timeout, not an empty result.
+    #[test]
+    fn a_functional_read_nobody_answers_is_a_timeout() {
+        let pipe =
+            ScriptedPipe::with_chunks(&format!("{SETUP}0902\rNO DATA\r\r>ATDPN\rA0\r\r>"), 6);
+        assert_eq!(
+            read_vin(&pipe, VinMethod::Functional, "en-US"),
+            Err(ScanError::Failed {
+                error: FfiError::Timeout
+            })
+        );
+    }
+
+    /// SIMULATED. A 29-bit ID is refused before anything is written, whatever the method, as for
+    /// a DID read.
+    #[test]
+    fn a_vin_read_with_a_29_bit_id_writes_nothing() {
+        for method in [VinMethod::Did, VinMethod::Obd] {
+            let pipe = ScriptedPipe::with_chunks("", 1);
+            let result = crate::elm327_read_vin(
+                pipe.clone(),
+                method,
+                0x18DA_10F1,
+                ECU_REPLY,
+                "en-US".to_owned(),
+            );
+            assert!(
+                matches!(
+                    result,
+                    Err(ScanError::Failed {
+                        error: FfiError::InvalidArgument { .. }
+                    })
+                ),
+                "{method:?}: {result:?}"
+            );
+            assert!(pipe.written.lock().unwrap().is_empty(), "{method:?}");
+        }
+    }
+
+    /// SIMULATED. The locale tag is the caller's: the pseudo-locale wraps the line in brackets.
+    #[test]
+    fn the_result_line_follows_the_locale_tag() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}22F190\r{VIN_DID_REPLY}\r>{RESTORED}"),
+            6,
+        );
+        let lines = read_vin(&pipe, VinMethod::Did, "en-XA").expect("lines");
+        assert!(
+            lines[0].starts_with('[') && lines[0].ends_with(']') && lines[0].contains(VIN_TEXT),
+            "{lines:?}"
         );
     }
 

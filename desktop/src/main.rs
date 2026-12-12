@@ -6,8 +6,8 @@
 
 use opencardev_gui::{
     Backend, DebugLogInput, FindEcusInput, GuiError, Lines, Listing, MonitorInput, PlanView,
-    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck,
-    TerminalInput, TransportSpec,
+    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult, ScanInput,
+    TerminalCheck, TerminalInput, TransportSpec,
 };
 use tauri::State;
 
@@ -41,6 +41,15 @@ async fn plan_read_did(
     input: ReadDidInput,
 ) -> Result<PlanView, GuiError> {
     backend.plan_read_did(&input)
+}
+
+/// Plans a VIN read. It runs only through `run_plan`, after the user confirms the plan.
+#[tauri::command(rename_all = "snake_case")]
+async fn plan_read_vin(
+    backend: State<'_, Backend>,
+    input: ReadVinInput,
+) -> Result<PlanView, GuiError> {
+    backend.plan_read_vin(&input)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -142,6 +151,7 @@ fn main() {
             adapter_info,
             read_voltage,
             plan_read_did,
+            plan_read_vin,
             plan_read_dtcs,
             plan_current_data,
             plan_find_ecus,
@@ -227,6 +237,36 @@ mod tests {
                 invoked.iter().any(|call| call == name),
                 "{name} is never called"
             );
+        }
+    }
+
+    /// Read VIN is planned from the page and run only by the plan's id, after the dialog: the
+    /// shell registers a plan command and no command of its own that reads a VIN, and the page's
+    /// button goes through `planning`, the helper that opens the confirmation dialog.
+    #[test]
+    fn read_vin_is_planned_by_the_page_and_has_no_run_command_of_its_own() {
+        let registered = registered();
+        assert!(registered.contains(&"plan_read_vin".to_owned()));
+        assert!(
+            registered
+                .iter()
+                .all(|name| !name.starts_with("read_vin") && !name.starts_with("run_read")),
+            "{registered:?}"
+        );
+        assert!(
+            SCRIPT
+                .contains("$(\"plan-vin\").addEventListener(\"click\", planning(\"plan_read_vin\"")
+        );
+        assert!(!SCRIPT.contains("invoke(\"plan_read_vin\""));
+        // The ECU fields are hidden for the functional method, which names no ECU.
+        assert!(SCRIPT.contains("=== \"functional\""));
+        for id in [
+            "vin-method",
+            "vin-ecu-fields",
+            "vin-request-id",
+            "vin-response-id",
+        ] {
+            assert!(PAGE.contains(&format!("id=\"{id}\"")), "{id}");
         }
     }
 

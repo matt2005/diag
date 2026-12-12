@@ -5,6 +5,9 @@ main { padding: 0 16px 16px; }
 .banner { background: #14532d; color: #fff; padding: 8px 16px; font-weight: 600; }
 section { margin: 16px 0; }
 .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; }
+/* The ID fields of a VIN read: a group inside the row, hidden for the functional method. */
+#vin-ecu-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+#vin-ecu-fields[hidden] { display: none; }
 pre { padding: 8px; border: 1px solid #8884; white-space: pre-wrap; min-height: 2em; }
 #status { min-height: 1.5em; }
 .hint { margin: 4px 0; opacity: 0.8; }

@@ -199,9 +199,12 @@ The `opencardev` binary:
 - read battery voltage
 - scan ISO-TP ECU identifiers
 - read DIDs
+- read the VIN (added 2026-12-12, see the Read VIN status below)
 
 On Windows the CLI loads the i686 driver DLL (AD-11). On Linux it loads `libopendiag.so`. The J2534 transport does not
 change between the two. Only the library path differs.
+
+Status (2026-12-12): **Read VIN is built in the CLI and tested on the host, in simulation only.** Spec: `plans/2026-12-12-opencardev-diag-read-vin-spec.md`. Steps 1 to 5 are in the working tree, uncommitted. Built: `read-vin` on J2534 and ELM327 with methods `did` (UDS `22 F1 90`, the default), `obd` (OBD mode 09 PID 02 to one ECU) and `functional` (mode 09 PID 02 to 0x7DF, one line per responding ECU, and a line saying so when the VINs differ); `read-did` also runs over ELM327 (`--transport elm327`); one strict VIN check in core (17 characters, no I, O or Q, no lowercase) used by both readers; one ELM327 reply kind for services 0x22 and 0x09; multi-frame assembly in the ELM327 functional parser; the new message ids in `present`. Same plan, confirmation and `--yes` rules as `read-did`. Constraints: `functional` takes no `--ecu`; on J2534 it sends to 0x7DF on an 11-bit bus and to 0x18DB33F1 on a 29-bit bus (the 29-bit responders follow ISO 15765-4 and are not verified against a capture); over ELM327 both IDs must fit in 11 bits and `--rx-offset` is refused. Only services 0x22 and 0x09 are sent. The VIN is printed once, as the result, and written nowhere else. Tested: scripted streams and fake links on the host (simulated), no captured replies. **Not run:** no adapter, no bench ECU, no vehicle. Nothing here is verified on hardware, and F190 and mode 09 support, functional replies and multi-frame timing on a real bus are unknown. Built in the FFI and the Android app over ELM327 (method choice in the screen, simulated tests only; the Kotlin is not yet compiled here). Not yet built: the desktop Read VIN screen, and any J2534 path in the Android app (spec step 6). A bench or vehicle run needs its own approval (OD-14 for a vehicle).
 
 Status (2026-12-02): **closed on simulated, emulator and bench evidence.** The exit condition is redefined to the four commands existing, tested against fakes and the firmware peer, and guarded by the identity gate. The original condition, the four commands working against a real driver, is **not met** and moved to Phase 14, along with the bench approval draft in `plans/2026-12-02-phase-8-bench-approval-scan-read-did.md` (unapproved).
 

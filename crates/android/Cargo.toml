@@ -18,6 +18,9 @@ opencardev-services = { path = "../services" }
 opencardev-present = { path = "../present" }
 opencardev-ffi = { path = "../ffi" }
 opencardev-j2534-wire = { path = "../j2534-wire" }
+# The J2534 Api over the USB pipe and the identity gate. No driver loader and no serial port: those
+# are desktop-only features of the crate and stay off here.
+opencardev-transports = { path = "../transports", default-features = false, features = ["wire"] }
 opencardev-monitor = { path = "../monitor" }
 uniffi = "0.32.0"
 

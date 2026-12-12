@@ -25,11 +25,11 @@ fn run(args: &[&str]) -> Run {
 }
 
 #[test]
-fn help_prints_the_four_commands_to_stdout_and_exits_zero() {
+fn help_prints_the_commands_to_stdout_and_exits_zero() {
     for flag in ["--help", "-h", "help"] {
         let result = run(&[flag]);
         assert_eq!(result.code, Some(0), "{flag}");
-        for command in ["adapters", "voltage", "scan", "read-did"] {
+        for command in ["adapters", "voltage", "scan", "read-did", "read-vin"] {
             assert!(result.stdout.contains(command), "{flag}: {}", result.stdout);
         }
         assert!(result.stdout.contains("skips the question only"));

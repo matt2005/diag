@@ -75,6 +75,15 @@ pub(crate) fn require_adapter_framed<T: Transport>(
             what: "tester and ECU addresses must differ",
         });
     }
+    require_framing(transport, bus, what)
+}
+
+/// The transport declares `bus` at its rate and frames it as `AdapterFramed`.
+pub(crate) fn require_framing<T: Transport>(
+    transport: &T,
+    bus: &Bus,
+    what: &'static str,
+) -> Result<(), CoreError> {
     let capabilities = transport.capabilities();
     capabilities.check(bus)?;
     let framing = capabilities

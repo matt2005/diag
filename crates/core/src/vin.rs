@@ -7,6 +7,8 @@
 //! characters, each `0-9` or `A-Z` except `I`, `O` and `Q` (ISO 3779). What a
 //! character means is decided by the caller's rules, never by this module.
 
+use crate::CoreError;
+
 /// Length of a VIN in characters. Rule positions are offsets into it.
 const VIN_LENGTH: usize = 17;
 
@@ -51,6 +53,23 @@ pub fn is_valid_vin(vin: &str) -> bool {
     let valid_char =
         |byte: u8| matches!(byte, b'0'..=b'9' | b'A'..=b'Z') && !matches!(byte, b'I' | b'O' | b'Q');
     vin.len() == VIN_LENGTH && vin.bytes().all(valid_char)
+}
+
+/// Reads a VIN from the data of a reply that has already been checked for its DID or mode echo.
+/// Trailing NUL padding is removed. The rest must pass `is_valid_vin`, exactly. Anything else
+/// is a protocol error, never a string with replacement or control characters.
+pub fn vin_from_reply(data: &[u8]) -> Result<String, CoreError> {
+    let end = data
+        .iter()
+        .rposition(|&byte| byte != 0)
+        .map_or(0, |last| last + 1);
+    // `is_valid_vin` takes text, and a byte that is not UTF-8 is not a VIN character.
+    match std::str::from_utf8(&data[..end]) {
+        Ok(vin) if is_valid_vin(vin) => Ok(vin.to_owned()),
+        _ => Err(CoreError::Protocol {
+            what: "VIN is not 17 characters of ISO 3779",
+        }),
+    }
 }
 
 /// Finds the project code for a VIN from a caller-supplied rule table.
@@ -194,6 +213,47 @@ mod tests {
                 "character {letter}"
             );
         }
+    }
+
+    #[test]
+    fn a_reply_with_17_valid_characters_is_a_vin() {
+        assert_eq!(vin_from_reply(VIN.as_bytes()), Ok(VIN.to_string()));
+    }
+
+    #[test]
+    fn trailing_nul_padding_is_removed_from_a_reply() {
+        let mut data = VIN.as_bytes().to_vec();
+        data.extend_from_slice(&[0x00, 0x00, 0x00]);
+        assert_eq!(vin_from_reply(&data), Ok(VIN.to_string()));
+    }
+
+    #[test]
+    fn a_reply_that_is_not_a_vin_is_a_protocol_error() {
+        let refused = Err(CoreError::Protocol {
+            what: "VIN is not 17 characters of ISO 3779",
+        });
+        assert_eq!(vin_from_reply(&VIN.as_bytes()[..16]), refused);
+        assert_eq!(vin_from_reply(format!("{VIN}Z").as_bytes()), refused);
+        assert_eq!(vin_from_reply(&[]), refused);
+        assert_eq!(vin_from_reply(&[0x00; 17]), refused);
+        assert_eq!(vin_from_reply(b"ab1CD2EF3GH4JK5LM"), refused);
+        for letter in ['I', 'O', 'Q'] {
+            let vin = format!("AB1CD2EF{letter}GH4JK5LM");
+            assert_eq!(vin_from_reply(vin.as_bytes()), refused, "{letter}");
+        }
+        for bad in [b'\t', b' ', 0x7F, 0xE9] {
+            let mut data = VIN.as_bytes().to_vec();
+            data[5] = bad;
+            assert_eq!(vin_from_reply(&data), refused, "byte {bad:#04x}");
+        }
+    }
+
+    #[test]
+    fn a_nul_inside_a_reply_is_refused_even_with_padding() {
+        let mut data = VIN.as_bytes().to_vec();
+        data[5] = 0x00;
+        data.push(0x00);
+        assert!(vin_from_reply(&data).is_err());
     }
 
     #[test]

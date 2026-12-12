@@ -2,11 +2,13 @@
 use std::sync::{Arc, Mutex};
 
 use opencardev_commands::Failure;
-use opencardev_commands::request::{DriverArgs, Elm327Args, MonitorArgs, MonitorForm, Target};
+use opencardev_commands::request::{
+    DriverArgs, Elm327Args, MonitorArgs, MonitorForm, Target, VinRead,
+};
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
-    TERMINAL_NOTICE, normalise_terminal_command, parse_ecu_pairs, parse_read_did_fields,
-    terminal_refusal,
+    TERMINAL_NOTICE, VinMethod, normalise_terminal_command, parse_ecu_pairs, parse_id,
+    parse_read_did_fields, terminal_refusal,
 };
 use opencardev_services::obd::DtcList;
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ErrorKind, GuiError};
 use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 use crate::platform::{
-    AdapterChoice, DebugLogRun, Listing, Platform, ReadRequest, RealPlatform, Request, StopFlag,
+    AdapterChoice, DebugLogRun, Listing, Platform, ReadRequest, ReadVinRequest, RealPlatform,
+    Request, StopFlag,
 };
 use crate::worker::Worker;
 
@@ -36,6 +39,37 @@ pub struct ReadDidInput {
     pub request_id: String,
     pub response_id: String,
     pub did: String,
+}
+
+/// How a VIN is asked for, as the webview names it. The tags are the ones `VinMethod::parse`
+/// takes; a tag outside them does not deserialize, so nothing is guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VinMethodChoice {
+    Did,
+    Obd,
+    Functional,
+}
+
+impl From<VinMethodChoice> for VinMethod {
+    fn from(choice: VinMethodChoice) -> Self {
+        match choice {
+            VinMethodChoice::Did => Self::Did,
+            VinMethodChoice::Obd => Self::Obd,
+            VinMethodChoice::Functional => Self::Functional,
+        }
+    }
+}
+
+/// The form of a VIN read, as the webview sends it: the adapter, the method and the two ID fields
+/// as typed. The IDs are read only for the methods that name an ECU; the functional method sends
+/// to every ECU and ignores them. The backend parses them with the shared parsers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadVinInput {
+    pub transport: TransportSpec,
+    pub method: VinMethodChoice,
+    pub request_id: String,
+    pub response_id: String,
 }
 
 /// Which trouble code list to read.
@@ -393,6 +427,31 @@ impl<P: Platform, C: Clock> Backend<P, C> {
         }))
     }
 
+    /// Validates a VIN read and describes what it would send. Nothing is sent and no VIN is read:
+    /// the read runs only through `run_plan`, after the user confirms this plan.
+    pub fn plan_read_vin(&self, input: &ReadVinInput) -> Result<PlanView, GuiError> {
+        let ecu = || -> Result<Target, GuiError> {
+            let id = |text, name| {
+                parse_id(text, name, CanIdWidth::Bits11)
+                    .map_err(|text| GuiError::new(ErrorKind::Usage, text))
+            };
+            Ok(Target {
+                request_id: id(&input.request_id, "request ID")?,
+                response_id: id(&input.response_id, "reply ID")?,
+            })
+        };
+        let read = match VinMethod::from(input.method) {
+            VinMethod::Did => VinRead::Did(ecu()?),
+            VinMethod::Obd => VinRead::Obd(ecu()?),
+            // Names no ECU, so whatever is in the ID fields is not read.
+            VinMethod::Functional => VinRead::Functional,
+        };
+        self.plan(Request::ReadVin(ReadVinRequest {
+            adapter: adapter_choice(&input.transport)?,
+            read,
+        }))
+    }
+
     /// Plans one DTC list read (modes 03, 07 or 0A) over ELM327. The confirmation names the mode
     /// and says nothing is cleared.
     pub fn plan_read_dtcs(&self, input: &ReadDtcsInput) -> Result<PlanView, GuiError> {
@@ -523,6 +582,9 @@ pub(crate) mod tests {
     use crate::platform::AdapterOption;
     use opencardev_present::did_result_lines;
 
+    /// A synthetic VIN. Tests and docs never use a real one.
+    const SYNTHETIC_VIN: &str = "1HGCM82633A004352";
+
     /// A platform that records its calls and answers from a script. No driver, no port.
     #[derive(Default)]
     pub struct Scripted {
@@ -604,6 +666,10 @@ pub(crate) mod tests {
                     ),
                     &["Action: read"],
                 ),
+                Request::ReadVin(request) => self.answer(
+                    &format!("plan_read_vin {:?} {:?}", request.adapter, request.read),
+                    &["Action: read the VIN"],
+                ),
                 other => self.answer(&format!("plan {other:?}"), &["Action: planned"]),
             }
         }
@@ -615,6 +681,10 @@ pub(crate) mod tests {
                         request.request_id, request.response_id, request.did
                     ),
                     did_result_lines(b"AB"),
+                ),
+                Request::ReadVin(request) => (
+                    format!("read_vin {:?} {:?}", request.adapter, request.read),
+                    vec![format!("VIN: {SYNTHETIC_VIN}")],
                 ),
                 other => (format!("run {other:?}"), vec!["ran".to_owned()]),
             };
@@ -1279,6 +1349,232 @@ pub(crate) mod tests {
             backend.run_plan(plan.plan_id.as_str()).expect("run").lines[1],
             "Hex: 41"
         );
+    }
+
+    fn vin_form(transport: TransportSpec, method: VinMethodChoice) -> ReadVinInput {
+        ReadVinInput {
+            transport,
+            method,
+            request_id: "7E0".to_owned(),
+            response_id: "0x7E8".to_owned(),
+        }
+    }
+
+    const METHODS: [VinMethodChoice; 3] = [
+        VinMethodChoice::Did,
+        VinMethodChoice::Obd,
+        VinMethodChoice::Functional,
+    ];
+
+    /// SIMULATED. Each method on each transport is planned with the parsed IDs (none for the
+    /// functional method), the plan is held, and nothing is read until a run.
+    #[test]
+    fn every_vin_method_on_every_transport_is_planned_and_nothing_is_read() {
+        let ecu = "Target { request_id: 2016, response_id: 2024 }";
+        let adapters = [
+            (
+                j2534(),
+                "J2534(DriverArgs { driver: \"C:/OpenDIAG/opendiag64.dll\", device: \"OpenDIAG\" })",
+            ),
+            (elm(), "Elm327(Elm327Args { port: None })"),
+        ];
+        for (transport, adapter) in adapters {
+            for (method, read) in METHODS.into_iter().zip([
+                format!("Did({ecu})"),
+                format!("Obd({ecu})"),
+                "Functional".to_owned(),
+            ]) {
+                let (backend, script) = backend();
+
+                let plan = backend
+                    .plan_read_vin(&vin_form(transport.clone(), method))
+                    .expect("plan");
+
+                assert_eq!(plan.lines, ["Action: read the VIN"]);
+                assert_eq!(plan.expires_in_secs, 120);
+                assert_eq!(script.names(), [format!("plan_read_vin {adapter} {read}")]);
+                assert_eq!(backend.pending_plans(), 1);
+            }
+        }
+    }
+
+    /// SIMULATED. A VIN read runs only by the id of a plan, once; the result is headed without the
+    /// VIN, and the VIN is in the result lines and nowhere else the backend can show or record.
+    #[test]
+    fn a_vin_plan_then_a_run_reads_once_and_the_vin_is_only_in_the_result() {
+        let (backend, script) = backend();
+        let plan = backend
+            .plan_read_vin(&vin_form(elm(), VinMethodChoice::Did))
+            .expect("plan");
+        // Planned, not read: the platform has seen the plan and nothing else.
+        assert!(
+            script
+                .names()
+                .iter()
+                .all(|call| !call.starts_with("read_vin"))
+        );
+
+        let result = backend.run_plan(plan.plan_id.as_str()).expect("run");
+
+        assert_eq!(result.title, "Read VIN");
+        assert_eq!(result.lines, [format!("VIN: {SYNTHETIC_VIN}")]);
+        assert_eq!(script.names().len(), 2);
+        assert!(script.names()[1].starts_with("read_vin "));
+        // Nowhere else: not the plan, not its dialog fields, not the heading, not the call log.
+        for shown in [
+            format!("{plan:?}"),
+            result.title.clone(),
+            format!("{:?}", script.names()),
+        ] {
+            assert!(!shown.contains(SYNTHETIC_VIN), "{shown}");
+        }
+        // A used plan cannot read again.
+        assert_eq!(
+            backend.run_plan(plan.plan_id.as_str()).unwrap_err().kind,
+            ErrorKind::PlanUnknown
+        );
+        let reads = script
+            .names()
+            .iter()
+            .filter(|call| call.starts_with("read_vin"))
+            .count();
+        assert_eq!(reads, 1);
+    }
+
+    /// SIMULATED. A plan the user cancels, or one that expires, reads nothing, for each method.
+    #[test]
+    fn a_vin_plan_that_is_not_confirmed_reads_nothing() {
+        for method in METHODS {
+            let clock = ManualClock::new();
+            let script = Arc::new(Scripted::default());
+            let backend = Backend::with_platform_and_clock(Arc::clone(&script), clock.clone());
+            let cancelled = backend
+                .plan_read_vin(&vin_form(j2534(), method))
+                .expect("plan");
+            let expired = backend
+                .plan_read_vin(&vin_form(elm(), method))
+                .expect("plan");
+
+            backend.discard_plan(cancelled.plan_id.as_str());
+            clock.advance(PLAN_LIFETIME + Duration::from_secs(1));
+
+            assert_eq!(
+                backend
+                    .run_plan(cancelled.plan_id.as_str())
+                    .unwrap_err()
+                    .kind,
+                ErrorKind::PlanUnknown
+            );
+            assert_eq!(
+                backend.run_plan(expired.plan_id.as_str()).unwrap_err().kind,
+                ErrorKind::PlanExpired
+            );
+            assert!(
+                script
+                    .names()
+                    .iter()
+                    .all(|call| call.starts_with("plan_read_vin")),
+                "{:?}",
+                script.names()
+            );
+        }
+    }
+
+    /// SIMULATED. The ID fields are checked with the shared parsers and the Read DID field names for
+    /// the methods that name an ECU; the functional method names none and does not read them.
+    #[test]
+    fn the_vin_ids_are_checked_only_for_the_methods_that_name_an_ecu() {
+        let (backend, script) = backend();
+        let mut input = vin_form(elm(), VinMethodChoice::Obd);
+        input.request_id = "800".to_owned();
+        for method in [VinMethodChoice::Did, VinMethodChoice::Obd] {
+            input.method = method;
+            let error = backend.plan_read_vin(&input).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Usage);
+            assert_eq!(
+                error.text,
+                "request ID 0x800 does not fit in 11 bits (largest 0x7FF)"
+            );
+        }
+        input.request_id = "7E0".to_owned();
+        input.response_id = "zz".to_owned();
+        assert_eq!(
+            backend.plan_read_vin(&input).unwrap_err().text,
+            "reply ID takes hex, not `zz`"
+        );
+        assert!(script.names().is_empty());
+        assert_eq!(backend.pending_plans(), 0);
+
+        // Functional: the fields are ignored, even when they are not IDs.
+        input.method = VinMethodChoice::Functional;
+        input.request_id = String::new();
+        backend.plan_read_vin(&input).expect("functional plan");
+        assert_eq!(
+            script.names(),
+            ["plan_read_vin Elm327(Elm327Args { port: None }) Functional"]
+        );
+    }
+
+    /// SIMULATED. An empty driver path is refused as for Read DID, before anything is opened.
+    #[test]
+    fn a_vin_read_over_j2534_needs_a_driver_path_and_a_device() {
+        let (backend, script) = backend();
+        let input = vin_form(
+            TransportSpec::J2534 {
+                driver: " ".to_owned(),
+                device: "OpenDIAG".to_owned(),
+            },
+            VinMethodChoice::Functional,
+        );
+
+        let error = backend.plan_read_vin(&input).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Usage);
+        assert_eq!(error.text, "the driver path is empty; enter it");
+        assert!(script.names().is_empty());
+    }
+
+    /// The webview names a method with the tag the CLI and the shared parser use, and nothing else
+    /// is accepted.
+    #[test]
+    fn the_webview_names_a_vin_method_with_the_shared_tag() {
+        for tag in ["did", "obd", "functional"] {
+            let choice: VinMethodChoice =
+                serde_json::from_str(&format!("\"{tag}\"")).expect("method");
+            assert_eq!(
+                Some(VinMethod::from(choice)),
+                VinMethod::parse(tag),
+                "{tag}"
+            );
+        }
+        for tag in ["DID", "vin", "", "physical"] {
+            assert!(serde_json::from_str::<VinMethodChoice>(&format!("\"{tag}\"")).is_err());
+        }
+        let input: ReadVinInput = serde_json::from_str(
+            r#"{"transport":{"transport":"elm327","port":null},"method":"obd","request_id":"7E0","response_id":"7E8"}"#,
+        )
+        .expect("input");
+        assert_eq!(input.method, VinMethodChoice::Obd);
+        assert_eq!(input.transport, elm());
+    }
+
+    /// SIMULATED. A failed read keeps its kind and its shared text, the plan is used up, and no VIN
+    /// is in the error.
+    #[test]
+    fn a_failed_vin_read_is_the_shared_failure_and_uses_the_plan_up() {
+        let (backend, script) = backend();
+        let plan = backend
+            .plan_read_vin(&vin_form(j2534(), VinMethodChoice::Did))
+            .expect("plan");
+        *script.fail_read_with.lock().unwrap() = Some(Failure::Operation(
+            "the reply from ECU 0x7E8 is not a VIN: 41 42".to_owned(),
+        ));
+
+        let error = backend.run_plan(plan.plan_id.as_str()).unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Operation);
+        assert_eq!(error.text, "the reply from ECU 0x7E8 is not a VIN: 41 42");
+        assert_eq!(backend.pending_plans(), 0);
     }
 
     fn monitor_form() -> MonitorInput {

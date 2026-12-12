@@ -10,8 +10,10 @@
 //! That fails closed: a third-party driver, or an OpenDIAG build this crate has
 //! not been checked against, gets refusals rather than a profile it may not honour.
 
+mod gate;
 mod identity;
 
+pub use gate::{IdentifiedTransport, IdentityRefusal, require_identified};
 pub use identity::{
     API_VERSION, OpenDiagIdentity, PROFILE_WIRE_REVISION, Unidentified, identify, profile_wire_text,
 };

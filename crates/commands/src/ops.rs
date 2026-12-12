@@ -2,7 +2,8 @@
 //! The commands that reach an adapter. Each one takes the transport it is given,
 //! so the logic runs against any `Transport` (AD-2). Tests pass a scripted one.
 //!
-//! Only read services are sent: TesterPresent (0x3E) and ReadDataByIdentifier (0x22).
+//! Only read services are sent: TesterPresent (0x3E), ReadDataByIdentifier (0x22) and OBD
+//! mode 09 PID 02 (the VIN).
 //! The ISO-TP link runs on raw CAN frames, because the J2534 profile declares
 //! ISO 15765 as adapter-framed (AD-8).
 //!
@@ -14,67 +15,43 @@
 use std::io::Write;
 
 use opencardev_core::{
-    Bus, BusKind, CanIdWidth, Capabilities, CoreError, Framing, Session, Transport,
+    Bus, BusKind, CanIdWidth, Capabilities, CoreError, Framing, IsoTpAddressing, Session, Transport,
 };
-use opencardev_elm327::{Elm327Link, check_terminal_command};
+use opencardev_elm327::{Elm327Link, check_standard_ids, check_terminal_command};
 use opencardev_link::IsoTpLink;
 use opencardev_present::{
-    adapter_info_lines, decoded_pid_numbers, describe_did_line, describe_scan_summary,
-    describe_tester_present, dtc_reply_lines, ecu_cards, find_ecus_lines, read_did_action,
-    scan_action, scan_card_lines, terminal_reply_lines,
+    Message, VIN_DID, adapter_bus_line, adapter_info_lines, checked_vin, decoded_pid_numbers,
+    describe_did_line, describe_scan_summary, describe_tester_present, dtc_reply_lines, ecu_cards,
+    find_ecus_lines, functional_ecu_line, functional_vin_lines as present_functional_vin_lines,
+    read_did_action, read_vin_action, scan_action, scan_card_lines, terminal_reply_lines,
+    vin_from_obd_reply,
 };
-use opencardev_services::obd::{DtcList, functional_dtc_list, scan_current_data};
+use opencardev_services::obd::{self, DtcList, EcuVin, functional_dtc_list, scan_current_data};
 use opencardev_services::uds::TesterPresentReply as Reply;
 use opencardev_services::{exchange::Timing, uds};
 use opencardev_transports::elm327::{
     AdapterInfo, ByteStream, Elm327Transport, parse_battery_volts,
 };
 use opencardev_transports::j2534::{Api, J2534Transport};
-use opencardev_transports::opendiag_fw::{Identification, profile_wire_text};
+use opencardev_transports::opendiag_fw::{Identification, IdentityRefusal};
+use opencardev_transports::vin_read;
+
+// The gate lives in the transports crate, so a host with no driver (Android) admits a transport
+// through the same code. Re-exported here so no caller of this module changes.
+pub use opencardev_transports::opendiag_fw::IdentifiedTransport;
 
 use crate::confirm::{Confirm, Plan, authorize, output_failure};
 use crate::error::Failure;
-use crate::request::{BusArgs, ReadDidArgs, ScanArgs, Target};
+use crate::request::{
+    BusArgs, DriverArgs, Elm327ReadDidArgs, Elm327ReadVinArgs, ReadDidArgs, ReadVinArgs, ScanArgs,
+    Target, VinRead,
+};
 
-/// The identity gate for the J2534 commands (D3). An identified OpenDIAG firmware
-/// passes. Anything else is refused with the reason the identity check gave, and
-/// the version strings as the driver returned them.
-///
-/// The decision is the identity result itself, not the capability set and not a
-/// match on any text: the empty set alone would let `voltage` through, because a
-/// pin 16 read needs no declared bus. D3 applies the empty set to `voltage` too.
-fn require_identified(identification: &Identification) -> Result<(), Failure> {
-    let Err(reason) = &identification.identity else {
-        return Ok(());
-    };
-    let version = &identification.version;
-    Err(Failure::Unsupported(format!(
-        "refused: the driver did not identify an OpenDIAG adapter ({reason}). \
-         It reported firmware {:?}, DLL {:?}, API {:?}. Only the OpenDIAG driver with \
-         OpenDIAG firmware at protobuf wire {} gets the OpenDIAG \
-         profile, so voltage, scan and read-did are refused before any bus connect or pin \
-         read.",
-        version.firmware,
-        version.dll,
-        version.api,
-        profile_wire_text()
-    )))
-}
-
-/// A transport whose driver passed the identity gate (D3). The only way to build one is
-/// `admit`, which runs `require_identified`, and every J2534 command takes this type, so
-/// the gate runs once in the opener (`main::open_transport`) and no command can reach a
-/// connect, a bus or the pin 16 read without it.
-pub struct IdentifiedTransport<T> {
-    transport: T,
-}
-
-impl<T> IdentifiedTransport<T> {
-    /// Refuses an unidentified driver with the identity check's reason. Nothing has been
-    /// sent to the transport yet.
-    pub fn admit(transport: T, identification: &Identification) -> Result<Self, Failure> {
-        require_identified(identification)?;
-        Ok(Self { transport })
+/// A refused identity is an unsupported-platform failure (exit code 1), worded by the refusal
+/// itself so every frontend shows the same text.
+impl From<IdentityRefusal> for Failure {
+    fn from(refusal: IdentityRefusal) -> Self {
+        Self::Unsupported(refusal.to_string())
     }
 }
 
@@ -175,6 +152,53 @@ pub fn read_did_on_stream<S: ByteStream>(
     did: u16,
 ) -> Result<Vec<u8>, Failure> {
     Ok(Elm327Link::new(stream).initialise_and_read_did(request_id, response_id, did)?)
+}
+
+/// The VIN from the data of a reply, or the failure that says the reply is not a VIN, with its
+/// bytes (`checked_vin`). The one check every VIN read ends in, so no method can show an
+/// unchecked VIN.
+fn vin_checked(response_id: u32, data: &[u8]) -> Result<String, Failure> {
+    checked_vin(response_id, data, crate::locale::output_locale()).map_err(Failure::Operation)
+}
+
+/// Reads the VIN from one ECU over the ELM327 link with ReadDataByIdentifier, DID 0xF190
+/// (`read_did_on_stream`, so the ID check and the setup are the DID read's), then checks it.
+pub fn read_vin_on_stream<S: ByteStream>(
+    stream: S,
+    request_id: u32,
+    response_id: u32,
+) -> Result<String, Failure> {
+    let data = read_did_on_stream(stream, request_id, response_id, VIN_DID)?;
+    vin_checked(response_id, &data)
+}
+
+/// Reads the VIN from one ECU over the ELM327 link with OBD mode 09 PID 02. The IDs are checked
+/// before any byte is written (`Elm327Link::read_vin_obd` does not check them), then the adapter
+/// is set up as for a DID read. The reply data is the message count, then the VIN: only a count of
+/// 1 is read, and anything else is shown as not a VIN.
+pub fn read_vin_obd_on_stream<S: ByteStream>(
+    stream: S,
+    request_id: u32,
+    response_id: u32,
+) -> Result<String, Failure> {
+    check_standard_ids(request_id, response_id)?;
+    let mut link = Elm327Link::new(stream);
+    link.initialise()?;
+    let data = link.read_vin_obd(request_id, response_id)?;
+    vin_from_obd_reply(response_id, &data, crate::locale::output_locale())
+        .map_err(Failure::Operation)
+}
+
+/// Reads the VIN from every ECU that answers over an ELM327 stream: mode 09 PID 02 to 0x7DF. The
+/// setup and the `ATI` identity check run first, as for every ELM327 request.
+pub fn functional_vin_on_stream<S: ByteStream>(stream: S) -> Result<Vec<EcuVin>, Failure> {
+    let mut link = Elm327Link::new(stream);
+    link.initialise()?;
+    Ok(obd::functional_vin(
+        &mut link,
+        Timing::default(),
+        CanIdWidth::Bits11,
+    )?)
 }
 
 /// Reads one DTC list from every ECU that answers, over an ELM327 stream, and returns the result
@@ -308,13 +332,76 @@ pub fn plan_read_did<T: Transport>(
     transport: &IdentifiedTransport<T>,
     args: &ReadDidArgs,
 ) -> Result<Plan, Failure> {
-    preflight(&transport.transport, &args.bus)?;
+    plan_read(
+        transport,
+        &args.driver,
+        &args.bus,
+        vec![args.target.describe()],
+        read_did_action(args.did),
+    )
+}
+
+/// The plan of a single-ECU or functional read: the pre-flight checks, then the device, the bus,
+/// the ECU lines and the action. The one place a J2534 read plan is built.
+fn plan_read<T: Transport>(
+    transport: &IdentifiedTransport<T>,
+    driver: &DriverArgs,
+    bus_args: &BusArgs,
+    ecus: Vec<String>,
+    action: String,
+) -> Result<Plan, Failure> {
+    preflight(&transport.transport, bus_args)?;
     Ok(Plan {
-        device: args.driver.device.clone(),
-        bus: args.bus.describe(),
-        ecus: vec![args.target.describe()],
-        action: read_did_action(args.did),
+        device: driver.device.clone(),
+        bus: bus_args.describe(),
+        ecus,
+        action,
     })
+}
+
+/// Plans a VIN read over J2534. The functional request goes to the functional ID of the bus's ID
+/// width (`obd::functional_addressing`). Connects nothing and sends nothing.
+pub fn plan_read_vin<T: Transport>(
+    transport: &IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    read: VinRead,
+) -> Result<Plan, Failure> {
+    plan_read(
+        transport,
+        &args.driver,
+        &args.bus,
+        ecu_lines(read.target(), args.bus.id_width),
+        vin_action(read),
+    )
+}
+
+/// The ECU lines of a plan: the one ECU, or every ECU that answers the functional ID. The ID is
+/// the one `obd::functional_vin` sends for `id_width` (`obd::functional_addressing`).
+fn ecu_lines(target: Option<Target>, id_width: CanIdWidth) -> Vec<String> {
+    match target {
+        Some(target) => vec![target.describe()],
+        None => vec![functional_ecu_line(
+            obd::functional_addressing(id_width).0,
+            crate::locale::output_locale(),
+        )],
+    }
+}
+
+/// The action of a VIN plan (`read_vin_action`).
+fn vin_action(read: VinRead) -> String {
+    read_vin_action(read.method(), crate::locale::output_locale())
+}
+
+/// The plan of a read over the ELM327 serial port, for Read DID and Read VIN. The adapter, not
+/// this program, finds the bus, so the bus line says that. `target` is the one ECU, or `None`
+/// for a functional request (ELM327 stays 11-bit).
+pub fn plan_read_elm327(adapter: &str, target: Option<Target>, action: String) -> Plan {
+    Plan {
+        device: adapter.to_owned(),
+        bus: adapter_bus_line(crate::locale::output_locale()),
+        ecus: ecu_lines(target, CanIdWidth::Bits11),
+        action,
+    }
 }
 
 /// Opens the session for a command whose plan was confirmed, after the pre-flight checks.
@@ -366,10 +453,26 @@ pub fn execute_read_did<T: Transport>(
     args: &ReadDidArgs,
     timing: Timing,
 ) -> Result<Vec<u8>, Failure> {
-    let mut session = open_session(transport, &args.bus)?;
+    with_link(
+        transport,
+        &args.bus,
+        args.target.addressing(args.bus.id_width),
+        |link| uds::read_data_by_identifier(link, timing, args.did),
+    )
+}
+
+/// Opens the session for a confirmed plan, builds the ISO-TP link on it and runs one exchange.
+/// The one place a read command gets its link, so each runs the pre-flight checks again.
+fn with_link<T: Transport, R>(
+    transport: IdentifiedTransport<T>,
+    bus_args: &BusArgs,
+    addressing: IsoTpAddressing,
+    run: impl FnOnce(&mut IsoTpLink<'_, T>) -> Result<R, CoreError>,
+) -> Result<R, Failure> {
+    let mut session = open_session(transport, bus_args)?;
     let transport = session.transport_mut()?;
-    let mut link = IsoTpLink::new(transport, args.target.addressing(args.bus.id_width))?;
-    Ok(uds::read_data_by_identifier(&mut link, timing, args.did)?)
+    let mut link = IsoTpLink::new(transport, addressing)?;
+    Ok(run(&mut link)?)
 }
 
 /// Sends TesterPresent to each explicit ECU in `args.targets`, in order, and prints the
@@ -406,18 +509,242 @@ pub fn read_did<T: Transport>(
 ) -> Result<Vec<u8>, Failure> {
     confirm_plan(&plan_read_did(&transport, args)?, args.yes, confirm, out)?;
     let data = execute_read_did(transport, args, timing)?;
+    write_did_line(out, args.did, args.target, &data)?;
+    Ok(data)
+}
 
+/// The result line of a DID read, for J2534 and ELM327.
+fn write_did_line(
+    out: &mut dyn Write,
+    did: u16,
+    target: Target,
+    data: &[u8],
+) -> Result<(), Failure> {
     writeln!(
         out,
         "{}",
-        describe_did_line(
-            args.did,
-            args.target.request_id,
-            args.target.response_id,
-            &data
-        )
+        describe_did_line(did, target.request_id, target.response_id, data)
     )
-    .map_err(output_failure)?;
+    .map_err(output_failure)
+}
+
+/// Writes one catalogue message as the output locale words it.
+fn write_message(out: &mut dyn Write, message: &Message<'_>) -> Result<(), Failure> {
+    writeln!(out, "{}", message.render(crate::locale::output_locale())).map_err(output_failure)
+}
+
+/// The result line of a VIN read from one ECU (`did` and `obd`). The VIN goes to this line and
+/// nowhere else.
+fn write_vin_read(out: &mut dyn Write, target: Target, vin: &str) -> Result<(), Failure> {
+    write_message(
+        out,
+        &Message::VinRead {
+            request_id: target.request_id,
+            response_id: target.response_id,
+            vin,
+        },
+    )
+}
+
+/// The result lines of a functional VIN read (`present::functional_vin_lines`).
+pub fn functional_vin_lines(results: &[EcuVin]) -> Result<Vec<String>, Failure> {
+    Ok(present_functional_vin_lines(
+        results,
+        crate::locale::output_locale(),
+    )?)
+}
+
+fn write_lines(out: &mut dyn Write, lines: &[String]) -> Result<(), Failure> {
+    for line in lines {
+        writeln!(out, "{line}").map_err(output_failure)?;
+    }
+    Ok(())
+}
+
+/// Prints the plan of a VIN read and asks. A decline returns before anything is connected or
+/// sent, and hands the transport back on a yes so the caller runs the method it chose.
+fn confirm_vin<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    read: VinRead,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<IdentifiedTransport<T>, Failure> {
+    confirm_plan(
+        &plan_read_vin(&transport, args, read)?,
+        args.yes,
+        confirm,
+        out,
+    )?;
+    Ok(transport)
+}
+
+/// Reads the VIN from one ECU over J2534 with ReadDataByIdentifier, DID 0xF190, and returns it
+/// checked. The caller has confirmed the plan (`plan_read_vin`); this prints nothing and asks
+/// nothing. The read is `vin_read::read_vin_did_data`, and `with_link` runs the pre-flight checks
+/// again.
+pub fn execute_read_vin<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    target: Target,
+    timing: Timing,
+) -> Result<String, Failure> {
+    let data = with_link(
+        transport,
+        &args.bus,
+        target.addressing(args.bus.id_width),
+        |link| vin_read::read_vin_did_data(link, timing),
+    )?;
+    vin_checked(target.response_id, &data)
+}
+
+/// Reads the VIN from one ECU over J2534 with OBD mode 09 PID 02 (`vin_read::read_vin_obd`) and
+/// returns it. The caller has confirmed the plan (`plan_read_vin`); this prints nothing and asks
+/// nothing, and `with_link` runs the pre-flight checks again.
+pub fn execute_read_vin_obd<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    target: Target,
+    timing: Timing,
+) -> Result<String, Failure> {
+    with_link(
+        transport,
+        &args.bus,
+        target.addressing(args.bus.id_width),
+        |link| vin_read::read_vin_obd(link, timing),
+    )
+}
+
+/// Reads the VIN from every ECU that answers over J2534 (`vin_read::read_vin_functional`) and
+/// returns the results. The caller has confirmed the plan (`plan_read_vin`); this prints nothing and asks
+/// nothing, and `with_link` runs the pre-flight checks again.
+pub fn execute_read_vin_functional<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    timing: Timing,
+) -> Result<Vec<EcuVin>, Failure> {
+    // The link needs an addressing to be built; a functional request names its own IDs.
+    let (request_id, responders) = obd::functional_addressing(args.bus.id_width);
+    let addressing = IsoTpAddressing {
+        id_width: args.bus.id_width,
+        receive_id: responders[0].response_id,
+        transmit_id: request_id,
+        extended: None,
+    };
+    with_link(transport, &args.bus, addressing, |link| {
+        vin_read::read_vin_functional(link, args.bus.id_width, timing)
+    })
+}
+
+/// Reads the VIN from one ECU over J2534 with ReadDataByIdentifier, DID 0xF190, and prints one
+/// line. The plan, the confirmation and the run are the DID read's (`plan_read_did`,
+/// `confirm_plan`, `execute_read_did`), so the gate and the checks are the same. A decline sends
+/// nothing, and an unidentified driver was refused when the transport was admitted.
+pub fn read_vin<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    target: Target,
+    timing: Timing,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<String, Failure> {
+    let transport = confirm_vin(transport, args, VinRead::Did(target), confirm, out)?;
+    let vin = execute_read_vin(transport, args, target, timing)?;
+    write_vin_read(out, target, &vin)?;
+    Ok(vin)
+}
+
+/// Reads the VIN from one ECU over J2534 with OBD mode 09 PID 02 (`obd::vin`), and prints one
+/// line. The confirmation, the gate and a decline are those of `read_vin`.
+pub fn read_vin_obd<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    target: Target,
+    timing: Timing,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<String, Failure> {
+    let transport = confirm_vin(transport, args, VinRead::Obd(target), confirm, out)?;
+    let vin = execute_read_vin_obd(transport, args, target, timing)?;
+    write_vin_read(out, target, &vin)?;
+    Ok(vin)
+}
+
+/// Reads the VIN from every ECU that answers over J2534: mode 09 PID 02 to the functional ID of
+/// the bus's ID width (`obd::functional_vin`), and prints one line per ECU. The confirmation, the gate and a decline
+/// are those of `read_vin`.
+pub fn read_vin_functional<T: Transport>(
+    transport: IdentifiedTransport<T>,
+    args: &ReadVinArgs,
+    timing: Timing,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<Vec<EcuVin>, Failure> {
+    let transport = confirm_vin(transport, args, VinRead::Functional, confirm, out)?;
+    let results = execute_read_vin_functional(transport, args, timing)?;
+    write_lines(out, &functional_vin_lines(&results)?)?;
+    Ok(results)
+}
+
+/// Refuses an ID that does not fit in 11 bits (`check_standard_ids`). The ELM327 commands call it
+/// before the serial port is opened, so a refused ID writes nothing, not even `ATI`.
+pub fn check_elm327_ids(target: Option<Target>) -> Result<(), Failure> {
+    if let Some(target) = target {
+        check_standard_ids(target.request_id, target.response_id)?;
+    }
+    Ok(())
+}
+
+/// Reads the VIN over the ELM327 serial port by the chosen method: the IDs are checked, the plan
+/// is printed and confirmed (`plan_read_elm327`), then the read runs on `stream` and one line (or
+/// one per ECU) is printed. A decline sends nothing. `adapter` names the port and the `ATI` answer.
+pub fn read_vin_elm327<S: ByteStream>(
+    stream: S,
+    adapter: &str,
+    args: &Elm327ReadVinArgs,
+    read: VinRead,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    check_elm327_ids(read.target())?;
+    let plan = plan_read_elm327(adapter, read.target(), vin_action(read));
+    confirm_plan(&plan, args.yes, confirm, out)?;
+    match read {
+        VinRead::Did(target) => {
+            let vin = read_vin_on_stream(stream, target.request_id, target.response_id)?;
+            write_vin_read(out, target, &vin)
+        }
+        VinRead::Obd(target) => {
+            let vin = read_vin_obd_on_stream(stream, target.request_id, target.response_id)?;
+            write_vin_read(out, target, &vin)
+        }
+        VinRead::Functional => {
+            let results = functional_vin_on_stream(stream)?;
+            write_lines(out, &functional_vin_lines(&results)?)
+        }
+    }
+}
+
+/// Reads one DID over the ELM327 serial port and prints it: the IDs are checked, the plan is
+/// printed and confirmed with the one the VIN read uses (`plan_read_elm327`), then
+/// `read_did_on_stream` runs. A decline sends nothing.
+pub fn read_did_elm327<S: ByteStream>(
+    stream: S,
+    adapter: &str,
+    args: &Elm327ReadDidArgs,
+    confirm: &mut dyn Confirm,
+    out: &mut dyn Write,
+) -> Result<Vec<u8>, Failure> {
+    check_elm327_ids(Some(args.target))?;
+    let plan = plan_read_elm327(adapter, Some(args.target), read_did_action(args.did));
+    confirm_plan(&plan, args.yes, confirm, out)?;
+    let data = read_did_on_stream(
+        stream,
+        args.target.request_id,
+        args.target.response_id,
+        args.did,
+    )?;
+    write_did_line(out, args.did, args.target, &data)?;
     Ok(data)
 }
 
@@ -463,7 +790,7 @@ mod tests {
     };
 
     use opencardev_transports::j2534::Version;
-    use opencardev_transports::opendiag_fw::{OpenDiagIdentity, Unidentified};
+    use opencardev_transports::opendiag_fw::{OpenDiagIdentity, Unidentified, require_identified};
 
     use super::*;
     use crate::request::{BusArgs, DriverArgs};
@@ -646,7 +973,8 @@ mod tests {
     }
 
     /// The refusal text names the identity check's own reason.
-    fn assert_refused_for(failure: &Failure, identification: &Identification) {
+    fn assert_refused_for(refusal: &(impl Clone + Into<Failure>), identification: &Identification) {
+        let failure: Failure = refusal.clone().into();
         let Err(reason) = &identification.identity else {
             panic!("the case must be unidentified");
         };
@@ -1055,7 +1383,7 @@ mod tests {
     #[test]
     fn the_refusal_names_the_reason_and_the_version_strings() {
         assert_eq!(
-            require_identified(&mock_peer()),
+            require_identified(&mock_peer()).map_err(Failure::from),
             Err(Failure::Unsupported(
                 "refused: the driver did not identify an OpenDIAG adapter (the firmware \
                  reports no protobuf wire revision). It reported firmware \"OpenDIAG \
@@ -1239,7 +1567,7 @@ mod tests {
             let reply = match command.as_str() {
                 "ATI" => "ELM327 v2.3".to_owned(),
                 "ATDPN" => "6".to_owned(),
-                "22F190" | "03" | "3E00" | "ATRV" | "0100" => self.ecu_frame.to_owned(),
+                "22F190" | "0902" | "03" | "3E00" | "ATRV" | "0100" => self.ecu_frame.to_owned(),
                 "0105" => "7E8 03 41 05 5A AA AA AA".to_owned(),
                 "010C" => "7E8 04 41 0C 1A F8 AA AA".to_owned(),
                 "010D" => "7E8 03 41 0D 3C AA AA AA".to_owned(),
@@ -1481,5 +1809,639 @@ mod tests {
             "timed out waiting for a reply. Next: check the connection, then run Test adapter"
         );
         assert!(out.is_empty());
+    }
+
+    /// A synthetic VIN. No real vehicle's.
+    const VIN: &str = "1HGCM82633A004352";
+
+    /// The lines an adapter prints for a 20-byte message from 0x7E8: a first frame and two
+    /// consecutive frames. The message is `62 F1 90` or `49 02 01`, then the 17 VIN characters.
+    const DID_VIN_FRAMES: &str =
+        "7E8 10 14 62 F1 90 31 48 47\r7E8 21 43 4D 38 32 36 33 33\r7E8 22 41 30 30 34 33 35 32";
+    const OBD_VIN_FRAMES: &str =
+        "7E8 10 14 49 02 01 31 48 47\r7E8 21 43 4D 38 32 36 33 33\r7E8 22 41 30 30 34 33 35 32";
+
+    fn elm_vin_did() -> (AnsweringElm, Arc<Mutex<Vec<String>>>) {
+        elm(DID_VIN_FRAMES)
+    }
+
+    fn elm_vin_obd() -> (AnsweringElm, Arc<Mutex<Vec<String>>>) {
+        elm(OBD_VIN_FRAMES)
+    }
+
+    fn vin_args(yes: bool) -> Elm327ReadVinArgs {
+        Elm327ReadVinArgs {
+            port: crate::request::Elm327Args { port: None },
+            yes,
+        }
+    }
+
+    /// SIMULATED (a scripted adapter, hand-written replies; no port). The DID read returns the VIN
+    /// from the 20-byte reply, and sends 22 F1 90 only.
+    #[test]
+    fn read_vin_on_stream_returns_the_vin_from_the_did_reply() {
+        let (stream, written) = elm_vin_did();
+
+        let vin = read_vin_on_stream(stream, 0x7E0, 0x7E8).expect("read");
+
+        assert_eq!(vin, VIN);
+        let written = written.lock().unwrap();
+        assert_eq!(written[0], "ATI");
+        assert!(written.contains(&"22F190".to_owned()), "{written:?}");
+        assert!(!written.contains(&"0902".to_owned()), "{written:?}");
+    }
+
+    /// SIMULATED. A reply that is not a VIN is refused with its bytes in hex, never shown as one.
+    #[test]
+    fn read_vin_on_stream_shows_a_reply_that_is_not_a_vin() {
+        let (stream, _) = elm("7E8 06 62 F1 90 41 42 43");
+
+        let failure = read_vin_on_stream(stream, 0x7E0, 0x7E8).expect_err("not a VIN");
+
+        assert_eq!(
+            failure,
+            Failure::Operation("the reply from ECU 0x7E8 is not a VIN: 41 42 43".to_owned())
+        );
+    }
+
+    /// SIMULATED. An ID that does not fit in 11 bits is refused before a byte is written, for
+    /// the DID method and the mode 09 method alike.
+    #[test]
+    fn read_vin_on_stream_refuses_a_29_bit_id_before_writing() {
+        let (stream, written) = elm_vin_did();
+        let failure = read_vin_on_stream(stream, 0x18DA_10F1, 0x7E8).expect_err("refused");
+        assert!(matches!(failure, Failure::Operation(_)), "{failure:?}");
+        assert!(written.lock().unwrap().is_empty());
+
+        let (stream, written) = elm_vin_obd();
+        let failure = read_vin_obd_on_stream(stream, 0x7E0, 0x18DA_F110).expect_err("refused");
+        assert!(matches!(failure, Failure::Operation(_)), "{failure:?}");
+        assert!(written.lock().unwrap().is_empty());
+    }
+
+    /// SIMULATED. A negative response is reported with its code, for both methods.
+    #[test]
+    fn read_vin_on_stream_reports_a_refusal_with_its_code() {
+        let (stream, _) = elm("7E8 03 7F 22 31");
+        let failure = read_vin_on_stream(stream, 0x7E0, 0x7E8).expect_err("refused");
+        assert!(
+            failure
+                .to_string()
+                .starts_with("ECU refused service 0x22 with response code 0x31"),
+            "{failure}"
+        );
+
+        let (stream, _) = elm("7E8 03 7F 09 31");
+        let failure = read_vin_obd_on_stream(stream, 0x7E0, 0x7E8).expect_err("refused");
+        assert!(
+            failure.to_string().contains("response code 0x31"),
+            "{failure}"
+        );
+    }
+
+    /// SIMULATED. The mode 09 method addresses the one ECU, sends 09 02 only, and reads the VIN
+    /// after the message count.
+    #[test]
+    fn read_vin_obd_on_stream_returns_the_vin_after_the_count_byte() {
+        let (stream, written) = elm_vin_obd();
+
+        let vin = read_vin_obd_on_stream(stream, 0x7E0, 0x7E8).expect("read");
+
+        assert_eq!(vin, VIN);
+        let written = written.lock().unwrap();
+        assert_eq!(written[0], "ATI");
+        assert!(written.contains(&"ATSH7E0".to_owned()), "{written:?}");
+        assert!(written.contains(&"0902".to_owned()), "{written:?}");
+        assert!(!written.contains(&"22F190".to_owned()), "{written:?}");
+    }
+
+    /// SIMULATED. A mode 09 reply whose count is not 1 is shown as not a VIN, with its bytes.
+    #[test]
+    fn read_vin_obd_on_stream_refuses_a_count_other_than_one() {
+        let (stream, _) = elm("7E8 05 49 02 02 41 42");
+
+        let failure = read_vin_obd_on_stream(stream, 0x7E0, 0x7E8).expect_err("count");
+
+        assert_eq!(
+            failure,
+            Failure::Operation("the reply from ECU 0x7E8 is not a VIN: 02 41 42".to_owned())
+        );
+    }
+
+    /// SIMULATED. The functional method asks 0x7DF once and returns the VIN from the reply.
+    #[test]
+    fn functional_vin_on_stream_returns_the_vin_of_each_responder() {
+        let (stream, written) = elm_vin_obd();
+
+        let results = functional_vin_on_stream(stream).expect("read");
+
+        assert_eq!(
+            results,
+            [EcuVin {
+                id: 0x7E8,
+                vin: Ok(VIN.to_owned())
+            }]
+        );
+        let written = written.lock().unwrap();
+        assert_eq!(written[0], "ATI");
+        assert_eq!(written.iter().filter(|w| *w == "0902").count(), 1);
+        assert!(!written.contains(&"22F190".to_owned()), "{written:?}");
+    }
+
+    /// SIMULATED. One line per ECU, and one more when the VINs differ, with every value shown.
+    #[test]
+    fn functional_vin_lines_show_every_value_and_say_when_they_differ() {
+        let other = "1HGCM82633A004353";
+        let results = [
+            EcuVin {
+                id: 0x7E8,
+                vin: Ok(VIN.to_owned()),
+            },
+            EcuVin {
+                id: 0x7E9,
+                vin: Ok(other.to_owned()),
+            },
+            EcuVin {
+                id: 0x7EA,
+                vin: Err(CoreError::Timeout),
+            },
+        ];
+
+        assert_eq!(
+            functional_vin_lines(&results).expect("lines"),
+            [
+                "ECU 0x7E8: VIN 1HGCM82633A004352",
+                "ECU 0x7E9: VIN 1HGCM82633A004353",
+                "ECU 0x7EA: timed out waiting for a reply. Next: check the connection, then run Test adapter",
+                "2 ECUs returned different VINs; every value is shown, none is chosen",
+            ]
+        );
+        // The same VIN twice is two lines and no difference line.
+        let same = [results[0].clone(), results[0].clone()];
+        assert_eq!(functional_vin_lines(&same).expect("lines").len(), 2);
+        // Nobody answered: a timeout, not an empty result.
+        assert!(functional_vin_lines(&[]).is_err());
+    }
+
+    /// SIMULATED. A declined ELM327 VIN read sends nothing, for every method: the plan is
+    /// printed and the stream is not written to.
+    #[test]
+    fn read_vin_elm327_declined_sends_nothing() {
+        let target = target(0x7E0, 0x7E8);
+        for read in [
+            VinRead::Did(target),
+            VinRead::Obd(target),
+            VinRead::Functional,
+        ] {
+            let (stream, written) = elm_vin_did();
+            let mut answer = Answer::new(false);
+            let mut out: Vec<u8> = Vec::new();
+
+            let result = read_vin_elm327(
+                stream,
+                "COM5 (ELM327 v2.3)",
+                &vin_args(false),
+                read,
+                &mut answer,
+                &mut out,
+            );
+
+            assert_eq!(result.expect_err("declined"), Failure::Declined);
+            assert_eq!(answer.asked, 1);
+            assert!(written.lock().unwrap().is_empty(), "{read:?}");
+            let text = String::from_utf8(out).expect("utf-8");
+            assert!(text.contains("Device: COM5 (ELM327 v2.3)"), "{text}");
+            assert!(text.contains("Bus:    found by the adapter"), "{text}");
+            assert!(text.contains("Read-only."), "{text}");
+        }
+    }
+
+    /// SIMULATED. An ID that does not fit in 11 bits is refused before the plan is printed and
+    /// before a byte is written.
+    #[test]
+    fn read_vin_elm327_refuses_a_29_bit_id_before_the_plan() {
+        let (stream, written) = elm_vin_did();
+        let mut answer = Answer::new(true);
+        let mut out: Vec<u8> = Vec::new();
+
+        let result = read_vin_elm327(
+            stream,
+            "COM5",
+            &vin_args(true),
+            VinRead::Did(target(0x18DA_10F1, 0x7E8)),
+            &mut answer,
+            &mut out,
+        );
+
+        assert!(matches!(result, Err(Failure::Operation(_))), "{result:?}");
+        assert!(out.is_empty());
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(answer.asked, 0);
+    }
+
+    /// SIMULATED. With --yes the plan is printed, the question is skipped, and the one result
+    /// line carries the VIN, for the DID method and the mode 09 method.
+    #[test]
+    fn read_vin_elm327_prints_one_line_with_the_vin() {
+        for (stream, read) in [
+            (elm_vin_did().0, VinRead::Did(target(0x7E0, 0x7E8))),
+            (elm_vin_obd().0, VinRead::Obd(target(0x7E0, 0x7E8))),
+        ] {
+            let mut answer = Answer::new(false);
+            let mut out: Vec<u8> = Vec::new();
+
+            read_vin_elm327(stream, "COM5", &vin_args(true), read, &mut answer, &mut out)
+                .expect("read");
+
+            assert_eq!(answer.asked, 0);
+            let text = String::from_utf8(out).expect("utf-8");
+            assert!(
+                text.ends_with("VIN read from ECU 0x7E0 (reply 0x7E8): 1HGCM82633A004352\n"),
+                "{text}"
+            );
+            assert_eq!(text.matches(VIN).count(), 1, "{text}");
+        }
+    }
+
+    /// SIMULATED. The functional method prints one line per ECU that answered.
+    #[test]
+    fn read_vin_elm327_functional_prints_a_line_per_ecu() {
+        let (stream, _) = elm_vin_obd();
+        let mut out: Vec<u8> = Vec::new();
+
+        read_vin_elm327(
+            stream,
+            "COM5",
+            &vin_args(true),
+            VinRead::Functional,
+            &mut Answer::new(false),
+            &mut out,
+        )
+        .expect("read");
+
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(
+            text.contains("every ECU that answers, request 0x7DF"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("ECU 0x7E8: VIN 1HGCM82633A004352\n"),
+            "{text}"
+        );
+    }
+
+    fn did_args(yes: bool) -> Elm327ReadDidArgs {
+        Elm327ReadDidArgs {
+            port: crate::request::Elm327Args { port: None },
+            target: target(0x7E0, 0x7E8),
+            did: 0xF190,
+            yes,
+        }
+    }
+
+    /// SIMULATED. The ELM327 DID read shares the plan with the VIN read, and a decline sends
+    /// nothing.
+    #[test]
+    fn read_did_elm327_declined_sends_nothing() {
+        let (stream, written) = elm("7E8 06 62 F1 90 41 42 43");
+        let mut out: Vec<u8> = Vec::new();
+
+        let result = read_did_elm327(
+            stream,
+            "COM5",
+            &did_args(false),
+            &mut Answer::new(false),
+            &mut out,
+        );
+
+        assert_eq!(result.expect_err("declined"), Failure::Declined);
+        assert!(written.lock().unwrap().is_empty());
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(text.contains("ReadDataByIdentifier (0x22 F190)"), "{text}");
+        assert!(text.contains("Bus:    found by the adapter"), "{text}");
+    }
+
+    /// SIMULATED. A confirmed ELM327 DID read returns the bytes after the echo and prints the
+    /// DID line the J2534 read prints.
+    #[test]
+    fn read_did_elm327_prints_the_did_line() {
+        let (stream, _) = elm("7E8 06 62 F1 90 41 42 43");
+        let mut out: Vec<u8> = Vec::new();
+
+        let data = read_did_elm327(
+            stream,
+            "COM5",
+            &did_args(true),
+            &mut Answer::new(false),
+            &mut out,
+        )
+        .expect("read");
+
+        assert_eq!(data, [0x41, 0x42, 0x43]);
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(
+            text.ends_with(&format!(
+                "{}\n",
+                describe_did_line(0xF190, 0x7E0, 0x7E8, &data)
+            )),
+            "{text}"
+        );
+    }
+
+    /// SIMULATED. An ELM327 DID read of a 29-bit ID is refused before the plan and any write.
+    #[test]
+    fn read_did_elm327_refuses_a_29_bit_id_before_the_plan() {
+        let (stream, written) = elm("");
+        let mut args = did_args(true);
+        args.target = target(0x18DA_10F1, 0x7E8);
+        let mut out: Vec<u8> = Vec::new();
+
+        let result = read_did_elm327(stream, "COM5", &args, &mut Answer::new(true), &mut out);
+
+        assert!(matches!(result, Err(Failure::Operation(_))), "{result:?}");
+        assert!(out.is_empty());
+        assert!(written.lock().unwrap().is_empty());
+    }
+
+    fn vin_args_j2534(yes: bool, id_width: CanIdWidth) -> ReadVinArgs {
+        ReadVinArgs {
+            driver: driver(),
+            bus: BusArgs {
+                id_width,
+                bitrate_bps: 500_000,
+            },
+            yes,
+        }
+    }
+
+    /// SIMULATED. A declined J2534 plan connects and sends nothing, for every method, and the
+    /// plan names the read-only request that would have been sent.
+    #[test]
+    fn read_vin_declined_sends_nothing() {
+        let target = target(0x7E0, 0x7E8);
+        for (read, wanted) in [
+            (VinRead::Did(target), "ReadDataByIdentifier (0x22 F190)"),
+            (VinRead::Obd(target), "OBD mode 09 PID 02"),
+            (VinRead::Functional, "OBD mode 09 PID 02"),
+        ] {
+            let log = Rc::new(RefCell::new(Log::default()));
+            let args = vin_args_j2534(false, CanIdWidth::Bits11);
+            let mut answer = Answer::new(false);
+            let mut out: Vec<u8> = Vec::new();
+            let transport = admitted(ScriptedBus::new(Rc::clone(&log), Vec::new()));
+
+            let result = match read {
+                VinRead::Did(t) => {
+                    read_vin(transport, &args, t, FAST, &mut answer, &mut out).map(drop)
+                }
+                VinRead::Obd(t) => {
+                    read_vin_obd(transport, &args, t, FAST, &mut answer, &mut out).map(drop)
+                }
+                VinRead::Functional => {
+                    read_vin_functional(transport, &args, FAST, &mut answer, &mut out).map(drop)
+                }
+            };
+
+            assert_eq!(result.expect_err("declined"), Failure::Declined, "{read:?}");
+            assert_eq!(answer.asked, 1);
+            assert!(sent_frames(&log).is_empty(), "{read:?}");
+            assert!(log.borrow().connects.is_empty(), "{read:?}");
+            let text = String::from_utf8(out).expect("utf-8");
+            assert!(text.contains(wanted), "{text}");
+        }
+    }
+
+    /// SIMULATED. An unidentified driver never reaches a VIN read: it is refused when the
+    /// transport is admitted, so no plan is printed and nothing is connected or sent.
+    #[test]
+    fn read_vin_refuses_an_unidentified_driver_before_the_plan() {
+        for identification in unidentified() {
+            let log = Rc::new(RefCell::new(Log::default()));
+            let transport = ScriptedBus::new(Rc::clone(&log), Vec::new());
+
+            let refused = IdentifiedTransport::admit(transport, &identification);
+
+            assert_refused_for(&refused.err().expect("unidentified"), &identification);
+            assert!(log.borrow().connects.is_empty());
+            assert!(sent_frames(&log).is_empty());
+        }
+    }
+
+    /// SIMULATED (a scripted CAN bus; no captured 29-bit reply exists). On a 29-bit bus the
+    /// functional method sends 09 02 to 0x18DB33F1 once, prints one line per ECU that answered,
+    /// and the plan names 0x18DB33F1.
+    #[test]
+    fn read_vin_functional_29_bit_sends_one_request_to_18db33f1_and_prints_a_line_per_ecu() {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let answer = [0x49, 0x02, 0x01, 0x41, 0x42];
+        let transport = ScriptedBus::new(
+            Rc::clone(&log),
+            vec![(0x18DB_33F1, Ecu::new(0x18DA_F110, &answer))],
+        );
+        let mut out: Vec<u8> = Vec::new();
+
+        let results = read_vin_functional(
+            admitted(transport),
+            &vin_args_j2534(true, CanIdWidth::Bits29),
+            FAST,
+            &mut Answer::new(false),
+            &mut out,
+        )
+        .expect("read");
+
+        assert_eq!(results.len(), 1);
+        assert!(results[0].vin.is_err());
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x18, 0xDB, 0x33, 0xF1, 0x02, 0x09, 0x02, 0x00]
+        );
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(
+            text.contains("every ECU that answers, request 0x18DB33F1"),
+            "{text}"
+        );
+        assert!(text.contains("\nECU 0x18DAF110: "), "{text}");
+    }
+
+    /// SIMULATED (a scripted CAN bus). The DID method sends 22 F1 90 to the one ECU, and a reply
+    /// that is not a VIN is refused with its bytes. The VIN reply itself is multi-frame, which
+    /// this scripted bus does not carry; the VIN check is tested through the ELM327 stream.
+    #[test]
+    fn read_vin_sends_the_did_request_and_refuses_a_reply_that_is_not_a_vin() {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let answer = [0x62, 0xF1, 0x90, 0x41, 0x42];
+        let transport = ScriptedBus::new(Rc::clone(&log), vec![(0x7E0, Ecu::new(0x7E8, &answer))]);
+
+        let result = read_vin(
+            admitted(transport),
+            &vin_args_j2534(true, CanIdWidth::Bits11),
+            target(0x7E0, 0x7E8),
+            FAST,
+            &mut Answer::new(false),
+            &mut Vec::<u8>::new(),
+        );
+
+        assert_eq!(
+            result.expect_err("not a VIN"),
+            Failure::Operation("the reply from ECU 0x7E8 is not a VIN: 41 42".to_owned())
+        );
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x00, 0x00, 0x07, 0xE0, 0x03, 0x22, 0xF1, 0x90]
+        );
+    }
+
+    /// SIMULATED (a scripted CAN bus). The mode 09 method sends 09 02 to the one ECU.
+    #[test]
+    fn read_vin_obd_sends_mode_09_to_the_one_ecu() {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let answer = [0x49, 0x02, 0x01, 0x41, 0x42];
+        let transport = ScriptedBus::new(Rc::clone(&log), vec![(0x7E0, Ecu::new(0x7E8, &answer))]);
+
+        let result = read_vin_obd(
+            admitted(transport),
+            &vin_args_j2534(true, CanIdWidth::Bits11),
+            target(0x7E0, 0x7E8),
+            FAST,
+            &mut Answer::new(false),
+            &mut Vec::<u8>::new(),
+        );
+
+        assert!(matches!(result, Err(Failure::Operation(_))), "{result:?}");
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x00, 0x00, 0x07, 0xE0, 0x02, 0x09, 0x02, 0x00]
+        );
+    }
+
+    /// SIMULATED (a scripted CAN bus). The functional method sends 09 02 to 0x7DF once and prints
+    /// one line per ECU that answered, here the line of an ECU whose reply is not a VIN.
+    #[test]
+    fn read_vin_functional_sends_one_request_to_7df_and_prints_a_line_per_ecu() {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let answer = [0x49, 0x02, 0x01, 0x41, 0x42];
+        let transport = ScriptedBus::new(Rc::clone(&log), vec![(0x7DF, Ecu::new(0x7E8, &answer))]);
+        let mut out: Vec<u8> = Vec::new();
+
+        let results = read_vin_functional(
+            admitted(transport),
+            &vin_args_j2534(true, CanIdWidth::Bits11),
+            FAST,
+            &mut Answer::new(false),
+            &mut out,
+        )
+        .expect("read");
+
+        assert_eq!(results.len(), 1);
+        assert!(results[0].vin.is_err());
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x00, 0x00, 0x07, 0xDF, 0x02, 0x09, 0x02, 0x00]
+        );
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(
+            text.contains("every ECU that answers, request 0x7DF"),
+            "{text}"
+        );
+        assert!(text.contains("\nECU 0x7E8: "), "{text}");
+    }
+
+    /// SIMULATED. An execute-only VIN read sends nothing when the transport is not identified:
+    /// `admit` refuses the unidentified driver, so no execute function gets a transport, and a
+    /// transport that no longer declares the bus is refused by the run's own pre-flight check
+    /// before it connects, for every method.
+    #[test]
+    fn execute_read_vin_sends_nothing_when_the_transport_is_not_identified() {
+        for identification in unidentified() {
+            let log = Rc::new(RefCell::new(Log::default()));
+            let transport = ScriptedBus::new(Rc::clone(&log), Vec::new());
+
+            let refused = IdentifiedTransport::admit(transport, &identification);
+
+            assert_refused_for(&refused.err().expect("unidentified"), &identification);
+            assert!(log.borrow().connects.is_empty());
+            assert!(sent_frames(&log).is_empty());
+        }
+        let args = vin_args_j2534(false, CanIdWidth::Bits11);
+        let ecu = target(0x7E0, 0x7E8);
+        for method in 0..3 {
+            let log = Rc::new(RefCell::new(Log::default()));
+            let mut no_bus = ScriptedBus::new(Rc::clone(&log), Vec::new());
+            no_bus.capabilities = Capabilities {
+                buses: Vec::new(),
+                pin_control: false,
+                programming_voltage: false,
+            };
+            let transport = admitted(no_bus);
+
+            let result = match method {
+                0 => execute_read_vin(transport, &args, ecu, FAST).map(drop),
+                1 => execute_read_vin_obd(transport, &args, ecu, FAST).map(drop),
+                _ => execute_read_vin_functional(transport, &args, FAST).map(drop),
+            };
+
+            assert!(matches!(result, Err(Failure::Unsupported(_))), "{result:?}");
+            assert!(log.borrow().connects.is_empty(), "method {method}");
+            assert!(sent_frames(&log).is_empty(), "method {method}");
+        }
+    }
+
+    /// SIMULATED (a scripted CAN bus). The execute-only reads connect once, ask nothing, print
+    /// nothing and send exactly the request of their method: 22 F1 90 to the one ECU, 09 02 to
+    /// the one ECU, and 09 02 to 0x7DF. The scripted bus carries no multi-frame VIN reply, so the
+    /// replies are refused as not a VIN; the VIN check itself is tested through the ELM327 stream.
+    #[test]
+    fn execute_read_vin_sends_exactly_the_request_of_each_method() {
+        let args = vin_args_j2534(false, CanIdWidth::Bits11);
+        let ecu = target(0x7E0, 0x7E8);
+        let did_reply = [0x62, 0xF1, 0x90, 0x41, 0x42];
+        let obd_reply = [0x49, 0x02, 0x01, 0x41, 0x42];
+
+        let log = Rc::new(RefCell::new(Log::default()));
+        let bus = ScriptedBus::new(Rc::clone(&log), vec![(0x7E0, Ecu::new(0x7E8, &did_reply))]);
+        let result = execute_read_vin(admitted(bus), &args, ecu, FAST);
+        assert_eq!(
+            result.expect_err("not a VIN"),
+            Failure::Operation("the reply from ECU 0x7E8 is not a VIN: 41 42".to_owned())
+        );
+        assert_eq!(log.borrow().connects.len(), 1);
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x00, 0x00, 0x07, 0xE0, 0x03, 0x22, 0xF1, 0x90]
+        );
+
+        let log = Rc::new(RefCell::new(Log::default()));
+        let bus = ScriptedBus::new(Rc::clone(&log), vec![(0x7E0, Ecu::new(0x7E8, &obd_reply))]);
+        let result = execute_read_vin_obd(admitted(bus), &args, ecu, FAST);
+        assert!(matches!(result, Err(Failure::Operation(_))), "{result:?}");
+        assert_eq!(log.borrow().connects.len(), 1);
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x00, 0x00, 0x07, 0xE0, 0x02, 0x09, 0x02, 0x00]
+        );
+
+        let log = Rc::new(RefCell::new(Log::default()));
+        let bus = ScriptedBus::new(Rc::clone(&log), vec![(0x7DF, Ecu::new(0x7E8, &obd_reply))]);
+        let results = execute_read_vin_functional(admitted(bus), &args, FAST).expect("read");
+        assert_eq!(results.len(), 1);
+        assert_eq!(log.borrow().connects.len(), 1);
+        let sent = sent_frames(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            &sent[0][..8],
+            &[0x00, 0x00, 0x07, 0xDF, 0x02, 0x09, 0x02, 0x00]
+        );
     }
 }

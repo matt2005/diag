@@ -16,7 +16,7 @@
 
 use std::time::Duration;
 
-use opencardev_core::CoreError;
+use opencardev_core::{CoreError, vin_from_reply};
 use opencardev_link::MessageLink;
 
 use crate::exchange::{Classified, RESPONSE_PENDING, Timing, classify_reply, exchange};
@@ -269,29 +269,12 @@ pub fn read_dtc_by_status_mask(
         .collect())
 }
 
-/// The length of a VIN (ISO 3779).
-const VIN_LENGTH: usize = 17;
-
 /// Reads the VIN (DID 0xF190) and returns it as text. Trailing NUL padding is removed.
-/// The rest must be exactly 17 printable ASCII characters. Anything else is a protocol
-/// error, not a string with replacement characters or control characters.
+/// The rest must be a VIN as `vin_from_reply` defines it, or the result is a protocol
+/// error.
 pub fn read_vin(link: &mut dyn MessageLink, timing: Timing) -> Result<String, CoreError> {
     let data = read_data_by_identifier(link, timing, DID_VEHICLE_IDENTIFICATION_NUMBER)?;
-    let end = data
-        .iter()
-        .rposition(|&byte| byte != 0)
-        .map_or(0, |last| last + 1);
-    let vin = &data[..end];
-    // `is_ascii_graphic` excludes control characters, space and anything above 0x7E.
-    if vin.len() != VIN_LENGTH || !vin.iter().all(u8::is_ascii_graphic) {
-        return Err(CoreError::Protocol {
-            what: "VIN is not 17 printable ASCII characters",
-        });
-    }
-    // Every byte is ASCII, so the bytes are valid UTF-8.
-    String::from_utf8(vin.to_vec()).map_err(|_| CoreError::Protocol {
-        what: "VIN is not 17 printable ASCII characters",
-    })
+    vin_from_reply(&data)
 }
 
 /// Reads an identification data identifier and returns the part number it carries, as
@@ -598,7 +581,7 @@ mod tests {
         assert_eq!(
             read_vin(&mut link, Timing::default()),
             Err(CoreError::Protocol {
-                what: "VIN is not 17 printable ASCII characters",
+                what: "VIN is not 17 characters of ISO 3779",
             })
         );
     }

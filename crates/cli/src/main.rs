@@ -11,6 +11,7 @@ mod args;
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
+use opencardev_commands::request::VinRead;
 use opencardev_commands::{
     Confirm, DebugLog, Failure, adapters, monitor, open_elm327, open_elm327_stream_named,
     open_transport, ops, output_failure,
@@ -93,6 +94,36 @@ fn run(command: Command) -> Result<(), Failure> {
             let transport = open_transport(&args.driver)?;
             let mut confirm = StdinConfirm;
             ops::read_did(transport, &args, Timing::default(), &mut confirm, &mut out)?;
+        }
+        Command::Elm327ReadDid(args) => {
+            // An ID that does not fit in 11 bits is refused before the port is opened.
+            ops::check_elm327_ids(Some(args.target))?;
+            let (stream, adapter) = open_elm327_stream_named(&args.port)?;
+            let mut confirm = StdinConfirm;
+            ops::read_did_elm327(stream, &adapter, &args, &mut confirm, &mut out)?;
+        }
+        Command::ReadVin { args, read } => {
+            let transport = open_transport(&args.driver)?;
+            let mut confirm = StdinConfirm;
+            let timing = Timing::default();
+            match read {
+                VinRead::Did(target) => {
+                    ops::read_vin(transport, &args, target, timing, &mut confirm, &mut out)?;
+                }
+                VinRead::Obd(target) => {
+                    ops::read_vin_obd(transport, &args, target, timing, &mut confirm, &mut out)?;
+                }
+                VinRead::Functional => {
+                    ops::read_vin_functional(transport, &args, timing, &mut confirm, &mut out)?;
+                }
+            }
+        }
+        Command::Elm327ReadVin { args, read } => {
+            // An ID that does not fit in 11 bits is refused before the port is opened.
+            ops::check_elm327_ids(read.target())?;
+            let (stream, adapter) = open_elm327_stream_named(&args.port)?;
+            let mut confirm = StdinConfirm;
+            ops::read_vin_elm327(stream, &adapter, &args, read, &mut confirm, &mut out)?;
         }
         Command::Monitor(args) => {
             let (stream, adapter) = open_elm327_stream_named(&args.port)?;

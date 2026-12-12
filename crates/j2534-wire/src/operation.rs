@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The operation byte of a request frame, for the read-only RPC subset.
+//! The operation byte of a request frame, for the RPC subset this crate sends.
 //!
 //! The firmware does not keep a table. `j2534_core_request(op, ...)` in
 //! `opendiag-firmware/main/j2534.c` decodes the payload as a `Request` and
@@ -18,6 +18,10 @@
 //! | 4  | Disconnect | 5     | `Target`        | `status`                        |
 //! | 5  | Read       | 6     | `Read`          | `message`, `count`, `status`    |
 //! | 9  | StartFilter | 10   | `Filter`        | `id` (the filter id)            |
+//! | 12 | Version    | 13    | `Target`        | `text`                          |
+//! | 15 | Queue      | 16    | `Queue`         | `status`                        |
+//! | 18 | LogicalConnect | 19 | `LogicalConnect` | `id` (the channel id)         |
+//! | 19 | LogicalDisconnect | 20 | `Target`    | `status`                        |
 //!
 //! Open and Close are in the table because `Connect` is refused with
 //! `NOT_OPEN` until a device is open. Every response also carries `status`; a
@@ -27,20 +31,26 @@
 //! device (at most 30 s) and answered later; a quiet bus therefore answers with
 //! status `EMPTY` only after that wait.
 //!
+//! The last four rows are the ones a J2534 VIN read needs. `Ioctl` is not listed: the
+//! VIN read sets no channel parameter, so no `Ioctl` request can be built and a decoded
+//! one is refused. `Queue` is sent only for a message that passes `allow`. That is
+//! enforced where the request is encoded and decoded, not by this table.
+//! `Version` is read with the device id and answers in `text`.
+//!
 //! Not in the table, so `lookup` fails and no request for them can be built or
 //! decoded by this crate version: StartPeriodic (op 7), StopPeriodic (8),
-//! Voltage (11), Ioctl (14), Queue (15), LogicalConnect (18), FastInit (21),
-//! StartRepeat (22) and the rest. Those transmit on a bus, change a pin or the
-//! programming voltage, or write adapter configuration. Version, LastError,
-//! Select, StopFilter, the logical-channel calls and the repeat queries are
-//! left out only because this subset does not need them.
+//! Voltage (11), FastInit (21), StartRepeat (22) and the rest. Those transmit
+//! periodically or on a trigger, change a pin or the programming voltage, or
+//! write adapter configuration. LastError, Select, StopFilter and the repeat
+//! queries are left out only because this subset does not need them.
 //!
 //! "Read-only" here means that this crate never builds a request that queues a
-//! message. `Connect` still opens the bus controller on the adapter; whether
-//! that controller acknowledges frames on a real CAN bus was not examined, and
-//! no adapter was used.
+//! message other than a read request from the allow-list. `Connect` and
+//! `LogicalConnect` still open the bus controller on the adapter; whether that
+//! controller acknowledges frames on a real CAN bus was not examined, and no
+//! adapter was used.
 
-/// One RPC of the read-only subset.
+/// One RPC of the subset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rpc {
     Capabilities,
@@ -50,6 +60,10 @@ pub enum Rpc {
     Disconnect,
     Read,
     StartFilter,
+    Version,
+    Queue,
+    LogicalConnect,
+    LogicalDisconnect,
 }
 
 /// One row of [`TABLE`].
@@ -64,7 +78,7 @@ pub struct Entry {
     pub response: &'static str,
 }
 
-pub const TABLE: [Entry; 7] = [
+pub const TABLE: [Entry; 11] = [
     Entry {
         operation: 0,
         rpc: Rpc::Capabilities,
@@ -114,10 +128,39 @@ pub const TABLE: [Entry; 7] = [
         request: "Filter",
         response: "Response.id",
     },
+    Entry {
+        operation: 12,
+        rpc: Rpc::Version,
+        name: "version",
+        request: "Target",
+        response: "Response.text",
+    },
+    Entry {
+        operation: 15,
+        rpc: Rpc::Queue,
+        name: "queue",
+        request: "Queue",
+        response: "Response.status",
+    },
+    Entry {
+        operation: 18,
+        rpc: Rpc::LogicalConnect,
+        name: "logical_connect",
+        request: "LogicalConnect",
+        response: "Response.id",
+    },
+    Entry {
+        operation: 19,
+        rpc: Rpc::LogicalDisconnect,
+        name: "logical_disconnect",
+        request: "Target",
+        response: "Response.status",
+    },
 ];
 
 /// The table row for an operation byte, or `None` for anything not in the
-/// read-only subset, which includes every RPC that writes.
+/// subset, which includes every RPC that writes other than the allow-listed
+/// ones.
 pub fn lookup(operation: u8) -> Option<&'static Entry> {
     TABLE.iter().find(|entry| entry.operation == operation)
 }
@@ -197,6 +240,10 @@ mod tests {
             (Rpc::Disconnect, 5),
             (Rpc::Read, 6),
             (Rpc::StartFilter, 10),
+            (Rpc::Version, 13),
+            (Rpc::Queue, 16),
+            (Rpc::LogicalConnect, 19),
+            (Rpc::LogicalDisconnect, 20),
         ];
         for (rpc, field) in expected {
             assert_eq!(rpc.command_field(), field);
@@ -220,10 +267,11 @@ mod tests {
     }
 
     #[test]
-    fn write_rpcs_have_no_operation() {
-        // field number - 1 for StartPeriodic 8, StopPeriodic 9, Voltage 12,
-        // Ioctl 15, Queue 16, LogicalConnect 19, FastInit 22, StartRepeat 23.
-        for operation in [7u8, 8, 11, 14, 15, 18, 21, 22] {
+    fn unlisted_rpcs_have_no_operation() {
+        // field number - 1 for StartPeriodic 8, StopPeriodic 9, StopFilter 11,
+        // Voltage 12, LastError 14, Ioctl 15, Select 21, FastInit 22, StartRepeat 23,
+        // QueryRepeat 24 and StopRepeat 25.
+        for operation in [7u8, 8, 10, 11, 13, 14, 20, 21, 22, 23, 24] {
             assert_eq!(lookup(operation), None, "operation {operation}");
         }
     }
@@ -231,6 +279,6 @@ mod tests {
     #[test]
     fn only_the_subset_is_listed() {
         let listed: Vec<u8> = (0..=255u8).filter(|&op| lookup(op).is_some()).collect();
-        assert_eq!(listed, [0, 1, 2, 3, 4, 5, 9]);
+        assert_eq!(listed, [0, 1, 2, 3, 4, 5, 9, 12, 15, 18, 19]);
     }
 }

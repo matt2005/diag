@@ -22,7 +22,7 @@
 //! return `None` when the data is shorter than the formula needs. Formulas follow
 //! SAE J1979 Table A.
 
-use opencardev_core::CoreError;
+use opencardev_core::{CanIdWidth, CoreError, vin_from_reply};
 use opencardev_link::{FunctionalMessageLink, FunctionalReply, FunctionalResponder, MessageLink};
 
 use crate::exchange::{
@@ -45,8 +45,6 @@ const VEHICLE_INFO_SUPPORTED: u8 = 0x00;
 const VIN_PID: u8 = 0x02;
 const CALIBRATION_ID_PID: u8 = 0x04;
 
-/// A VIN is 17 characters (ISO 3779).
-const VIN_LEN: usize = 17;
 /// The most messages a VIN reply may span: 3 padding bytes plus 17 characters is 20
 /// bytes, 4 data bytes per message. VERIFY against SAE J1979 before relying on it.
 const VIN_MAX_MESSAGES: u8 = 5;
@@ -192,6 +190,36 @@ pub fn obd_responders() -> Vec<FunctionalResponder> {
         .collect()
 }
 
+/// The OBD-II functional request ID on 29-bit CAN. ISO 15765-4 builds it as 0x18DB, the target
+/// address 0x33 (functional) and the tester address 0xF1. The sibling `opendiag-cli`
+/// (`src/obd/addressing.rs`) uses the same `18DB33F1` functional header.
+pub const FUNCTIONAL_REQUEST_ID_29: u32 = 0x18DB_33F1;
+
+/// The functional request ID and the eight ECUs that may answer it, for the bus's ID width. The
+/// one place a functional read takes its addressing, so the plan and the request cannot disagree.
+///
+/// 11 bits: `FUNCTIONAL_REQUEST_ID` and `obd_responders`.
+///
+/// 29 bits: `FUNCTIONAL_REQUEST_ID_29` and the eight legislated OBD ECU addresses 0x10 to 0x17.
+/// The 29-bit form follows ISO 15765-4 with the tester at 0xF1 and the ECU at address `a`: ECU
+/// `a` answers on `0x18DAF100 | a` (ECU to tester) and takes its flow control on
+/// `0x18DA00F1 | (a << 8)` (tester to ECU). `opendiag-cli` uses the same `18DAF1xx` replies. This
+/// list is not verified against a captured reply; this repository holds no 29-bit capture.
+pub fn functional_addressing(id_width: CanIdWidth) -> (u32, Vec<FunctionalResponder>) {
+    match id_width {
+        CanIdWidth::Bits11 => (FUNCTIONAL_REQUEST_ID, obd_responders()),
+        CanIdWidth::Bits29 => (
+            FUNCTIONAL_REQUEST_ID_29,
+            (0x10..=0x17u32)
+                .map(|a| FunctionalResponder {
+                    response_id: 0x18DA_F100 | a,
+                    flow_control_id: 0x18DA_00F1 | (a << 8),
+                })
+                .collect(),
+        ),
+    }
+}
+
 /// What one ECU answered to a functional request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EcuReply {
@@ -199,6 +227,15 @@ pub struct EcuReply {
     pub id: u32,
     /// The data bytes after the echo, or why this ECU's reply was refused.
     pub data: Result<Vec<u8>, CoreError>,
+}
+
+/// What one ECU answered to a functional VIN request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcuVin {
+    /// The response ID the reply arrived on (0x7E8 to 0x7EF).
+    pub id: u32,
+    /// The VIN, or why this ECU's reply was refused.
+    pub vin: Result<String, CoreError>,
 }
 
 /// One PID's outcome on one ECU: its data bytes after the echo, or why that reply was refused.
@@ -434,10 +471,55 @@ pub fn o2_test_result(
 /// trailing NUL padding is dropped. The multi-message framing follows the task brief
 /// and is not verified against SAE J1979 or a captured reply.
 ///
-/// A count of 0 or above 5, a missing or out-of-sequence message, or a VIN that is not
-/// 17 printable ASCII characters is a Protocol error.
+/// A count of 0 or above 5, a missing or out-of-sequence message, or data that is
+/// not a VIN (`vin_from_reply`) is a Protocol error.
 pub fn vin(link: &mut dyn MessageLink, timing: Timing) -> Result<String, CoreError> {
     let data = query(link, timing, MODE_VEHICLE_INFO, &[VIN_PID], &[VIN_PID])?;
+    decode_vin(&data, || next_vin_message(link, timing))
+}
+
+/// The VIN from every ECU that answers, mode 09 PID 02 sent to the functional ID of `id_width`
+/// (`functional_addressing`).
+/// Each reply is checked as `functional_current_data` checks one, then decoded as `vin`
+/// decodes the first message. A functional request has no per-ECU follow-up, so a reply
+/// whose count is above 1 is a Protocol error for that ECU. A silent ECU has no entry.
+/// Only a failure of the call itself is `Err`.
+pub fn functional_vin(
+    link: &mut dyn FunctionalMessageLink,
+    timing: Timing,
+    id_width: CanIdWidth,
+) -> Result<Vec<EcuVin>, CoreError> {
+    let (request_id, responders) = functional_addressing(id_width);
+    let replies = link.request_functional(
+        request_id,
+        &request(MODE_VEHICLE_INFO, &[VIN_PID]),
+        &responders,
+        timing.p2,
+    )?;
+    Ok(replies
+        .into_iter()
+        .map(|FunctionalReply { id, payload }| EcuVin {
+            id,
+            vin: payload
+                .and_then(|reply| check_functional(&reply, MODE_VEHICLE_INFO, &[VIN_PID]))
+                .and_then(|data| {
+                    decode_vin(&data, || {
+                        Err(CoreError::Protocol {
+                            what: "OBD VIN reply has more than one message in a functional request",
+                        })
+                    })
+                }),
+        })
+        .collect())
+}
+
+/// Decodes the data after the `49 02` echo: the count byte, then the VIN. `next_message`
+/// returns the bytes after the echo of each message after the first, and is called only
+/// for a count above 1.
+fn decode_vin(
+    data: &[u8],
+    mut next_message: impl FnMut() -> Result<Vec<u8>, CoreError>,
+) -> Result<String, CoreError> {
     let Some((&count, first)) = data.split_first() else {
         return Err(CoreError::Protocol {
             what: "OBD VIN reply has no count byte",
@@ -450,7 +532,7 @@ pub fn vin(link: &mut dyn MessageLink, timing: Timing) -> Result<String, CoreErr
     }
     let mut joined = first.to_vec();
     for expected in 2..=count {
-        let reply = next_vin_message(link, timing)?;
+        let reply = next_message()?;
         let Some((&sequence, rest)) = reply.split_first() else {
             return Err(CoreError::Protocol {
                 what: "OBD VIN message has no sequence byte",
@@ -463,19 +545,9 @@ pub fn vin(link: &mut dyn MessageLink, timing: Timing) -> Result<String, CoreErr
         }
         joined.extend_from_slice(rest);
     }
+    // Leading NUL padding is dropped here; `vin_from_reply` drops the trailing padding.
     let start = joined.iter().position(|&b| b != 0).unwrap_or(joined.len());
-    let end = joined
-        .iter()
-        .rposition(|&b| b != 0)
-        .map_or(start, |last| last + 1);
-    let vin = &joined[start..end];
-    if vin.len() != VIN_LEN || !vin.iter().all(u8::is_ascii_graphic) {
-        return Err(CoreError::Protocol {
-            what: "OBD VIN is not 17 printable ASCII characters",
-        });
-    }
-    // Every byte is ASCII graphic, so one byte is one character.
-    Ok(vin.iter().map(|&byte| char::from(byte)).collect())
+    vin_from_reply(&joined[start..])
 }
 
 /// Receives the next mode 09 PID 02 message and returns the bytes after its echo. It
@@ -926,6 +998,106 @@ mod tests {
         assert_eq!(replies[1].data, Ok(vec![0x0B]));
     }
 
+    fn vin_reply(count: u8, text: &[u8]) -> Vec<u8> {
+        let mut reply = vec![0x49, 0x02, count];
+        reply.extend_from_slice(text);
+        reply
+    }
+
+    #[test]
+    fn functional_vin_sends_mode_09_pid_02_to_the_functional_id() {
+        let mut link = ScriptedFunctionalLink::new(vec![]);
+        let timing = Timing::default();
+        assert_eq!(
+            functional_vin(&mut link, timing, CanIdWidth::Bits11),
+            Ok(vec![])
+        );
+        assert_eq!(
+            link.calls,
+            vec![(0x7DF, vec![0x09, 0x02], obd_responders(), timing.p2)]
+        );
+    }
+
+    #[test]
+    fn functional_vin_reports_each_ecu_under_its_own_id() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            ecu(0x7E8, &vin_reply(1, b"1HGCM82633A004352")),
+            FunctionalReply {
+                id: 0x7E9,
+                payload: Err(CoreError::Timeout),
+            },
+            ecu(0x7EA, &[0x7F, 0x09, 0x12]),
+        ]);
+        assert_eq!(
+            functional_vin(&mut link, Timing::default(), CanIdWidth::Bits11),
+            Ok(vec![
+                EcuVin {
+                    id: 0x7E8,
+                    vin: Ok("1HGCM82633A004352".to_string()),
+                },
+                EcuVin {
+                    id: 0x7E9,
+                    vin: Err(CoreError::Timeout),
+                },
+                EcuVin {
+                    id: 0x7EA,
+                    vin: Err(CoreError::NegativeResponse {
+                        service: 0x09,
+                        code: 0x12,
+                    }),
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn functional_vin_silent_responder_is_absent() {
+        let mut link =
+            ScriptedFunctionalLink::new(vec![ecu(0x7EA, &vin_reply(1, b"1HGCM82633A004352"))]);
+        let replies =
+            functional_vin(&mut link, Timing::default(), CanIdWidth::Bits11).expect("call");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].id, 0x7EA);
+    }
+
+    #[test]
+    fn functional_vin_refuses_a_count_above_one_for_that_ecu_only() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            ecu(0x7E8, &[0x49, 0x02, 0x05, 0x00, 0x00, 0x00, b'1']),
+            ecu(0x7E9, &vin_reply(1, b"1HGCM82633A004352")),
+        ]);
+        let replies =
+            functional_vin(&mut link, Timing::default(), CanIdWidth::Bits11).expect("call");
+        assert_eq!(
+            replies[0].vin,
+            Err(CoreError::Protocol {
+                what: "OBD VIN reply has more than one message in a functional request",
+            })
+        );
+        assert_eq!(replies[1].vin, Ok("1HGCM82633A004352".to_string()));
+    }
+
+    #[test]
+    fn functional_vin_refuses_a_reply_that_is_not_a_vin() {
+        let mut link = ScriptedFunctionalLink::new(vec![
+            ecu(0x7E8, &vin_reply(1, b"1HGCM82633A00435")),
+            ecu(0x7E9, &[0x49, 0x03, 0x01]),
+        ]);
+        let replies =
+            functional_vin(&mut link, Timing::default(), CanIdWidth::Bits11).expect("call");
+        assert_eq!(
+            replies[0].vin,
+            Err(CoreError::Protocol {
+                what: "VIN is not 17 characters of ISO 3779",
+            })
+        );
+        assert_eq!(
+            replies[1].vin,
+            Err(CoreError::Protocol {
+                what: "OBD reply does not echo the request",
+            })
+        );
+    }
     #[test]
     fn obd_responders_are_the_eight_j1979_pairs() {
         let responders = obd_responders();
@@ -937,6 +1109,61 @@ mod tests {
         assert_eq!(responders[0].response_id, 0x7E8);
         assert_eq!(responders[7].response_id, 0x7EF);
         assert_eq!(responders[7].flow_control_id, 0x7E7);
+    }
+
+    #[test]
+    fn functional_addressing_11_bit_is_7df_and_the_eight_j1979_pairs() {
+        let (request_id, responders) = functional_addressing(CanIdWidth::Bits11);
+        assert_eq!(request_id, 0x7DF);
+        assert_eq!(responders, obd_responders());
+    }
+
+    #[test]
+    fn functional_addressing_29_bit_is_18db33f1_and_the_eight_iso_15765_4_pairs() {
+        let (request_id, responders) = functional_addressing(CanIdWidth::Bits29);
+        assert_eq!(request_id, 0x18DB_33F1);
+        assert_eq!(request_id, FUNCTIONAL_REQUEST_ID_29);
+        let pairs: Vec<(u32, u32)> = responders
+            .iter()
+            .map(|r| (r.response_id, r.flow_control_id))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (0x18DA_F110, 0x18DA_10F1),
+                (0x18DA_F111, 0x18DA_11F1),
+                (0x18DA_F112, 0x18DA_12F1),
+                (0x18DA_F113, 0x18DA_13F1),
+                (0x18DA_F114, 0x18DA_14F1),
+                (0x18DA_F115, 0x18DA_15F1),
+                (0x18DA_F116, 0x18DA_16F1),
+                (0x18DA_F117, 0x18DA_17F1),
+            ]
+        );
+    }
+
+    #[test]
+    fn functional_vin_29_bit_sends_mode_09_pid_02_to_18db33f1_and_reads_18daf110() {
+        let reply = vin_reply(1, b"1HGCM82633A004352");
+        assert_eq!(reply.len(), 20);
+        let mut link = ScriptedFunctionalLink::new(vec![ecu(0x18DA_F110, &reply)]);
+        let timing = Timing::default();
+        assert_eq!(
+            functional_vin(&mut link, timing, CanIdWidth::Bits29),
+            Ok(vec![EcuVin {
+                id: 0x18DA_F110,
+                vin: Ok("1HGCM82633A004352".to_string()),
+            }])
+        );
+        assert_eq!(
+            link.calls,
+            vec![(
+                0x18DB_33F1,
+                vec![0x09, 0x02],
+                functional_addressing(CanIdWidth::Bits29).1,
+                timing.p2
+            )]
+        );
     }
 
     fn assert_close(actual: Option<f64>, expected: f64) {
@@ -1143,7 +1370,7 @@ mod tests {
         assert_eq!(
             vin(&mut link, Timing::default()),
             Err(CoreError::Protocol {
-                what: "OBD VIN is not 17 printable ASCII characters",
+                what: "VIN is not 17 characters of ISO 3779",
             })
         );
     }

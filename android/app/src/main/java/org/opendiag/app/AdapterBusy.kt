@@ -36,6 +36,7 @@ object AdapterUse {
     const val SCAN = "Scan"
     const val ADAPTER_TEST = "Adapter test"
     const val READ_DID = "Read data identifier"
+    const val READ_VIN = "Read VIN"
     const val J2534_READ = "J2534 read"
     const val CAN_MONITOR = "CAN monitor"
     const val FIND_ECUS = "Find ECUs"

@@ -16,6 +16,7 @@ mod plan;
 mod requests;
 mod results;
 mod terminal;
+mod vin;
 
 pub use adapter::adapter_info_lines;
 pub use dtc::{
@@ -27,7 +28,7 @@ pub use input::{
     EcuIdPair, MAX_ECU_PAIRS, MAX_TIMEOUT_MS, ReadDidFields, parse_did, parse_ecu_pairs, parse_hex,
     parse_id, parse_read_did_fields, parse_timeout_ms,
 };
-pub use message::{AdapterLine, FailureMessage, Locale, Message};
+pub use message::{AdapterLine, FailureMessage, Locale, Message, VinOutcome, VinRequestKind};
 pub use pids::{
     EcuCard, PidFailureView, PidReading, PidValueView, decode_pid, decoded_pid_numbers,
     describe_current_data_read, ecu_cards, scan_card_lines, supported_pid_numbers,
@@ -37,8 +38,8 @@ pub use plan::{
     scan_action,
 };
 pub use requests::{
-    AUTO_SEARCH_NOTICE, EcuCheck, describe_ecu_check, describe_find_ecus, describe_j2534_read,
-    describe_read_did, describe_scan_summary, describe_tester_present,
+    AUTO_SEARCH_NOTICE, EcuCheck, PROTOCOL_PROBE_NOTICE, describe_ecu_check, describe_find_ecus,
+    describe_j2534_read, describe_read_did, describe_scan_summary, describe_tester_present,
     describe_tester_present_failure, describe_tester_present_malformed, ecu_id, ecu_pair_line,
     find_ecus_lines,
 };
@@ -49,4 +50,9 @@ pub use results::{
 pub use terminal::{
     NO_TERMINAL_REPLY, TERMINAL_NOTICE, describe_terminal_send, normalise_terminal_command,
     terminal_refusal, terminal_reply_lines,
+};
+pub use vin::{
+    VIN_DID, VinMethod, adapter_bus_line, checked_vin, describe_read_vin, describe_read_vin_j2534,
+    functional_ecu_line, functional_vin_flag_line, functional_vin_lines, read_vin_action,
+    read_vin_title, unknown_vin_method_line, vin_from_obd_reply,
 };

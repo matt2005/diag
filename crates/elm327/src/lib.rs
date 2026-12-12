@@ -31,6 +31,9 @@ pub const FUNCTIONAL_ID: u32 = 0x7DF;
 /// is built from this constant alone, so no caller can pick another service byte.
 const SERVICE_READ_DATA_BY_IDENTIFIER: u8 = 0x22;
 const SERVICE_TESTER_PRESENT: u8 = 0x3E;
+/// OBD mode 09 (request vehicle information) and its PID 02, the VIN.
+const SERVICE_OBD_VEHICLE_INFO: u8 = 0x09;
+const VIN_PID: u8 = 0x02;
 /// Mode 01 PID 00 (supported PIDs), the request `find_protocol` lets AUTO search with.
 const PROTOCOL_PROBE_REQUEST: &str = "0100";
 
@@ -545,20 +548,22 @@ impl<S: ByteStream> Elm327Link<S> {
     }
 
     /// Writes `request` and reads its reply, then, for a DID read, each later reply while
-    /// the last one was response-pending (`MAX_PENDING` caps them, as in `scan_did_reply`).
+    /// the last one was response-pending (`MAX_PENDING` caps them, as in `scan_service_reply`).
     fn collect_replies(
         &mut self,
         request: &str,
         spec: &ExchangeSpec<'_>,
     ) -> Result<Vec<Vec<String>>, CoreError> {
         let mut replies = vec![self.command(request)?];
-        if let (ReplyKind::ReadDid { did }, Some((_, response_id))) = (spec.reply, spec.target) {
+        if let (ReplyKind::Service { service, echo }, Some((_, response_id))) =
+            (spec.reply, spec.target)
+        {
             let mut pending = 0;
             loop {
                 let before = pending;
                 let last = replies.last().map_or(&[][..], Vec::as_slice);
                 let waiting = matches!(
-                    scan_did_reply(last, response_id, did, &mut pending),
+                    scan_service_reply(last, response_id, service, echo, &mut pending),
                     Ok(None)
                 ) && pending > before;
                 if !waiting {
@@ -621,15 +626,51 @@ impl<S: ByteStream> Elm327Link<S> {
         response_id: u32,
         did: u16,
     ) -> Result<Vec<u8>, CoreError> {
+        let echo = did.to_be_bytes();
+        self.read_service(
+            request_id,
+            response_id,
+            &read_did_request(did),
+            SERVICE_READ_DATA_BY_IDENTIFIER,
+            &echo,
+        )
+    }
+
+    /// Reads the VIN (OBD mode 09 PID 02) from the ECU at `request_id`, physically
+    /// addressed, and returns the data after the `49 02` echo. Read-only: only that one
+    /// request is sent. Setup, bus finding and the restore afterwards are those of
+    /// `read_data_by_identifier`, and so are the ID rules: the caller checks them
+    /// (`check_standard_ids`) before the link is set up.
+    pub fn read_vin_obd(
+        &mut self,
+        request_id: u32,
+        response_id: u32,
+    ) -> Result<Vec<u8>, CoreError> {
+        self.read_service(
+            request_id,
+            response_id,
+            &[SERVICE_OBD_VEHICLE_INFO, VIN_PID],
+            SERVICE_OBD_VEHICLE_INFO,
+            &[VIN_PID],
+        )
+    }
+
+    /// The one physical read behind every `Service` request: sends `request` to the ECU
+    /// and returns the data after `service + 0x40` and `echo`.
+    fn read_service(
+        &mut self,
+        request_id: u32,
+        response_id: u32,
+        request: &[u8],
+        service: u8,
+        echo: &[u8],
+    ) -> Result<Vec<u8>, CoreError> {
         // With ELM327 auto formatting on, the adapter adds the ISO-TP length byte, so
         // the wire carries 03 22 HH LL.
-        let request: String = read_did_request(did)
-            .iter()
-            .map(|b| format!("{b:02X}"))
-            .collect();
+        let request: String = request.iter().map(|b| format!("{b:02X}")).collect();
         let spec = ExchangeSpec {
             target: Some((request_id, response_id)),
-            reply: ReplyKind::ReadDid { did },
+            reply: ReplyKind::Service { service, echo },
             wait: self.reply_wait,
         };
         match self.exchange(&request, &spec)? {
@@ -741,13 +782,15 @@ struct ExchangeSpec<'a> {
 }
 
 /// How `exchange` reads a reply. Whether a negative response counts as an answer is
-/// part of the kind: for `Presence` it does (the ECU is there); for `ReadDid` it is
+/// part of the kind: for `Presence` it does (the ECU is there); for `Service` it is
 /// the error `NegativeResponse`; for `Functional` it stays in that ECU's payload.
 #[derive(Clone, Copy)]
 enum ReplyKind<'a> {
-    /// ReadDataByIdentifier: ISO-TP messages from the target's response ID, with
-    /// response-pending followed, and the data after the DID echo.
-    ReadDid { did: u16 },
+    /// A read of one service: ISO-TP messages from the target's response ID, with
+    /// response-pending followed, and the data after the echo. The positive reply is
+    /// `service + 0x40` then `echo`: the DID for ReadDataByIdentifier (0x22), the PID
+    /// for a physical mode 09 read.
+    Service { service: u8, echo: &'a [u8] },
     /// TesterPresent: the first decisive message from the target's response ID.
     Presence,
     /// A functional mode 01 request: one single-frame payload per listed responder.
@@ -781,10 +824,12 @@ impl ReplyKind<'_> {
         // A physical kind without a target has no response ID to match; nothing does.
         let response_id = response_id.unwrap_or(u32::MAX);
         match self {
-            Self::ReadDid { did } => {
+            Self::Service { service, echo } => {
                 let mut pending = 0;
                 for lines in replies {
-                    if let Some(data) = scan_did_reply(lines, response_id, did, &mut pending)? {
+                    if let Some(data) =
+                        scan_service_reply(lines, response_id, service, echo, &mut pending)?
+                    {
                         return Ok(Parsed::Data(data));
                     }
                 }
@@ -794,20 +839,20 @@ impl ReplyKind<'_> {
             Self::Presence => {
                 // Response-pending is not decisive: a later message may still answer.
                 let mut pending = false;
-                for line in data_lines(replies)? {
-                    let Ok((id, payload)) = parse_ecu_line(line) else {
-                        continue;
-                    };
-                    if id != response_id {
-                        continue;
+                // Lines that are not frames (`SEARCHING...`) are not replies.
+                let frames: Vec<String> = data_lines(replies)?
+                    .into_iter()
+                    .filter(|line| parse_frame_line(line).is_ok())
+                    .cloned()
+                    .collect();
+                let messages = match assemble_messages(&frames, response_id) {
+                    Ok(messages) => messages,
+                    Err(CoreError::Protocol { what }) => {
+                        return Ok(Parsed::Presence(TesterPresentReply::Malformed(what)));
                     }
-                    let message = match payload {
-                        Ok(message) => message,
-                        Err(CoreError::Protocol { what }) => {
-                            return Ok(Parsed::Presence(TesterPresentReply::Malformed(what)));
-                        }
-                        Err(other) => return Err(other),
-                    };
+                    Err(other) => return Err(other),
+                };
+                for message in messages {
                     match TesterPresentReply::from_message(&message) {
                         Some(TesterPresentReply::Refused(RESPONSE_PENDING)) => pending = true,
                         Some(reply) => return Ok(Parsed::Presence(reply)),
@@ -822,15 +867,23 @@ impl ReplyKind<'_> {
             }
             Self::Raw => Ok(Parsed::Lines(replies.iter().flatten().cloned().collect())),
             Self::Functional { responders } => {
-                let mut found: Vec<FunctionalReply> = Vec::new();
-                for line in data_lines(replies)? {
-                    let (id, payload) = parse_ecu_line(line)?;
-                    // Ignore other IDs and later frames of an ECU already answered.
-                    if responders.iter().any(|r| r.response_id == id)
-                        && !found.iter().any(|reply| reply.id == id)
-                    {
-                        found.push(FunctionalReply { id, payload });
+                let lines: Vec<String> = data_lines(replies)?.into_iter().cloned().collect();
+                // The responders that sent a frame, in the order they first did. Frames
+                // of other IDs are ignored; each ECU's frames assemble on their own.
+                let mut ids: Vec<u32> = Vec::new();
+                for line in &lines {
+                    let (id, _) = parse_frame_line(line)?;
+                    if responders.iter().any(|r| r.response_id == id) && !ids.contains(&id) {
+                        ids.push(id);
                     }
+                }
+                let mut found: Vec<FunctionalReply> = Vec::new();
+                for id in ids {
+                    // An ECU's first message is its answer; an ECU whose frames do not
+                    // assemble is reported with that failure.
+                    let payload = assemble_messages(&lines, id)
+                        .map(|messages| messages.into_iter().next().unwrap_or_default());
+                    found.push(FunctionalReply { id, payload });
                 }
                 Ok(Parsed::Replies(found))
             }
@@ -877,21 +930,20 @@ fn read_did_request(did: u16) -> [u8; 3] {
     [SERVICE_READ_DATA_BY_IDENTIFIER, high, low]
 }
 
-/// Walks the lines of one reply: assembles the ISO-TP messages from `response_id`
-/// (other IDs are ignored) and acts on the first decisive one. `Some` is the data after
-/// the DID echo; `None` means no decisive message, with `pending` raised for each
-/// response-pending seen.
-fn scan_did_reply(
-    lines: &[String],
-    response_id: u32,
-    did: u16,
-    pending: &mut u32,
-) -> Result<Option<Vec<u8>>, CoreError> {
+/// The ISO-TP messages `response_id` sent in the lines of one reply, in the order they
+/// completed; frames from other IDs are ignored, so interleaved replies from two ECUs
+/// assemble independently (call it once per ID). A single frame is one message; a first
+/// frame and its consecutive frames are one. A first frame that never completes, a
+/// consecutive frame without a first frame or out of sequence, and a frame type that is
+/// not a data frame are refused. An adapter error line fails the call; `NO DATA` and
+/// `BUS INIT` lines are skipped.
+fn assemble_messages(lines: &[String], response_id: u32) -> Result<Vec<Vec<u8>>, CoreError> {
     let short = || CoreError::Protocol {
         what: "ELM327 reply frame is shorter than its length",
     };
     // A first frame in progress: total length, bytes so far, next sequence number.
     let mut partial: Option<(usize, Vec<u8>, u8)> = None;
+    let mut messages = Vec::new();
     for line in lines {
         if line == "NO DATA" || is_bus_init(line) {
             continue;
@@ -952,29 +1004,46 @@ fn scan_did_reply(
                 });
             }
         };
-        let Some(message) = message else { continue };
+        if let Some(message) = message {
+            messages.push(message);
+        }
+    }
+    if partial.is_some() {
+        return Err(short());
+    }
+    Ok(messages)
+}
+
+/// Walks the lines of one reply: assembles the ISO-TP messages from `response_id`
+/// (other IDs are ignored) and acts on the first decisive one. `Some` is the data after
+/// the echo; `None` means no decisive message, with `pending` raised for each
+/// response-pending seen. The positive reply is `service + 0x40` then `echo` (the DID, or
+/// the PID of a mode 09 request); a negative response names `service`.
+fn scan_service_reply(
+    lines: &[String],
+    response_id: u32,
+    service: u8,
+    echo: &[u8],
+    pending: &mut u32,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    for message in assemble_messages(lines, response_id)? {
         match message.as_slice() {
-            [
-                NEGATIVE_RESPONSE,
-                SERVICE_READ_DATA_BY_IDENTIFIER,
-                RESPONSE_PENDING,
-                ..,
-            ] => {
+            [NEGATIVE_RESPONSE, named, RESPONSE_PENDING, ..] if *named == service => {
                 *pending += 1;
                 if *pending > MAX_PENDING {
                     return Err(CoreError::Timeout);
                 }
             }
-            [NEGATIVE_RESPONSE, SERVICE_READ_DATA_BY_IDENTIFIER, code, ..] => {
+            [NEGATIVE_RESPONSE, named, code, ..] if *named == service => {
                 return Err(CoreError::NegativeResponse {
-                    service: SERVICE_READ_DATA_BY_IDENTIFIER,
+                    service,
                     code: *code,
                 });
             }
             // A refusal of some other service is not an answer to this request.
             [NEGATIVE_RESPONSE, ..] => {}
-            [first, body @ ..] if *first == SERVICE_READ_DATA_BY_IDENTIFIER + 0x40 => {
-                return match body.strip_prefix(&did.to_be_bytes()) {
+            [first, body @ ..] if *first == service + 0x40 => {
+                return match body.strip_prefix(echo) {
                     Some(data) => Ok(Some(data.to_vec())),
                     None => Err(CoreError::Protocol {
                         what: "positive response echo differs from request",
@@ -987,9 +1056,6 @@ fn scan_did_reply(
                 });
             }
         }
-    }
-    if partial.is_some() {
-        return Err(short());
     }
     Ok(None)
 }
@@ -1172,24 +1238,6 @@ fn parse_frame_line(line: &str) -> Result<(u32, Vec<u8>), CoreError> {
         .map(|t| u8::from_str_radix(t, 16).map_err(|_| bad()))
         .collect::<Result<Vec<u8>, _>>()?;
     Ok((id, bytes))
-}
-
-/// The functional mode 01 form of `parse_frame_line`: only single frames are handled,
-/// so the payload is the data after the PCI byte.
-fn parse_ecu_line(line: &str) -> Result<(u32, Result<Vec<u8>, CoreError>), CoreError> {
-    let (id, bytes) = parse_frame_line(line)?;
-    let payload = match bytes.split_first() {
-        Some((pci, rest)) if pci >> 4 == 0 && rest.len() >= usize::from(pci & 0x0F) => {
-            Ok(rest[..usize::from(pci & 0x0F)].to_vec())
-        }
-        Some((pci, _)) if pci >> 4 == 0 => Err(CoreError::Protocol {
-            what: "ELM327 single frame is shorter than its length",
-        }),
-        _ => Err(CoreError::Protocol {
-            what: "ELM327 multi-frame replies are not supported",
-        }),
-    };
-    Ok((id, payload))
 }
 
 impl<S: ByteStream> FunctionalMessageLink for Elm327Link<S> {
@@ -2016,17 +2064,17 @@ mod tests {
     }
 
     #[test]
-    fn multi_frame_and_foreign_lines_are_handled() {
+    fn foreign_and_error_lines_are_handled() {
         assert!(matches!(
-            parse_ecu_line("7E8 10 14 49 02 01 31 47 31"),
-            Ok((0x7E8, Err(CoreError::Protocol { .. })))
+            assemble_messages(&["CAN ERROR".to_owned()], ECU_REPLY),
+            Err(CoreError::Adapter { .. })
         ));
-        assert!(parse_ecu_line("CAN ERROR").is_err());
         assert!(adapter_error("CAN ERROR").is_some());
         assert!(adapter_error("7E8 06 41 00").is_none());
+        // A single frame whose length byte exceeds the frame is refused.
         assert!(matches!(
-            parse_ecu_line("7E8 06 41 00"),
-            Ok((0x7E8, Err(CoreError::Protocol { .. })))
+            assemble_messages(&["7E8 06 41 00".to_owned()], ECU_REPLY),
+            Err(CoreError::Protocol { .. })
         ));
     }
 
@@ -2328,6 +2376,66 @@ mod tests {
         assert_eq!(read(&did_pipe(&reply)), Err(CoreError::Timeout));
     }
 
+    // Physical mode 09 PID 02 through the same reply kind. Synthetic frames, not captured.
+
+    fn vin_pipe(reply: &str) -> ScriptedStream {
+        ScriptedStream::with_chunks(
+            &format!("{BASE_SETUP}{PROBED}{ADDRESSING}0902\r{reply}\r>{RESTORED}"),
+            6,
+        )
+        .with_dpn("6")
+    }
+
+    fn read_vin(stream: &ScriptedStream) -> Result<Vec<u8>, CoreError> {
+        link(stream.clone()).read_vin_obd(ECU, ECU_REPLY)
+    }
+
+    #[test]
+    fn a_mode_09_positive_reply_returns_the_data_after_the_echo() {
+        let vin = b"SYNTHVIN000000001";
+        let mut message = vec![0x49, 0x02, 0x01];
+        message.extend_from_slice(vin);
+        let pipe = vin_pipe(&frames(ECU_REPLY, &message));
+        assert_eq!(read_vin(&pipe), Ok([&[0x01][..], vin].concat()));
+        // The adapter is put back as after a DID read.
+        let written = pipe.written.lock().unwrap();
+        assert_eq!(written.iter().filter(|w| *w == "0902\r").count(), 1);
+        assert_eq!(written[written.len() - 2..], RESTORE);
+    }
+
+    #[test]
+    fn a_mode_09_negative_response_names_service_09() {
+        let pipe = vin_pipe("7E8 03 7F 09 31 \r");
+        assert_eq!(
+            read_vin(&pipe),
+            Err(CoreError::NegativeResponse {
+                service: 0x09,
+                code: 0x31
+            })
+        );
+        // A refusal of the DID service is not an answer to a mode 09 request.
+        let other = vin_pipe(&format!(
+            "7E8 03 7F 22 31 \r{}",
+            frames(ECU_REPLY, &[0x49, 0x02, 0x01, 0x41])
+        ));
+        assert_eq!(read_vin(&other), Ok(vec![0x01, 0x41]));
+    }
+
+    #[test]
+    fn a_mode_09_response_pending_is_waited_for_then_the_reply_is_returned() {
+        let reply = format!(
+            "7E8 03 7F 09 78 \r{}",
+            frames(ECU_REPLY, &[0x49, 0x02, 0x01, 0x41])
+        );
+        assert_eq!(read_vin(&vin_pipe(&reply)), Ok(vec![0x01, 0x41]));
+    }
+
+    #[test]
+    fn a_wrong_mode_09_echo_is_a_protocol_error() {
+        let pipe = vin_pipe("7E8 04 49 03 01 41 \r");
+        assert!(matches!(read_vin(&pipe), Err(CoreError::Protocol { .. })));
+    }
+
     #[test]
     fn a_silent_adapter_times_out_and_a_no_data_reply_is_silence() {
         assert_eq!(
@@ -2370,7 +2478,7 @@ mod tests {
         ];
         let mut pending = 0;
         assert_eq!(
-            scan_did_reply(&lines, ECU_REPLY, 0xF190, &mut pending),
+            scan_service_reply(&lines, ECU_REPLY, 0x22, &[0xF1, 0x90], &mut pending),
             Ok(None)
         );
         assert_eq!(pending, 0);
@@ -2433,6 +2541,168 @@ mod tests {
                 description: "UNABLE TO CONNECT after 0100".to_owned(),
             })
         );
+    }
+
+    // The assembler. All frames are hand-built, not captured from a device.
+
+    fn lines(text: &str) -> Vec<String> {
+        text.split('\r')
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// A synthetic VIN, not a real vehicle's.
+    const VIN: &[u8; 17] = b"1HGCM82633A004352";
+
+    /// The mode 09 PID 02 reply message: service, PID, item count, then the VIN.
+    fn vin_message() -> Vec<u8> {
+        let mut message = vec![0x49, 0x02, 0x01];
+        message.extend_from_slice(VIN);
+        message
+    }
+
+    #[test]
+    fn a_single_frame_assembles_to_one_message() {
+        let text = frames(ECU_REPLY, &[0x41, 0x00, 0xBE]);
+        assert_eq!(
+            assemble_messages(&lines(&text), ECU_REPLY),
+            Ok(vec![vec![0x41, 0x00, 0xBE]])
+        );
+    }
+
+    #[test]
+    fn a_first_frame_and_consecutive_frames_assemble_to_one_message() {
+        let message = vin_message();
+        let text = frames(ECU_REPLY, &message);
+        assert!(text.starts_with("7E8 10 14 49 02 01"));
+        assert_eq!(
+            assemble_messages(&lines(&text), ECU_REPLY),
+            Ok(vec![message])
+        );
+    }
+
+    #[test]
+    fn interleaved_frames_from_two_responders_assemble_independently() {
+        let first: Vec<u8> = (0..20).collect();
+        let second: Vec<u8> = (100..120).collect();
+        let a = lines(&frames(0x7E8, &first));
+        let b = lines(&frames(0x7E9, &second));
+        let mixed: Vec<String> = a
+            .iter()
+            .zip(&b)
+            .flat_map(|(x, y)| [x.clone(), y.clone()])
+            .collect();
+        assert_eq!(mixed.len(), a.len() * 2);
+        assert_eq!(assemble_messages(&mixed, 0x7E8), Ok(vec![first]));
+        assert_eq!(assemble_messages(&mixed, 0x7E9), Ok(vec![second]));
+        assert_eq!(assemble_messages(&mixed, 0x7EA), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_missing_consecutive_frame_is_refused() {
+        // 20 bytes need a first frame and two consecutive frames; the second is dropped.
+        let mut all = lines(&frames(ECU_REPLY, &vin_message()));
+        all.pop();
+        assert_eq!(
+            assemble_messages(&all, ECU_REPLY),
+            Err(CoreError::Protocol {
+                what: "ELM327 reply frame is shorter than its length"
+            })
+        );
+        // The first of the two consecutive frames dropped: the next is out of sequence.
+        let mut all = lines(&frames(ECU_REPLY, &vin_message()));
+        all.remove(1);
+        assert_eq!(
+            assemble_messages(&all, ECU_REPLY),
+            Err(CoreError::Protocol {
+                what: "ELM327 consecutive frame out of sequence"
+            })
+        );
+    }
+
+    #[test]
+    fn an_out_of_sequence_or_orphan_consecutive_frame_is_refused() {
+        let out_of_order = lines("7E8 10 14 49 02 01 31 48 47 \r7E8 22 43 4D 38 32 36 33 33 \r");
+        assert_eq!(
+            assemble_messages(&out_of_order, ECU_REPLY),
+            Err(CoreError::Protocol {
+                what: "ELM327 consecutive frame out of sequence"
+            })
+        );
+        let orphan = lines("7E8 21 43 4D 38 32 36 33 33 \r");
+        assert_eq!(
+            assemble_messages(&orphan, ECU_REPLY),
+            Err(CoreError::Protocol {
+                what: "ELM327 consecutive frame without a first frame"
+            })
+        );
+    }
+
+    #[test]
+    fn the_sequence_number_wraps_from_15_to_0() {
+        // 6 bytes in the first frame, then 7 per frame: 16 consecutive frames reach
+        // sequence 15, and the 17th is sequence 0.
+        let message: Vec<u8> = (0..6 + 7 * 16 + 3).map(|n| n as u8).collect();
+        let all = lines(&frames(ECU_REPLY, &message));
+        assert_eq!(all.len(), 1 + 17);
+        assert!(all[15].starts_with("7E8 2F "));
+        assert!(all[16].starts_with("7E8 20 "));
+        assert_eq!(assemble_messages(&all, ECU_REPLY), Ok(vec![message]));
+    }
+
+    #[test]
+    fn a_functional_request_returns_a_multi_frame_vin_reply() {
+        let responders = [FunctionalResponder {
+            response_id: ECU_REPLY,
+            flow_control_id: ECU,
+        }];
+        let text = format!("{SETUP}0902\r{}\r>", frames(ECU_REPLY, &vin_message()));
+        let replies = link(ScriptedStream::with_chunks(&text, 5).with_dpn("6"))
+            .request_functional(FUNCTIONAL_ID, &[0x09, 0x02], &responders, Duration::ZERO)
+            .unwrap();
+        assert_eq!(
+            replies,
+            vec![FunctionalReply {
+                id: ECU_REPLY,
+                payload: Ok(vin_message()),
+            }]
+        );
+        assert_eq!(&replies[0].payload.as_ref().unwrap()[3..], VIN);
+    }
+
+    #[test]
+    fn functional_replies_from_two_ecus_assemble_per_responder() {
+        let responders = [
+            FunctionalResponder {
+                response_id: 0x7E8,
+                flow_control_id: 0x7E0,
+            },
+            FunctionalResponder {
+                response_id: 0x7E9,
+                flow_control_id: 0x7E1,
+            },
+        ];
+        let a = lines(&frames(0x7E8, &vin_message()));
+        // The second ECU's reply is a malformed single frame: its failure is its own.
+        let text = format!(
+            "{SETUP}0902\r{}\r7E9 06 49 02 \r{}\r{}\r>",
+            a[0], a[1], a[2]
+        );
+        let replies = link(ScriptedStream::with_chunks(&text, 5).with_dpn("6"))
+            .request_functional(FUNCTIONAL_ID, &[0x09, 0x02], &responders, Duration::ZERO)
+            .unwrap();
+        assert_eq!(replies.len(), 2);
+        assert_eq!(
+            (replies[0].id, &replies[0].payload),
+            (0x7E8, &Ok(vin_message()))
+        );
+        assert_eq!(replies[1].id, 0x7E9);
+        assert!(matches!(
+            replies[1].payload,
+            Err(CoreError::Protocol { .. })
+        ));
     }
 
     #[test]

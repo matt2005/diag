@@ -6,11 +6,13 @@
 
 use std::collections::BTreeMap;
 
+use opencardev_commands::request::{Elm327ReadDidArgs, Elm327ReadVinArgs, ReadVinArgs, VinRead};
 use opencardev_commands::{
     BusArgs, DriverArgs, Elm327Args, Failure, MonitorArgs, MonitorForm, ReadDidArgs, ScanArgs,
-    Target,
+    Target, output_locale,
 };
 use opencardev_core::{CanIdWidth, CoreError};
+use opencardev_present::{VinMethod, functional_vin_flag_line, unknown_vin_method_line};
 
 pub const USAGE: &str = "\
 opencardev: vehicle diagnostics
@@ -25,7 +27,16 @@ Usage:
                       --ids <hex,...> (--rx-offset <hex> | --rx-ids <hex,...>) [--yes]
   opencardev read-did --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
                       --ecu <hex> (--rx-offset <hex> | --rx-ids <hex>) --did <hex> [--yes]
-  opencardev monitor  --transport elm327 [--port <name>] [--bitrate <bps>] [--seconds <n>]
+  opencardev read-did --transport elm327 [--port <name>] --ecu <hex> --rx-ids <hex> --did <hex>
+                      [--yes]
+  opencardev read-vin --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
+                      [--method <did|obd>] --ecu <hex> (--rx-offset <hex> | --rx-ids <hex>) [--yes]
+  opencardev read-vin --driver <path> --device <name> --bus <can11|can29> --bitrate <bps>
+                      --method functional [--yes]
+  opencardev read-vin --transport elm327 [--port <name>] [--method <did|obd>] --ecu <hex>
+                      --rx-ids <hex> [--yes]
+  opencardev read-vin --transport elm327 [--port <name>] --method functional [--yes]
+  opencardev monitor --transport elm327 [--port <name>] [--bitrate <bps>] [--seconds <n>]
                       [--frames <n>] [--out <file>] [--format <candump|csv>]
                       [--evidence <bench|vehicle>] [--yes]
   any command that opens an adapter also takes [--debug-log <dir> [--debug-port <name>]]
@@ -35,11 +46,20 @@ scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataB
 confirmation. --yes skips the question only. It never changes the target list.
 --rx-offset is added to each request ID to give that ECU's response ID.
 voltage reads battery voltage on pin 16 and sends nothing to an ECU.
+read-vin reads the vehicle identification number and sends nothing else. --method did (the
+default) sends ReadDataByIdentifier 0x22 F190 to the one --ecu. --method obd sends OBD mode 09
+PID 02 to the one --ecu. --method functional sends mode 09 PID 02 to 0x7DF and prints one line per
+ECU that answers, and a line saying so when the VINs differ, with every value shown; it takes no
+--ecu or reply ID, and with --driver on a 29-bit bus it sends to 0x18DB33F1 instead (ISO 15765-4;
+the 29-bit replies are not yet checked against a capture). It prints the plan and asks first, as
+read-did does. With --transport elm327 the reply ID is --rx-ids (there is no --rx-offset) and both
+IDs must fit in 11 bits. The VIN is printed once, as the result, and this program writes it
+nowhere else. A reply that is not a VIN is shown as its bytes in hex.
 --driver is the J2534 library to load: on Windows a DLL of this program's own bitness (the 32-bit
 build loads 32-bit drivers, the 64-bit build 64-bit ones), libopendiag.so on Linux.
 --device is the device name passed to PassThruOpen: the Name value that `adapters` lists, not
 the registry key. IDs are hex, with or without 0x.
-With --driver, voltage, scan and read-did first read the driver's version strings. Only the
+With --driver, voltage, scan, read-did and read-vin first read the driver's version strings. Only the
 OpenDIAG driver reporting OpenDIAG firmware at protobuf wire 4 and J2534 API 05.00 is
 identified. Any other driver is refused, with the reason and the strings it reported, before
 any bus connect or pin 16 read. This includes voltage.
@@ -47,8 +67,8 @@ The OpenDIAG driver finds its adapter (the COM port, or the device path on Linux
 opendiag.ini. To use another file, set OPENDIAG_DRIVER_CONFIG to its full path before running
 opencardev. opencardev neither reads nor sets OPENDIAG_DRIVER_CONFIG.
 adapters lists J2534 devices from the Windows registry and loads no driver.
---transport picks the adapter path: j2534 (the default) or elm327. scan and read-did take
-j2534 only.
+--transport picks the adapter path: j2534 (the default) or elm327. scan takes j2534
+only.
 With --transport elm327, adapters lists the serial ports with USB ID 1209:D1A6 (OpenDIAG)
 and their USB interface number, and opens no port. Interface 0 is the protocol port. Other
 interfaces are not the protocol port, and the firmware console is one of them.
@@ -91,6 +111,18 @@ pub enum Command {
     Elm327Voltage(Elm327Args),
     Scan(ScanArgs),
     ReadDid(ReadDidArgs),
+    /// `read-did --transport elm327`.
+    Elm327ReadDid(Elm327ReadDidArgs),
+    /// `read-vin` over J2534: the driver and bus, and which method asks which ECU.
+    ReadVin {
+        args: ReadVinArgs,
+        read: VinRead,
+    },
+    /// `read-vin --transport elm327`.
+    Elm327ReadVin {
+        args: Elm327ReadVinArgs,
+        read: VinRead,
+    },
     /// `monitor`: a listen-only CAN capture over the ELM327 serial port.
     Monitor(MonitorArgs),
 }
@@ -212,22 +244,87 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
                     "--rx-offset",
                     "--rx-ids",
                     "--did",
+                    "--transport",
+                    "--port",
                 ],
                 &["--yes"],
             )?;
-            let bus = bus_args(&options)?;
-            let request = hex(options.required("--ecu")?, "--ecu")?;
-            let mut targets = targets(&options, &[request], bus.id_width)?;
-            let target = targets.remove(0);
-            let did = opencardev_present::parse_did(options.required("--did")?, "--did")
-                .map_err(usage)?;
-            Ok(Command::ReadDid(ReadDidArgs {
-                driver: driver_args(&options)?,
-                bus,
-                target,
-                did,
-                yes: options.has("--yes"),
-            }))
+            let did = |options: &Options| {
+                opencardev_present::parse_did(options.required("--did")?, "--did").map_err(usage)
+            };
+            match transport_kind(&options)? {
+                TransportKind::J2534 => {
+                    refuse_flag(&options, "--port", "elm327")?;
+                    let bus = bus_args(&options)?;
+                    let target = ecu_target(&options, bus.id_width)?;
+                    let did = did(&options)?;
+                    Ok(Command::ReadDid(ReadDidArgs {
+                        driver: driver_args(&options)?,
+                        bus,
+                        target,
+                        did,
+                        yes: options.has("--yes"),
+                    }))
+                }
+                TransportKind::Elm327 => {
+                    refuse_j2534_flags(&options)?;
+                    let target = elm327_target(&options)?;
+                    Ok(Command::Elm327ReadDid(Elm327ReadDidArgs {
+                        port: elm327_args(&options),
+                        target,
+                        did: did(&options)?,
+                        yes: options.has("--yes"),
+                    }))
+                }
+            }
+        }
+        "read-vin" => {
+            let options = Options::parse(
+                rest,
+                &[
+                    "--driver",
+                    "--device",
+                    "--bus",
+                    "--bitrate",
+                    "--transport",
+                    "--port",
+                    "--method",
+                    "--ecu",
+                    "--rx-offset",
+                    "--rx-ids",
+                ],
+                &["--yes"],
+            )?;
+            let method = vin_method(&options)?;
+            let yes = options.has("--yes");
+            match transport_kind(&options)? {
+                TransportKind::J2534 => {
+                    refuse_flag(&options, "--port", "elm327")?;
+                    let bus = bus_args(&options)?;
+                    let read = vin_read(&options, method, |options| {
+                        ecu_target(options, bus.id_width)
+                    })?;
+                    Ok(Command::ReadVin {
+                        args: ReadVinArgs {
+                            driver: driver_args(&options)?,
+                            bus,
+                            yes,
+                        },
+                        read,
+                    })
+                }
+                TransportKind::Elm327 => {
+                    refuse_j2534_flags(&options)?;
+                    let read = vin_read(&options, method, elm327_target)?;
+                    Ok(Command::Elm327ReadVin {
+                        args: Elm327ReadVinArgs {
+                            port: elm327_args(&options),
+                            yes,
+                        },
+                        read,
+                    })
+                }
+            }
         }
         "monitor" => {
             let options = Options::parse(
@@ -307,6 +404,58 @@ fn refuse_flag(options: &Options, flag: &str, belongs_to: &str) -> Result<(), Fa
         )));
     }
     Ok(())
+}
+
+/// The flags that only the J2534 path has, refused on `--transport elm327`.
+fn refuse_j2534_flags(options: &Options) -> Result<(), Failure> {
+    for flag in ["--driver", "--device", "--bus", "--bitrate"] {
+        refuse_flag(options, flag, "j2534")?;
+    }
+    Ok(())
+}
+
+/// The one ECU of `--ecu` with its reply ID from `--rx-offset` or `--rx-ids`.
+fn ecu_target(options: &Options, id_width: CanIdWidth) -> Result<Target, Failure> {
+    let request = hex(options.required("--ecu")?, "--ecu")?;
+    Ok(targets(options, &[request], id_width)?.remove(0))
+}
+
+/// The one ECU over ELM327: the reply ID is `--rx-ids` (no offset), and both IDs are 11-bit.
+fn elm327_target(options: &Options) -> Result<Target, Failure> {
+    refuse_flag(options, "--rx-offset", "j2534")?;
+    options.required("--rx-ids")?;
+    ecu_target(options, CanIdWidth::Bits11)
+}
+
+/// `--method`, defaulting to `did`. An unknown value is refused, never guessed
+/// (`VinMethod::parse`).
+fn vin_method(options: &Options) -> Result<VinMethod, Failure> {
+    match options.value("--method") {
+        None => Ok(VinMethod::Did),
+        Some(tag) => VinMethod::parse(tag)
+            .ok_or_else(|| usage(unknown_vin_method_line(tag, output_locale()))),
+    }
+}
+
+/// The read a method asks for. `target` reads the ECU flags of the chosen transport. The
+/// functional method asks every ECU, so it refuses the flags that name one rather than ignore them.
+fn vin_read(
+    options: &Options,
+    method: VinMethod,
+    target: impl FnOnce(&Options) -> Result<Target, Failure>,
+) -> Result<VinRead, Failure> {
+    match method {
+        VinMethod::Did => Ok(VinRead::Did(target(options)?)),
+        VinMethod::Obd => Ok(VinRead::Obd(target(options)?)),
+        VinMethod::Functional => {
+            for flag in ["--ecu", "--rx-offset", "--rx-ids"] {
+                if options.value(flag).is_some() {
+                    return Err(usage(functional_vin_flag_line(flag, output_locale())));
+                }
+            }
+            Ok(VinRead::Functional)
+        }
+    }
 }
 
 fn elm327_args(options: &Options) -> Elm327Args {
@@ -877,10 +1026,11 @@ mod tests {
         );
     }
 
-    /// SIMULATED (parsing only). `scan` and `read-did` stay on J2534 in this slice (D5):
-    /// `--transport` and `--port` are unknown options for them.
+    /// SIMULATED (parsing only). `scan` stays on J2534 in this slice (D5): `--transport` and
+    /// `--port` are unknown options for it. `read-did` takes `--transport`, but `--port` still
+    /// belongs to ELM327 only.
     #[test]
-    fn scan_and_read_did_do_not_take_a_transport() {
+    fn scan_does_not_take_a_transport_and_read_did_keeps_port_for_elm327() {
         let scan = scan_line("--transport elm327");
         assert!(parse(&scan).expect_err("scan").is_usage());
         let read_did = words(&format!(
@@ -1013,6 +1163,234 @@ mod tests {
             let failure = parse(&words(line)).expect_err(line);
             assert!(failure.is_usage(), "{line}");
             assert!(failure.to_string().contains(wanted), "{line}: {failure}");
+        }
+    }
+
+    fn target(request_id: u32, response_id: u32) -> Target {
+        Target {
+            request_id,
+            response_id,
+        }
+    }
+
+    fn read_vin(line: &str) -> (ReadVinArgs, VinRead) {
+        match parse(&words(line)) {
+            Ok(Command::ReadVin { args, read }) => (args, read),
+            other => panic!("expected a J2534 read-vin, got {other:?}"),
+        }
+    }
+
+    fn elm327_read_vin(line: &str) -> (Elm327ReadVinArgs, VinRead) {
+        match parse(&words(line)) {
+            Ok(Command::Elm327ReadVin { args, read }) => (args, read),
+            other => panic!("expected an ELM327 read-vin, got {other:?}"),
+        }
+    }
+
+    /// SIMULATED (parsing only). Without `--method` the read is DID 0xF190, and `--yes` is read
+    /// on its own, apart from the ECU.
+    #[test]
+    fn read_vin_defaults_to_the_did_method() {
+        let (args, read) = read_vin(&format!("read-vin {DRIVER} {BUS} --ecu 7E0 --rx-offset 8"));
+        assert_eq!(read, VinRead::Did(target(0x7E0, 0x7E8)));
+        assert!(!args.yes);
+        assert_eq!(args.driver.device, "OpenDIAG");
+        let (with, read) = read_vin(&format!(
+            "read-vin {DRIVER} {BUS} --ecu 7E0 --rx-ids 7E8 --method did --yes"
+        ));
+        assert_eq!(read, VinRead::Did(target(0x7E0, 0x7E8)));
+        assert!(with.yes);
+    }
+
+    /// SIMULATED (parsing only). Every method parses on J2534.
+    #[test]
+    fn read_vin_parses_each_method_on_j2534() {
+        let (_, obd) = read_vin(&format!(
+            "read-vin {DRIVER} {BUS} --method obd --ecu 7E0 --rx-ids 7EA"
+        ));
+        assert_eq!(obd, VinRead::Obd(target(0x7E0, 0x7EA)));
+        let (args, functional) = read_vin(&format!(
+            "read-vin {DRIVER} {BUS} --method functional --yes"
+        ));
+        assert_eq!(functional, VinRead::Functional);
+        assert!(args.yes);
+    }
+
+    /// SIMULATED (parsing only). The functional method parses on a 29-bit J2534 bus, and the
+    /// usage no longer says it needs an 11-bit bus.
+    #[test]
+    fn read_vin_functional_parses_on_a_29_bit_bus() {
+        let (args, read) = read_vin(&format!(
+            "read-vin {DRIVER} --bus can29 --bitrate 500000 --method functional --yes"
+        ));
+        assert_eq!(read, VinRead::Functional);
+        assert_eq!(args.bus.id_width, CanIdWidth::Bits29);
+        let usage = USAGE.replace('\n', " ");
+        assert!(
+            usage.contains("on a 29-bit bus it sends to 0x18DB33F1"),
+            "{usage}"
+        );
+        assert!(!usage.contains("it needs an 11-bit bus"), "{usage}");
+    }
+
+    /// SIMULATED (parsing only). Every method parses over ELM327, with an optional port.
+    #[test]
+    fn read_vin_parses_each_method_on_elm327() {
+        let (args, read) = elm327_read_vin("read-vin --transport elm327 --ecu 7E0 --rx-ids 7E8");
+        assert_eq!(read, VinRead::Did(target(0x7E0, 0x7E8)));
+        assert_eq!(args.port, Elm327Args { port: None });
+        let (args, read) = elm327_read_vin(
+            "read-vin --transport elm327 --port COM5 --method obd --ecu 7E0 --rx-ids 7E8 --yes",
+        );
+        assert_eq!(read, VinRead::Obd(target(0x7E0, 0x7E8)));
+        assert_eq!(args.port.port.as_deref(), Some("COM5"));
+        assert!(args.yes);
+        let (_, read) = elm327_read_vin("read-vin --transport elm327 --method functional");
+        assert_eq!(read, VinRead::Functional);
+    }
+
+    /// SIMULATED (parsing only). A flag that does not fit the transport or the method is refused,
+    /// never ignored.
+    #[test]
+    fn read_vin_refuses_what_does_not_fit() {
+        for (line, wanted) in [
+            // --ecu, and any reply ID, with the functional method.
+            (
+                format!("read-vin {DRIVER} {BUS} --method functional --ecu 7E0"),
+                "--ecu",
+            ),
+            (
+                format!("read-vin {DRIVER} {BUS} --method functional --rx-offset 8"),
+                "--rx-offset",
+            ),
+            (
+                "read-vin --transport elm327 --method functional --ecu 7E0".to_owned(),
+                "--ecu",
+            ),
+            // --rx-offset over ELM327.
+            (
+                "read-vin --transport elm327 --ecu 7E0 --rx-offset 8".to_owned(),
+                "--rx-offset",
+            ),
+            (
+                "read-vin --transport elm327 --ecu 7E0".to_owned(),
+                "--rx-ids",
+            ),
+            // The ECU is required for did and obd.
+            (format!("read-vin {DRIVER} {BUS} --rx-offset 8"), "--ecu"),
+            (
+                format!("read-vin {DRIVER} {BUS} --method obd --rx-offset 8"),
+                "--ecu",
+            ),
+            (
+                "read-vin --transport elm327 --rx-ids 7E8".to_owned(),
+                "--ecu",
+            ),
+            // An unknown method, and the flags of the other transport.
+            (
+                format!("read-vin {DRIVER} {BUS} --method all --ecu 7E0 --rx-offset 8"),
+                "--method takes",
+            ),
+            (
+                format!("read-vin {DRIVER} {BUS} --ecu 7E0 --rx-offset 8 --port COM5"),
+                "--port",
+            ),
+            (
+                "read-vin --transport elm327 --driver x.dll --ecu 7E0 --rx-ids 7E8".to_owned(),
+                "--driver",
+            ),
+            (
+                "read-vin --transport elm327 --bus can11 --ecu 7E0 --rx-ids 7E8".to_owned(),
+                "--bus",
+            ),
+            // A 29-bit ID does not fit the ELM327 path.
+            (
+                "read-vin --transport elm327 --ecu 18DA10F1 --rx-ids 7E8".to_owned(),
+                "wider than its ID width",
+            ),
+            // The J2534 bus is still required.
+            (
+                "read-vin --driver x.dll --device d --method functional".to_owned(),
+                "--bus",
+            ),
+            (
+                "read-vin --transport elm327 --yes --yes --method functional".to_owned(),
+                "more than once",
+            ),
+        ] {
+            let failure = parse(&words(&line)).expect_err(&line);
+            assert!(failure.is_usage(), "{line}");
+            assert!(failure.to_string().contains(wanted), "{line}: {failure}");
+        }
+    }
+
+    /// SIMULATED (parsing only). `read-did` over ELM327 takes the port, one ECU with its reply ID
+    /// and the DID, and refuses the J2534 flags and `--rx-offset`.
+    #[test]
+    fn read_did_parses_the_elm327_form() {
+        let line =
+            "read-did --transport elm327 --port COM5 --ecu 7E0 --rx-ids 7E8 --did F190 --yes";
+        match parse(&words(line)).expect("read-did") {
+            Command::Elm327ReadDid(args) => {
+                assert_eq!(args.port.port.as_deref(), Some("COM5"));
+                assert_eq!(args.target, target(0x7E0, 0x7E8));
+                assert_eq!(args.did, 0xF190);
+                assert!(args.yes);
+            }
+            other => panic!("expected an ELM327 read-did, got {other:?}"),
+        }
+        for (line, wanted) in [
+            (
+                "read-did --transport elm327 --ecu 7E0 --rx-offset 8 --did F190",
+                "--rx-offset",
+            ),
+            (
+                "read-did --transport elm327 --driver x.dll --ecu 7E0 --rx-ids 7E8 --did F190",
+                "--driver",
+            ),
+            (
+                "read-did --transport elm327 --ecu 7E0 --rx-ids 7E8",
+                "--did",
+            ),
+            (
+                "read-did --transport elm327 --rx-ids 7E8 --did F190",
+                "--ecu",
+            ),
+            (
+                "read-did --transport elm327 --ecu 7E0 --did F190",
+                "--rx-ids",
+            ),
+        ] {
+            let failure = parse(&words(line)).expect_err(line);
+            assert!(failure.is_usage(), "{line}");
+            assert!(failure.to_string().contains(wanted), "{line}: {failure}");
+        }
+        // The J2534 form is the one it was.
+        assert!(matches!(
+            parse(&words(&format!(
+                "read-did {DRIVER} {BUS} --ecu 7E0 --rx-offset 8 --did F190"
+            ))),
+            Ok(Command::ReadDid(_))
+        ));
+    }
+
+    /// SIMULATED (text only). The usage lists read-vin on both transports with all three
+    /// methods, and read-did over ELM327.
+    #[test]
+    fn usage_documents_read_vin_and_the_elm327_read_did() {
+        for text in [
+            "opencardev read-did --transport elm327",
+            "opencardev read-vin --driver",
+            "opencardev read-vin --transport elm327 [--port <name>] [--method <did|obd>]",
+            "--method functional",
+            "--method did (the default)",
+            "--method obd",
+            "nowhere else",
+        ] {
+            assert!(
+                USAGE.replace('\n', " ").contains(text),
+                "USAGE lacks {text}"
+            );
         }
     }
 

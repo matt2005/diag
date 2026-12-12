@@ -5,20 +5,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use opencardev_commands::adapters::{self, Adapter, Elm327Port, PortRole, RegistryView};
 use opencardev_commands::request::{
-    BusArgs, DriverArgs, Elm327Args, MonitorArgs, ReadDidArgs, ScanArgs, Target,
+    BusArgs, DriverArgs, Elm327Args, MonitorArgs, ReadDidArgs, ReadVinArgs, ScanArgs, Target,
+    VinRead,
 };
 use opencardev_commands::{
     DebugLog, Failure, elm327_read_did, monitor, open_elm327, open_elm327_stream,
-    open_elm327_stream_named, open_transport, open_transport_identified, ops,
+    open_elm327_stream_named, open_transport, open_transport_identified, ops, output_locale,
 };
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
-    EcuIdPair, describe_current_data_read, describe_dtc_read, describe_find_ecus,
-    describe_read_did, describe_terminal_send, did_result_lines, did_title, dtc_result_title,
-    plan_lines,
+    EcuIdPair, Message, describe_current_data_read, describe_dtc_read, describe_find_ecus,
+    describe_read_did, describe_read_vin, describe_terminal_send, did_result_lines, did_title,
+    dtc_result_title, plan_lines, read_vin_title,
 };
 use opencardev_services::exchange::Timing;
-use opencardev_services::obd::DtcList;
+use opencardev_services::obd::{DtcList, EcuVin};
 use serde::Serialize;
 
 use crate::backend::TransportSpec;
@@ -146,12 +147,23 @@ pub struct ReadRequest {
     pub did: u16,
 }
 
+/// A VIN read as the backend holds it between its plan and its run: the adapter, the method and
+/// the ECU it names (none for the functional method), already validated. It holds no VIN: the VIN
+/// exists only in the reply of a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadVinRequest {
+    pub adapter: AdapterChoice,
+    pub read: VinRead,
+}
+
 /// One operation the user can confirm, as the backend holds it between its plan and its run: the
 /// adapter and everything the operation sends, already validated. The webview never supplies this
 /// at run time, only the plan id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     ReadDid(ReadRequest),
+    /// The VIN, by one of the three methods, over either transport.
+    ReadVin(ReadVinRequest),
     /// One DTC list from every ECU, over ELM327.
     ReadDtcs {
         port: Elm327Args,
@@ -186,6 +198,8 @@ impl Request {
     pub fn title(&self) -> String {
         match self {
             Self::ReadDid(request) => did_title(request.did, request.request_id),
+            // Never the VIN: the heading is also shown for a failed read.
+            Self::ReadVin(_) => read_vin_title(output_locale()),
             Self::ReadDtcs { list, .. } => dtc_result_title(*list),
             Self::ReadCurrentData { .. } => "Current data".to_owned(),
             Self::FindEcus { .. } => "Find ECUs".to_owned(),
@@ -220,6 +234,14 @@ fn j2534_args(driver: &DriverArgs, request: &ReadRequest) -> ReadDidArgs {
             response_id: request.response_id,
         },
         did: request.did,
+        yes: false,
+    }
+}
+
+fn j2534_vin_args(driver: &DriverArgs) -> ReadVinArgs {
+    ReadVinArgs {
+        driver: driver.clone(),
+        bus: BUS,
         yes: false,
     }
 }
@@ -356,6 +378,7 @@ impl Platform for RealPlatform {
     fn plan(&self, request: &Request) -> Result<Vec<String>, Failure> {
         match request {
             Request::ReadDid(request) => plan_read_did(request),
+            Request::ReadVin(request) => plan_read_vin(request),
             Request::ReadDtcs { list, .. } => Ok(vec![describe_dtc_read(*list)]),
             Request::ReadCurrentData { .. } => Ok(vec![describe_current_data_read()]),
             Request::FindEcus { candidates, .. } => {
@@ -387,6 +410,7 @@ impl Platform for RealPlatform {
     fn run(&self, request: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure> {
         match request {
             Request::ReadDid(request) => read_did(request).map(|data| did_result_lines(&data)),
+            Request::ReadVin(request) => read_vin(request).and_then(|reply| vin_lines(&reply)),
             Request::ReadDtcs { port, list } => {
                 ops::dtc_lines_on_stream(open_elm327_stream(port)?, *list)
             }
@@ -480,8 +504,100 @@ fn read_did(request: &ReadRequest) -> Result<Vec<u8>, Failure> {
     }
 }
 
+/// A VIN read's plan: over J2534 the driver is opened for the identity gate and the checks and
+/// closed again (`ops::plan_read_vin`); over ELM327 it is the shared dialog text and no adapter is
+/// touched. The IDs of a functional read are not used by the dialog.
+fn plan_read_vin(request: &ReadVinRequest) -> Result<Vec<String>, Failure> {
+    match &request.adapter {
+        AdapterChoice::J2534(driver) => {
+            let transport = open_transport(driver)?;
+            let args = j2534_vin_args(driver);
+            Ok(plan_lines(&ops::plan_read_vin(
+                &transport,
+                &args,
+                request.read,
+            )?))
+        }
+        AdapterChoice::Elm327(_) => {
+            let (request_id, response_id) = request
+                .read
+                .target()
+                .map_or((0, 0), |target| (target.request_id, target.response_id));
+            Ok(vec![describe_read_vin(
+                request.read.method(),
+                request_id,
+                response_id,
+                output_locale(),
+            )])
+        }
+    }
+}
+
+/// What a VIN read returned, before it is worded. It has no `Debug`, so the VIN cannot reach a
+/// log or a panic message by accident; `vin_lines` words it, once.
+enum VinReply {
+    One(Target, String),
+    Every(Vec<EcuVin>),
+}
+
+/// Reads the VIN by the planned method. Over J2534 the execute-only command opens the session, runs
+/// the pre-flight checks again and reads; the window showed the plan and asked before this runs. Over ELM327 the IDs are checked before the port is opened.
+fn read_vin(request: &ReadVinRequest) -> Result<VinReply, Failure> {
+    let read = request.read;
+    match &request.adapter {
+        AdapterChoice::J2534(driver) => {
+            let transport = open_transport(driver)?;
+            // The plan was confirmed in the window, so only the run is called: no question, no echo.
+            let args = j2534_vin_args(driver);
+            let timing = Timing::default();
+            match read {
+                VinRead::Did(target) => ops::execute_read_vin(transport, &args, target, timing)
+                    .map(|vin| VinReply::One(target, vin)),
+                VinRead::Obd(target) => ops::execute_read_vin_obd(transport, &args, target, timing)
+                    .map(|vin| VinReply::One(target, vin)),
+                VinRead::Functional => {
+                    ops::execute_read_vin_functional(transport, &args, timing).map(VinReply::Every)
+                }
+            }
+        }
+        AdapterChoice::Elm327(port) => {
+            ops::check_elm327_ids(read.target())?;
+            let stream = open_elm327_stream(port)?;
+            match read {
+                VinRead::Did(target) => {
+                    ops::read_vin_on_stream(stream, target.request_id, target.response_id)
+                        .map(|vin| VinReply::One(target, vin))
+                }
+                VinRead::Obd(target) => {
+                    ops::read_vin_obd_on_stream(stream, target.request_id, target.response_id)
+                        .map(|vin| VinReply::One(target, vin))
+                }
+                VinRead::Functional => ops::functional_vin_on_stream(stream).map(VinReply::Every),
+            }
+        }
+    }
+}
+
+/// The result lines of a VIN read: the one line of a single ECU, or the lines of the functional
+/// read (`ops::functional_vin_lines`). The only place the VIN is worded.
+fn vin_lines(reply: &VinReply) -> Result<Vec<String>, Failure> {
+    match reply {
+        VinReply::One(target, vin) => Ok(vec![
+            Message::VinRead {
+                request_id: target.request_id,
+                response_id: target.response_id,
+                vin,
+            }
+            .render(output_locale()),
+        ]),
+        VinReply::Every(results) => ops::functional_vin_lines(results),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use opencardev_present::VinMethod;
+
     use super::*;
 
     /// Planning an ELM327 read is text only: a port that does not exist is never opened, so the
@@ -504,6 +620,112 @@ mod tests {
             [describe_read_did(0x7E0, 0x7E8, 0xF190)],
             "the plan is the shared confirmation text"
         );
+    }
+
+    /// A synthetic VIN. Tests and docs never use a real one.
+    const VIN: &str = "1HGCM82633A004352";
+
+    const ECU: Target = Target {
+        request_id: 0x7E0,
+        response_id: 0x7E8,
+    };
+
+    fn vin_request(adapter: AdapterChoice, read: VinRead) -> Request {
+        Request::ReadVin(ReadVinRequest { adapter, read })
+    }
+
+    fn elm327_port() -> AdapterChoice {
+        AdapterChoice::Elm327(Elm327Args {
+            port: Some("NO-SUCH-PORT".to_owned()),
+        })
+    }
+
+    /// SIMULATED. Planning a VIN read over ELM327 is the shared dialog text for the method, for
+    /// each of the three, and opens no port, so nothing is sent before the user confirms.
+    #[test]
+    fn planning_an_elm327_vin_read_is_the_shared_dialog_and_opens_no_port() {
+        let locale = output_locale();
+        for (read, method) in [
+            (VinRead::Did(ECU), VinMethod::Did),
+            (VinRead::Obd(ECU), VinMethod::Obd),
+            (VinRead::Functional, VinMethod::Functional),
+        ] {
+            let lines = RealPlatform
+                .plan(&vin_request(elm327_port(), read))
+                .expect("plan");
+
+            let (request_id, response_id) = match read {
+                VinRead::Functional => (0, 0),
+                _ => (0x7E0, 0x7E8),
+            };
+            assert_eq!(
+                lines,
+                [describe_read_vin(method, request_id, response_id, locale)],
+                "{method:?}"
+            );
+        }
+        // The functional dialog names no ECU of the form's.
+        let functional = RealPlatform
+            .plan(&vin_request(elm327_port(), VinRead::Functional))
+            .expect("plan");
+        assert!(!functional[0].contains("0x7E0"), "{functional:?}");
+    }
+
+    /// SIMULATED. Planning over J2534 goes through the shared plan, which opens the driver for the
+    /// identity gate: a driver that cannot be loaded is a refusal, and no plan lines come back.
+    #[test]
+    fn planning_a_j2534_vin_read_needs_a_driver_that_loads() {
+        let driver = AdapterChoice::J2534(DriverArgs {
+            driver: "NO-SUCH-DRIVER.dll".to_owned(),
+            device: "OpenDIAG".to_owned(),
+        });
+        for read in [VinRead::Did(ECU), VinRead::Obd(ECU), VinRead::Functional] {
+            let result = RealPlatform.plan(&vin_request(driver.clone(), read));
+
+            assert!(
+                matches!(&result, Err(Failure::Operation(text)) if text.contains("cannot load driver")),
+                "{result:?}"
+            );
+        }
+    }
+
+    /// SIMULATED. The VIN is worded once, in the result: one line for one ECU, the shared lines
+    /// for the functional read, and a different VIN from a second ECU is said, not chosen.
+    #[test]
+    fn a_vin_is_worded_as_the_shared_result_lines() {
+        assert_eq!(
+            vin_lines(&VinReply::One(ECU, VIN.to_owned())).expect("lines"),
+            ["VIN read from ECU 0x7E0 (reply 0x7E8): 1HGCM82633A004352"]
+        );
+        let ecu = |id, vin: &str| EcuVin {
+            id,
+            vin: Ok(vin.to_owned()),
+        };
+        assert_eq!(
+            vin_lines(&VinReply::Every(vec![
+                ecu(0x7E8, VIN),
+                ecu(0x7E9, "1HGCM82633A004353")
+            ]))
+            .expect("lines"),
+            [
+                "ECU 0x7E8: VIN 1HGCM82633A004352",
+                "ECU 0x7E9: VIN 1HGCM82633A004353",
+                "2 ECUs returned different VINs; every value is shown, none is chosen",
+            ]
+        );
+        // No ECU answered the functional request: a failure, not an empty result.
+        assert!(vin_lines(&VinReply::Every(Vec::new())).is_err());
+    }
+
+    /// The heading and the held request carry no VIN, whatever the method.
+    #[test]
+    fn the_vin_request_and_its_title_hold_no_vin() {
+        for read in [VinRead::Did(ECU), VinRead::Obd(ECU), VinRead::Functional] {
+            let request = vin_request(elm327_port(), read);
+
+            assert_eq!(request.title(), "Read VIN");
+            assert!(!format!("{request:?}").contains(VIN));
+        }
     }
 
     fn adapter(view: RegistryView, version: &'static str, library: Option<&str>) -> Adapter {

@@ -18,6 +18,7 @@
 mod command;
 mod profile;
 mod reply;
+#[cfg(feature = "serial")]
 mod serial;
 mod transport;
 
@@ -28,6 +29,7 @@ pub use command::{BusRequest, Command, Header, MAX_REQUEST_BYTES};
 pub use opencardev_elm327::{AdapterInfo, ByteStream, parse_battery_volts};
 pub use profile::elm327_capabilities;
 pub use reply::NO_ECU_REPLY;
+#[cfg(feature = "serial")]
 pub use serial::{
     CONSOLE_INTERFACE, DEFAULT_SETTLE, Elm327Port, IdentifiedPort, OPENDIAG_USB_PID,
     OPENDIAG_USB_VID, PROTOCOL_INTERFACE, PortDescription, PortRole, PortSelection, SelectionKind,

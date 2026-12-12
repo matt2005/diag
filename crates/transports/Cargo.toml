@@ -13,23 +13,41 @@ opencardev-core = { path = "../core" }
 # FunctionalMessageLink trait the ELM327 transport implements.
 opencardev-elm327 = { path = "../elm327" }
 opencardev-link = { path = "../link" }
-libloading = "0.8"
+# The diagnostic services the VIN read (`vin_read`) calls. `services` does not depend on this crate.
+opencardev-services = { path = "../services" }
+# The loader of a J2534 driver library (`j2534::Library`). Desktop only, so it is optional:
+# the `driver` feature turns it on, and Android builds without it.
+libloading = { version = "0.8", optional = true }
+# The J2534 binary link of the OpenDIAG firmware, for `j2534::WireApi` (feature `wire`).
+opencardev-j2534-wire = { path = "../j2534-wire", optional = true }
 # The desktop serial backend of the ELM327 transport (Phase 9, D2). Caret minimum 4.10.1:
 # 4.9.0 is the first release that enumerates USB ports on Linux from sysfs without
 # libudev, 4.10.0 is yanked, and Cargo.lock holds the exact version. Default features
-# are off so libudev (and its system library) is never pulled in.
-serialport = { version = "4.10.1", default-features = false }
+# are off so libudev (and its system library) is never pulled in. Optional: the `serial`
+# feature turns it on, and Android builds without it.
+serialport = { version = "4.10.1", default-features = false, optional = true }
 
 [features]
-default = ["enumeration"]
+# The desktop and CLI set. `driver` and `serial` were always built before they had names, so
+# the default set is the same code as before. Android takes `default-features = false` and
+# `wire` only.
+default = ["enumeration", "driver", "serial"]
+# Loads a J2534 driver library (`j2534::Library`). Pulls in `libloading`.
+driver = ["dep:libloading"]
+# The ELM327 serial backend (`elm327::SerialStream` and the port selection). Pulls in `serialport`.
+serial = ["dep:serialport"]
 # Lists serial ports by USB VID, PID and interface number (`list_elm327_ports`). Needs
 # no system library: Windows reads the SetupAPI hardware ID, Linux reads sysfs.
-enumeration = ["serialport/usbportinfo-interface"]
+enumeration = ["serial", "serialport/usbportinfo-interface"]
+# The J2534 `Api` over the firmware's binary link (`j2534::WireApi`), for a host that has the
+# adapter's byte stream and no driver library (Android). Pulls in neither `libloading` nor
+# `serialport`.
+wire = ["dep:opencardev-j2534-wire"]
 # Runs the Phase 2 test against a real driver library and its loopback peer.
 # Needs OPENCARDEV_J2534_DRIVER; see tools/docker/driver-loopback.sh.
-driver-loopback = []
+driver-loopback = ["driver"]
 # Phase 3, read only, against a real adapter on Windows. Never run in CI.
-hardware-readonly = []
+hardware-readonly = ["driver"]
 
 [[test]]
 name = "driver_loopback"

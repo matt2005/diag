@@ -36,6 +36,7 @@ import uniffi.opencardev_ffi.EcuIdPair
 import uniffi.opencardev_ffi.MonitorEvidence
 import uniffi.opencardev_ffi.MonitorLogFormat
 import uniffi.opencardev_ffi.MonitorSettings
+import uniffi.opencardev_ffi.VinMethod
 import uniffi.opencardev_ffi.monitorLogExtension
 import uniffi.opencardev_ffi.adapterChipText
 import uniffi.opencardev_ffi.coreVersion
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private var scanState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
     private var adapterState by mutableStateOf<AdapterUiState>(AdapterUiState.Idle)
     private var readDidState by mutableStateOf<ReadDidUiState>(ReadDidUiState.Idle)
+    private var readVinState by mutableStateOf<ReadVinUiState>(ReadVinUiState.Idle)
     private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
     private var monitorState by mutableStateOf<MonitorUiState>(MonitorUiState.Idle)
     private var monitorSession: MonitorSession? = null
@@ -180,6 +182,11 @@ class MainActivity : ComponentActivity() {
             enabled = !busy.isBusy,
             onRead = ::runReadDid,
         )
+        ReadVinSection(
+            state = readVinState,
+            enabled = !busy.isBusy,
+            onRead = ::runReadVin,
+        )
         J2534Section(
             state = j2534State,
             enabled = !busy.isBusy,
@@ -237,6 +244,23 @@ class MainActivity : ComponentActivity() {
         work = { pipe -> readDid(pipe, requestId, responseId, did) },
     ) { result ->
         readDidState = result.getOrElse { ReadDidUiState.NotRun(usbReason(it)) }
+    }
+
+    /**
+     * READ-ONLY. Sends only service 0x22 (ReadDataByIdentifier, DID 0xF190) or OBD mode 09 PID 02,
+     * written by the Rust `elm327_read_vin` over the pipe after the same setup as a DID read, or,
+     * for [VinTransport.J2534], by the Rust `j2534_read_vin` through the adapter's J2534 mode after
+     * the identity check, and only after the user confirms in the dialog. No write, clear, session
+     * change, security access or routine path, and none may be added to this method. The VIN is
+     * shown in the result and is written nowhere else. Same bench-only rule as the scan.
+     */
+    private fun runReadVin(transport: VinTransport, method: VinMethod, requestId: Int, responseId: Int) = runOnAdapter(
+        what = AdapterUse.READ_VIN,
+        markRunning = { readVinState = ReadVinUiState.Running; true },
+        notRun = { readVinState = ReadVinUiState.NotRun(usbReason(it)) },
+        work = { pipe -> readVin(pipe, transport, method, requestId, responseId) },
+    ) { result ->
+        readVinState = result.getOrElse { ReadVinUiState.NotRun(usbReason(it)) }
     }
 
     /**

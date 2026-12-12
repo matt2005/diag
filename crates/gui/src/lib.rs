@@ -19,14 +19,14 @@ mod worker;
 
 pub use backend::{
     Backend, DebugLogInput, DtcChoice, FindEcusInput, Lines, MonitorInput, PlanView,
-    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, RunResult, ScanInput, TerminalCheck,
-    TerminalInput, TransportSpec,
+    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult, ScanInput,
+    TerminalCheck, TerminalInput, TransportSpec, VinMethodChoice,
 };
 pub use error::{ErrorKind, GuiError};
 pub use plans::{Clock, MAX_PENDING_PLANS, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 pub use platform::{
-    AdapterChoice, AdapterOption, DebugLogRun, Listing, Platform, ReadRequest, RealPlatform,
-    Request, StopFlag,
+    AdapterChoice, AdapterOption, DebugLogRun, Listing, Platform, ReadRequest, ReadVinRequest,
+    RealPlatform, Request, StopFlag,
 };
 pub use worker::Worker;
 
@@ -44,6 +44,7 @@ pub const COMMANDS: &[&str] = &[
     "adapter_info",
     "read_voltage",
     "plan_read_did",
+    "plan_read_vin",
     "plan_read_dtcs",
     "plan_current_data",
     "plan_find_ecus",
@@ -67,7 +68,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_list_is_exactly_the_seventeen_listed_commands() {
+    fn the_command_list_is_exactly_the_eighteen_listed_commands() {
         assert_eq!(
             COMMANDS,
             [
@@ -75,6 +76,7 @@ mod tests {
                 "adapter_info",
                 "read_voltage",
                 "plan_read_did",
+                "plan_read_vin",
                 "plan_read_dtcs",
                 "plan_current_data",
                 "plan_find_ecus",
@@ -94,6 +96,18 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), COMMANDS.len(), "a command is listed twice");
+    }
+
+    /// Read VIN is reachable only as a plan: the one way to run anything is `run_plan`, by the id
+    /// of a plan the user confirmed, so no command reads a VIN before the dialog.
+    #[test]
+    fn read_vin_is_a_plan_command_and_runs_only_through_run_plan() {
+        assert!(COMMANDS.contains(&"plan_read_vin"));
+        let runners: Vec<&&str> = COMMANDS
+            .iter()
+            .filter(|name| name.starts_with("run_") || name.starts_with("read_vin"))
+            .collect();
+        assert_eq!(runners, [&"run_plan"]);
     }
 
     /// The backend crate may call only the shared logic crates and serde. A new dependency, for

@@ -68,7 +68,7 @@ impl Default for LinkSettings {
 /// Refuses a frame the adapter flagged with an ISO 15765 padding error. The frame
 /// is never parsed or reassembled: its data cannot be trusted, and accepting it
 /// silently would pass a possibly corrupt diagnostic message to the services.
-fn refuse_padding_error(frame: &Frame) -> Result<(), CoreError> {
+pub(crate) fn refuse_padding_error(frame: &Frame) -> Result<(), CoreError> {
     if frame.padding_error {
         return Err(CoreError::Protocol {
             what: "ISO 15765 padding error reported by the adapter",
@@ -82,7 +82,7 @@ fn refuse_padding_error(frame: &Frame) -> Result<(), CoreError> {
 const OVERSIZED_MESSAGE: &str = "ISO-TP messages over 4294967295 bytes";
 
 /// Refuses empty messages and messages longer than the escaped 32-bit length can carry.
-fn check_send_length(length: usize) -> Result<(), CoreError> {
+pub(crate) fn check_send_length(length: usize) -> Result<(), CoreError> {
     if length == 0 {
         return Err(CoreError::InvalidArgument {
             what: "empty ISO-TP message",

@@ -15,6 +15,7 @@ use std::sync::Arc;
 use opencardev_core::{CoreError, TransportReason};
 use opencardev_ffi::{
     DtcKind, EcuDtcs, EcuReading, FfiError, MonitorEvidence, MonitorLogFormat, MonitorSettings,
+    VinMethod,
 };
 use opencardev_present::{EcuCheck, ErrorView};
 use opencardev_services::uds::TesterPresentReply;
@@ -201,6 +202,71 @@ pub fn elm327_read_did(
     // The IDs are checked before the setup commands, so a refused ID writes nothing at all.
     let mut link = elm327::pipe_link(pipe);
     Ok(link.initialise_and_read_did(request_id, response_id, did)?)
+}
+
+/// Reads the VIN over an ELM327 adapter behind `pipe` and returns the result lines, worded in
+/// `locale` (a BCP 47 tag). Read-only: `Did` sends ReadDataByIdentifier 0xF190 and `Obd` sends
+/// OBD mode 09 PID 02, each to the ECU that listens on `request_id` and answers on `response_id`;
+/// `Functional` sends mode 09 PID 02 to every ECU and returns one line per ECU that answered
+/// (the IDs are ignored). Only 11-bit CAN IDs are accepted; a larger one fails with
+/// `InvalidArgument` before anything is sent. A reply that is not a VIN is a result line with
+/// its bytes. The VIN is returned to the caller and written nowhere else. Blocks until the reply
+/// or a timeout, so call it from the worker thread.
+#[uniffi::export]
+pub fn elm327_read_vin(
+    pipe: Arc<dyn BytePipe>,
+    method: VinMethod,
+    request_id: u32,
+    response_id: u32,
+    locale: String,
+) -> Result<Vec<String>, ScanError> {
+    let mut link = elm327::pipe_link(pipe);
+    Ok(elm327::read_vin_lines(
+        &mut link,
+        method,
+        request_id,
+        response_id,
+        opencardev_present::Locale::from_tag(&locale),
+    )?)
+}
+
+/// Reads the VIN through the adapter's J2534 mode and returns the result lines, worded in
+/// `locale` (a BCP 47 tag). Unlike `j2534_read_messages` this transmits: `Did` sends
+/// ReadDataByIdentifier 0xF190 and `Obd` sends OBD mode 09 PID 02, each to the ECU that listens on
+/// `request_id` and answers on `response_id`, and nothing else goes to the bus. Only 11-bit CAN IDs
+/// are accepted for now; a larger one fails with `InvalidArgument` before anything is sent.
+/// `Functional` fails with `Unsupported` before anything is sent: the adapter's logical channel
+/// carries one reply ID, so it cannot collect the replies of every ECU.
+///
+/// The adapter is switched to J2534 mode, and only an OpenDIAG adapter at the pinned wire revision
+/// is used: any other fails with `Unsupported` after only `Open`, `Version` and `Close`. A DID reply
+/// that is not a VIN is a result line with its bytes; an OBD one fails with `Protocol`. The VIN is
+/// returned to the caller and written nowhere else. Only one J2534 call may run at a time (a second
+/// fails with an `Adapter` error, code 14). Blocks until the reply or a timeout, so call it from
+/// the worker thread.
+///
+/// The adapter stays in J2534 mode after this returns. The caller must close the byte pipe; the
+/// link then reverts to ELM327 (`opendiag-firmware/docs/manual.md`, "Switching modes").
+#[uniffi::export]
+pub fn j2534_read_vin(
+    pipe: Arc<dyn BytePipe>,
+    method: VinMethod,
+    request_id: u32,
+    response_id: u32,
+    locale: String,
+) -> Result<Vec<String>, ScanError> {
+    j2534::read_vin_lines(
+        pipe,
+        &j2534::SESSION_OPEN,
+        &j2534::VinRequest {
+            method,
+            request_id,
+            response_id,
+            id_width: opencardev_core::CanIdWidth::Bits11,
+        },
+        opencardev_present::Locale::from_tag(&locale),
+        &j2534::Timing::default(),
+    )
 }
 
 /// One ECU to look for: the ID it listens on and the ID it answers on.

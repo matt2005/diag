@@ -33,6 +33,14 @@ const STRINGS = {
   didReplyLabel: "Reply ID",
   didDidLabel: "DID",
   didReviewButton: "Review read",
+  // Read the VIN
+  vinHeading: "Read the VIN",
+  vinHint: "Reads the vehicle identification number and sends nothing else. Uses the adapter chosen above. The VIN is shown in the result only; this window does not log or save it.",
+  vinMethodLabel: "Method",
+  vinMethodDid: "DID F190, one ECU",
+  vinMethodObd: "OBD mode 09, one ECU",
+  vinMethodFunctional: "OBD mode 09, every ECU",
+  vinReviewButton: "Review VIN read",
   // Trouble codes
   dtcsHeading: "Trouble codes",
   dtcsHint: "Needs the ELM327 serial adapter. Reads only; codes are never cleared.",
@@ -273,6 +281,20 @@ $("plan-read").addEventListener("click", planning("plan_read_did", () => ({
     did: $("did").value,
   },
 })));
+$("plan-vin").addEventListener("click", planning("plan_read_vin", () => ({
+  input: {
+    transport: transport(),
+    method: $("vin-method").value,
+    request_id: $("vin-request-id").value,
+    response_id: $("vin-response-id").value,
+  },
+})));
+// The functional method asks every ECU, so it has no ECU fields to fill.
+function showVinMethod() {
+  $("vin-ecu-fields").hidden = $("vin-method").value === "functional";
+}
+$("vin-method").addEventListener("change", showVinMethod);
+showVinMethod();
 $("plan-dtcs").addEventListener("click", planning("plan_read_dtcs", () => ({
   input: { port: port(), list: $("dtc-list").value },
 })));

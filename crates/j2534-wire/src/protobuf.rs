@@ -19,13 +19,18 @@
 //! refused at encode time because nanopb would fail the whole request.
 //!
 //! Requests: [`Request`] covers only the RPCs in [`crate::operation::TABLE`]:
-//! `capabilities`, `open`, `close`, `connect`, `disconnect`, `read` and
-//! `start_filter` with a pass or block filter. Every other `Request` command
-//! writes to a bus, changes a pin or the programming voltage, or is simply
-//! unused by a read-only session (`Queue`, `Periodic`, `Repeat`, `Ioctl`,
-//! `FastInit`, `Voltage`, `LogicalConnect`, `Select` and the rest). No encoder
-//! exists for them, and [`Request::decode`] refuses their field numbers with
-//! `NotAllowed`, so this version cannot build or accept a transmit request.
+//! `capabilities`, `open`, `close`, `connect`, `disconnect`, `read`,
+//! `start_filter` with a pass or block filter, `version`, `logical_connect`,
+//! `logical_disconnect` and `queue`. There is no `ioctl`: the VIN read sets no
+//! channel parameter, so SET_CONFIG is not on the allow-list and every `ioctl`
+//! (field 15) is refused with `NotAllowed`, because a parameter such as the data
+//! rate, a J1962 pin or the programming voltage could change how the adapter
+//! drives the bus. `queue` only carries a message that passes [`crate::allow::check_transmit`],
+//! which is checked before the request is encoded and again when it is decoded
+//! (`Transmit`). Every other `Request` command writes to a bus, changes a pin or
+//! the programming voltage, or is simply unused (`Periodic`, `Repeat`,
+//! `FastInit`, `Voltage`, `Select` and the rest). No encoder exists for them,
+//! and [`Request::decode`] refuses their field numbers with `NotAllowed`.
 //!
 //! Responses: [`Response`] decodes status, id, count, message (a received
 //! [`Message`]), the frames of a batched read ([`RxFrame`]), text, data, channels,
@@ -33,10 +38,13 @@
 //! repeat_active. `Response.config` is skipped, because only `Ioctl` produces
 //! it.
 
+use crate::allow::{PROTOCOL_ISO15765, TransmitRefusal, check_transmit};
 use crate::operation::Rpc;
 
 /// `Connect.pins` capacity (`j2534.options`).
 pub const CONNECT_PINS_MAX: usize = 2;
+/// `LogicalConnect.local_address` and `remote_address` capacity (`j2534.options`).
+pub const LOGICAL_ADDRESS_MAX: usize = 5;
 /// `Filter.mask` and `Filter.pattern` capacity (`j2534.options`).
 pub const FILTER_BYTES_MAX: usize = 12;
 /// `Message.data` capacity (`j2534.options`).
@@ -56,9 +64,12 @@ pub enum ProtoError {
     WrongWireType,
     /// A `string` field that is not UTF-8.
     BadText,
-    /// A request command outside the read-only table, including every RPC that
-    /// writes.
+    /// A request command outside the table, including every RPC that writes, or
+    /// an `Ioctl` of any id, or a `LogicalConnect` that is not
+    /// ISO 15765.
     NotAllowed,
+    /// A `Queue` whose message fails the allow-list in [`crate::allow`].
+    Transmit(TransmitRefusal),
     /// The request has no command field.
     MissingCommand,
     /// The request has more than one command field.
@@ -238,6 +249,10 @@ const REQUEST_CONNECT: u32 = 4;
 const REQUEST_DISCONNECT: u32 = 5;
 const REQUEST_READ: u32 = 6;
 const REQUEST_START_FILTER: u32 = 10;
+const REQUEST_VERSION: u32 = 13;
+const REQUEST_QUEUE: u32 = 16;
+const REQUEST_LOGICAL_CONNECT: u32 = 19;
+const REQUEST_LOGICAL_DISCONNECT: u32 = 20;
 
 /// `Request { capabilities: Empty }`.
 pub fn encode_capabilities_request() -> Vec<u8> {
@@ -337,16 +352,54 @@ pub struct Filter {
     pub pattern: Vec<u8>,
 }
 
-/// A request of the read-only subset. There is no variant that transmits.
+/// `LogicalConnect` in `j2534.proto`: opens a logical channel over the physical
+/// channel `physical`. Only ISO 15765 (`protocol` 6) is accepted. Addresses are at
+/// most 5 bytes each.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogicalConnect {
+    pub physical: u32,
+    pub protocol: u32,
+    pub flags: u32,
+    pub local_flags: u32,
+    pub remote_flags: u32,
+    pub local_address: Vec<u8>,
+    pub remote_address: Vec<u8>,
+    pub legacy_channel: bool,
+}
+
+/// `Queue` in `j2534.proto`: transmits one message on `channel`. It can only be
+/// encoded or decoded when `message` passes [`check_transmit`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Queue {
+    pub channel: u32,
+    pub message: Message,
+}
+
+/// A request of the subset in [`crate::operation::TABLE`]. The only variant that
+/// transmits is `Queue`, and it is refused unless its message is on the
+/// allow-list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Capabilities,
     Open,
-    Close { id: u32 },
+    Close {
+        id: u32,
+    },
     Connect(Connect),
-    Disconnect { id: u32 },
+    Disconnect {
+        id: u32,
+    },
     Read(Read),
     StartFilter(Filter),
+    /// `version` takes the device id and answers in `Response::text`.
+    Version {
+        id: u32,
+    },
+    Queue(Queue),
+    LogicalConnect(LogicalConnect),
+    LogicalDisconnect {
+        id: u32,
+    },
 }
 
 impl Request {
@@ -359,6 +412,10 @@ impl Request {
             Request::Disconnect { .. } => Rpc::Disconnect,
             Request::Read(_) => Rpc::Read,
             Request::StartFilter(_) => Rpc::StartFilter,
+            Request::Version { .. } => Rpc::Version,
+            Request::Queue(_) => Rpc::Queue,
+            Request::LogicalConnect(_) => Rpc::LogicalConnect,
+            Request::LogicalDisconnect { .. } => Rpc::LogicalDisconnect,
         }
     }
 
@@ -407,14 +464,48 @@ impl Request {
                 put_bytes(&mut out, REQUEST_START_FILTER, &body);
                 Ok(out)
             }
+            Request::Version { id } => Ok(encode_target_request(REQUEST_VERSION, *id)),
+            Request::Queue(queue) => {
+                // The allow-list runs before a single byte is written.
+                check_queue(queue)?;
+                let mut body = Vec::new();
+                put_u32(&mut body, 1, queue.channel);
+                put_bytes(&mut body, 2, &encode_message(&queue.message));
+                let mut out = Vec::new();
+                put_bytes(&mut out, REQUEST_QUEUE, &body);
+                Ok(out)
+            }
+            Request::LogicalConnect(logical) => {
+                check_logical_connect(logical)?;
+                let mut body = Vec::new();
+                put_u32(&mut body, 1, logical.physical);
+                put_u32(&mut body, 2, logical.protocol);
+                put_u32(&mut body, 3, logical.flags);
+                put_u32(&mut body, 4, logical.local_flags);
+                put_u32(&mut body, 5, logical.remote_flags);
+                if !logical.local_address.is_empty() {
+                    put_bytes(&mut body, 6, &logical.local_address);
+                }
+                if !logical.remote_address.is_empty() {
+                    put_bytes(&mut body, 7, &logical.remote_address);
+                }
+                put_u32(&mut body, 8, u32::from(logical.legacy_channel));
+                let mut out = Vec::new();
+                put_bytes(&mut out, REQUEST_LOGICAL_CONNECT, &body);
+                Ok(out)
+            }
+            Request::LogicalDisconnect { id } => {
+                Ok(encode_target_request(REQUEST_LOGICAL_DISCONNECT, *id))
+            }
         }
     }
 
     /// Decodes a `Request` that arrived with `operation`. This is the
     /// device-side view, used by scripted peers in tests: it refuses a command
-    /// outside the table (`NotAllowed`, which includes every write RPC), a
-    /// payload with no command or more than one, and a command that is not
-    /// `operation + 1`, as the firmware's `which_command` check does.
+    /// outside the table (`NotAllowed`, which includes every write RPC), an
+    /// `Ioctl` of any id, a `Queue` that fails the allow-list
+    /// (`Transmit`), a payload with no command or more than one, and a command
+    /// that is not `operation + 1`, as the firmware's `which_command` check does.
     pub fn decode(operation: u8, buf: &[u8]) -> Result<Self, ProtoError> {
         let mut reader = Reader::new(buf);
         let mut found = None;
@@ -429,6 +520,10 @@ impl Request {
                     | REQUEST_DISCONNECT
                     | REQUEST_READ
                     | REQUEST_START_FILTER
+                    | REQUEST_VERSION
+                    | REQUEST_QUEUE
+                    | REQUEST_LOGICAL_CONNECT
+                    | REQUEST_LOGICAL_DISCONNECT
             ) {
                 return Err(ProtoError::NotAllowed);
             }
@@ -451,6 +546,14 @@ impl Request {
                 },
                 REQUEST_READ => Request::Read(decode_read(body)?),
                 REQUEST_START_FILTER => Request::StartFilter(decode_filter(body)?),
+                REQUEST_VERSION => Request::Version {
+                    id: decode_target(body)?,
+                },
+                REQUEST_QUEUE => Request::Queue(decode_queue(body)?),
+                REQUEST_LOGICAL_CONNECT => Request::LogicalConnect(decode_logical_connect(body)?),
+                REQUEST_LOGICAL_DISCONNECT => Request::LogicalDisconnect {
+                    id: decode_target(body)?,
+                },
                 _ => return Err(ProtoError::NotAllowed),
             };
             if found.replace(request).is_some() {
@@ -541,6 +644,69 @@ fn decode_filter(buf: &[u8]) -> Result<Filter, ProtoError> {
         mask,
         pattern,
     })
+}
+
+/// The allow-list for a `Queue`, shared by encode and decode so neither can skip it.
+fn check_queue(queue: &Queue) -> Result<(), ProtoError> {
+    check_transmit(&queue.message).map_err(ProtoError::Transmit)
+}
+
+fn check_logical_connect(logical: &LogicalConnect) -> Result<(), ProtoError> {
+    if logical.protocol != PROTOCOL_ISO15765 {
+        return Err(ProtoError::NotAllowed);
+    }
+    if logical.local_address.len() > LOGICAL_ADDRESS_MAX
+        || logical.remote_address.len() > LOGICAL_ADDRESS_MAX
+    {
+        return Err(ProtoError::TooLong);
+    }
+    Ok(())
+}
+
+fn encode_message(message: &Message) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_u32(&mut out, 1, message.protocol);
+    put_u32(&mut out, 2, message.handle);
+    put_u32(&mut out, 3, message.rx_status);
+    put_u32(&mut out, 4, message.tx_flags);
+    put_u32(&mut out, 5, message.timestamp_us);
+    put_u32(&mut out, 6, message.extra_data_index);
+    put_bytes(&mut out, 7, &message.data);
+    out
+}
+
+fn decode_queue(buf: &[u8]) -> Result<Queue, ProtoError> {
+    let mut out = Queue::default();
+    let mut reader = Reader::new(buf);
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => out.channel = as_u32(value)?,
+            2 => out.message = Message::decode(as_bytes(value)?)?,
+            _ => {}
+        }
+    }
+    check_queue(&out)?;
+    Ok(out)
+}
+
+fn decode_logical_connect(buf: &[u8]) -> Result<LogicalConnect, ProtoError> {
+    let mut out = LogicalConnect::default();
+    let mut reader = Reader::new(buf);
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => out.physical = as_u32(value)?,
+            2 => out.protocol = as_u32(value)?,
+            3 => out.flags = as_u32(value)?,
+            4 => out.local_flags = as_u32(value)?,
+            5 => out.remote_flags = as_u32(value)?,
+            6 => out.local_address = as_bytes(value)?.to_vec(),
+            7 => out.remote_address = as_bytes(value)?.to_vec(),
+            8 => out.legacy_channel = as_bool(value)?,
+            _ => {}
+        }
+    }
+    check_logical_connect(&out)?;
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -917,7 +1083,34 @@ mod tests {
                 mask: vec![0xFF, 0xFF, 0xFF, 0xFF],
                 pattern: vec![0, 0, 0x07, 0xE8],
             }),
+            Request::Version { id: 1 },
+            Request::Queue(vin_queue()),
+            Request::LogicalConnect(logical_connect()),
+            Request::LogicalDisconnect { id: 3 },
         ]
+    }
+
+    /// ReadDataByIdentifier F190 (the VIN DID) to 0x7E0, padded, on channel 3.
+    fn vin_queue() -> Queue {
+        Queue {
+            channel: 3,
+            message: Message {
+                protocol: PROTOCOL_ISO15765,
+                tx_flags: 0x40,
+                data: vec![0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90],
+                ..Message::default()
+            },
+        }
+    }
+
+    fn logical_connect() -> LogicalConnect {
+        LogicalConnect {
+            physical: 2,
+            protocol: PROTOCOL_ISO15765,
+            local_address: vec![0, 0, 0x07, 0xE0],
+            remote_address: vec![0, 0, 0x07, 0xE8],
+            ..LogicalConnect::default()
+        }
     }
 
     #[test]
@@ -981,10 +1174,12 @@ mod tests {
     }
 
     #[test]
-    fn write_commands_cannot_be_decoded() {
-        // Request fields: start_periodic 8, stop_periodic 9, voltage 12, ioctl
-        // 15, queue 16, logical_connect 19, fast_init 22, start_repeat 23.
-        for field in [8u32, 9, 12, 15, 16, 19, 22, 23] {
+    fn commands_outside_the_subset_cannot_be_decoded() {
+        // Request fields: start_periodic 8, stop_periodic 9, stop_filter 11,
+        // voltage 12, last_error 14, select 21, fast_init 22, start_repeat 23,
+        // query_repeat 24, stop_repeat 25. Ioctl 15, queue 16 and
+        // logical_connect 19 are in the subset now and have their own tests.
+        for field in [8u32, 9, 11, 12, 14, 21, 22, 23, 24, 25] {
             let mut bytes = Vec::new();
             put_bytes(&mut bytes, field, &[]);
             let operation = (field - 1) as u8;
@@ -1178,6 +1373,260 @@ mod tests {
                 0x22, 0x0C, 0x08, 0x01, 0x10, 0x06, 0x20, 0xA0, 0xC2, 0x1E, 0x32, 0x02, 0x06, 0x0E
             ]
         );
+    }
+
+    // ---- the VIN read requests --------------------------------------------------------
+
+    /// SIMULATED: the four added requests, with bytes written by hand from the field
+    /// numbers in `j2534.proto` (version 13, queue 16, logical_connect 19,
+    /// logical_disconnect 20).
+    #[test]
+    fn vin_read_requests_by_hand() {
+        assert_eq!(
+            Request::Version { id: 1 }.encode().unwrap(),
+            [0x6A, 0x02, 0x08, 0x01]
+        );
+        assert_eq!(
+            Request::LogicalDisconnect { id: 3 }.encode().unwrap(),
+            [0xA2, 0x01, 0x02, 0x08, 0x03]
+        );
+        // Queue { channel: 3, message: { protocol 6, tx_flags 0x40, data } }.
+        assert_eq!(
+            Request::Queue(vin_queue()).encode().unwrap(),
+            [
+                0x82, 0x01, 0x11, 0x08, 0x03, 0x12, 0x0D, 0x08, 0x06, 0x20, 0x40, 0x3A, 0x07, 0, 0,
+                0x07, 0xE0, 0x22, 0xF1, 0x90
+            ]
+        );
+        // LogicalConnect { physical 2, protocol 6, local 00 00 07 E0, remote 00 00 07 E8 }.
+        assert_eq!(
+            Request::LogicalConnect(logical_connect()).encode().unwrap(),
+            [
+                0x9A, 0x01, 0x10, 0x08, 0x02, 0x10, 0x06, 0x32, 0x04, 0, 0, 0x07, 0xE0, 0x3A, 0x04,
+                0, 0, 0x07, 0xE8
+            ]
+        );
+    }
+
+    /// SIMULATED: the operation byte of each is its field number minus one.
+    #[test]
+    fn vin_read_requests_use_the_proto_field_numbers() {
+        for (request, field) in [
+            (Request::Version { id: 1 }, 13),
+            (Request::Queue(vin_queue()), 16),
+            (Request::LogicalConnect(logical_connect()), 19),
+            (Request::LogicalDisconnect { id: 1 }, 20),
+        ] {
+            assert_eq!(u32::from(request.operation()) + 1, field);
+            let bytes = request.encode().unwrap();
+            let mut reader = Reader::new(&bytes);
+            let (found, _) = reader.next_field().unwrap().unwrap();
+            assert_eq!(found, field);
+        }
+    }
+
+    /// SIMULATED: the whole `Queue` allow-list is applied to encode, and a refused request
+    /// yields no bytes.
+    #[test]
+    fn queue_is_checked_before_encoding() {
+        let with = |edit: &dyn Fn(&mut Queue)| {
+            let mut queue = vin_queue();
+            edit(&mut queue);
+            Request::Queue(queue).encode()
+        };
+        let refused = |refusal| Err(ProtoError::Transmit(refusal));
+        assert!(with(&|_| {}).is_ok());
+        // A write service, a session service, security access and a clear.
+        for service in [0x2Eu8, 0x10, 0x27, 0x14, 0x11, 0x31, 0x34, 0x3E, 0x04] {
+            assert_eq!(
+                with(&|q| q.message.data[4] = service),
+                refused(TransmitRefusal::Service),
+                "service {service:#x}"
+            );
+        }
+        assert_eq!(
+            with(&|q| q.message.data.truncate(6)),
+            refused(TransmitRefusal::Length)
+        );
+        assert_eq!(
+            with(&|q| q.message.data.push(0)),
+            refused(TransmitRefusal::Length)
+        );
+        assert_eq!(
+            with(&|q| q.message.data[3] = 0xE8),
+            refused(TransmitRefusal::Id)
+        );
+        assert_eq!(
+            with(&|q| q.message.protocol = 5),
+            refused(TransmitRefusal::Protocol)
+        );
+        assert_eq!(
+            with(&|q| q.message.tx_flags = 0x80),
+            refused(TransmitRefusal::Flags)
+        );
+        // A DID read to the functional ID is refused, whatever its width flag.
+        assert_eq!(
+            with(&|q| q.message.data[3] = 0xDF),
+            refused(TransmitRefusal::ReadNotPhysical)
+        );
+        assert_eq!(
+            with(&|q| {
+                q.message.tx_flags |= 0x100;
+                q.message.data = vec![0x18, 0xDB, 0x33, 0xF1, 0x22, 0xF1, 0x90];
+            }),
+            refused(TransmitRefusal::ReadNotPhysical)
+        );
+        // OBD mode 09 PID 02 to the functional ID is accepted.
+        assert!(with(&|q| q.message.data = vec![0, 0, 0x07, 0xDF, 0x09, 0x02]).is_ok());
+    }
+
+    /// SIMULATED: the device-side decoder applies the same list, so a scripted peer never
+    /// accepts a request the host would not send.
+    #[test]
+    fn queue_decode_applies_the_allow_list() {
+        let queue_bytes = |message: &[u8]| {
+            let mut body = Vec::new();
+            put_u32(&mut body, 1, 3);
+            put_bytes(&mut body, 2, message);
+            let mut out = Vec::new();
+            put_bytes(&mut out, REQUEST_QUEUE, &body);
+            out
+        };
+        let message = |protocol: u32, data: &[u8]| {
+            let mut out = Vec::new();
+            put_u32(&mut out, 1, protocol);
+            put_bytes(&mut out, 7, data);
+            out
+        };
+        let good = queue_bytes(&message(6, &[0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90]));
+        assert!(matches!(Request::decode(15, &good), Ok(Request::Queue(_))));
+        let broadcast = queue_bytes(&message(6, &[0, 0, 0x07, 0xDF, 0x22, 0xF1, 0x90]));
+        assert_eq!(
+            Request::decode(15, &broadcast),
+            Err(ProtoError::Transmit(TransmitRefusal::ReadNotPhysical))
+        );
+        let mode_09 = queue_bytes(&message(6, &[0, 0, 0x07, 0xDF, 0x09, 0x02]));
+        assert!(matches!(
+            Request::decode(15, &mode_09),
+            Ok(Request::Queue(_))
+        ));
+        let write = queue_bytes(&message(6, &[0, 0, 0x07, 0xE0, 0x2E, 0xF1, 0x90]));
+        assert_eq!(
+            Request::decode(15, &write),
+            Err(ProtoError::Transmit(TransmitRefusal::Service))
+        );
+        let bad_id = queue_bytes(&message(6, &[0, 0, 0x07, 0xE8, 0x22, 0xF1, 0x90]));
+        assert_eq!(
+            Request::decode(15, &bad_id),
+            Err(ProtoError::Transmit(TransmitRefusal::Id))
+        );
+        // No message at all is a message with protocol 0.
+        let mut empty = Vec::new();
+        put_bytes(&mut empty, REQUEST_QUEUE, &[]);
+        assert_eq!(
+            Request::decode(15, &empty),
+            Err(ProtoError::Transmit(TransmitRefusal::Protocol))
+        );
+        // Good bytes under another operation byte are still a mismatch.
+        assert_eq!(Request::decode(14, &good), Err(ProtoError::CommandMismatch));
+    }
+
+    /// SIMULATED: no ioctl can be built, and every ioctl is refused on decode. SET_CONFIG
+    /// would let a client change the data rate, the J1962 pins or the programming voltage,
+    /// and the VIN read sets no parameter, so it is not on the allow-list.
+    #[test]
+    fn no_ioctl_is_allowed() {
+        // `Ioctl` is field 15 of `Request` in `j2534.proto`.
+        let ioctl = |id: u32, parameter: Option<(u32, u32)>| {
+            let mut body = Vec::new();
+            put_u32(&mut body, 1, 2);
+            put_u32(&mut body, 2, id);
+            if let Some((parameter, value)) = parameter {
+                let mut item = Vec::new();
+                put_u32(&mut item, 1, parameter);
+                put_u32(&mut item, 2, value);
+                put_bytes(&mut body, 3, &item);
+            }
+            let mut out = Vec::new();
+            put_bytes(&mut out, 15, &body);
+            out
+        };
+        // SET_CONFIG 2 with the parameters it could be misused with: DATA_RATE 1, the
+        // J1962 pin selection 0x0B to 0x0D, ECHO_PHYSICAL_CHANNEL_TX 0x31 and the
+        // programming voltage; then GET_CONFIG 1, READ_VBATT 3, FIVE_BAUD_INIT 4,
+        // FAST_INIT 5, CLEAR_TX_QUEUE 7, CLEAR_FILTERS 10, READ_PROG_VOLTAGE 14 and 0.
+        let requests = [
+            ioctl(2, None),
+            ioctl(2, Some((1, 500_000))),
+            ioctl(2, Some((0x0B, 1))),
+            ioctl(2, Some((0x31, 1))),
+            ioctl(2, Some((0x0C, 12_000))),
+            ioctl(1, None),
+            ioctl(3, None),
+            ioctl(4, None),
+            ioctl(5, None),
+            ioctl(7, None),
+            ioctl(10, None),
+            ioctl(14, None),
+            ioctl(0, None),
+            ioctl(0x8000_0001, None),
+        ];
+        for bytes in requests {
+            assert_eq!(
+                Request::decode(14, &bytes),
+                Err(ProtoError::NotAllowed),
+                "{bytes:02x?}"
+            );
+        }
+    }
+
+    /// SIMULATED: a logical channel is ISO 15765 only, with addresses of at most 5 bytes.
+    #[test]
+    fn logical_connect_is_iso15765_only() {
+        let with = |edit: &dyn Fn(&mut LogicalConnect)| {
+            let mut logical = logical_connect();
+            edit(&mut logical);
+            Request::LogicalConnect(logical).encode()
+        };
+        assert!(with(&|_| {}).is_ok());
+        for protocol in [0u32, 1, 2, 3, 4, 5, 7, 0x8000] {
+            assert_eq!(
+                with(&|l| l.protocol = protocol),
+                Err(ProtoError::NotAllowed)
+            );
+        }
+        assert!(with(&|l| l.local_address = vec![0; LOGICAL_ADDRESS_MAX]).is_ok());
+        assert_eq!(
+            with(&|l| l.remote_address = vec![0; LOGICAL_ADDRESS_MAX + 1]),
+            Err(ProtoError::TooLong)
+        );
+        // The device-side decoder refuses the same, and reads every field back.
+        let full = LogicalConnect {
+            physical: 2,
+            protocol: PROTOCOL_ISO15765,
+            flags: 0x100,
+            local_flags: 0x40,
+            remote_flags: 0x80,
+            local_address: vec![1, 2, 3, 4, 5],
+            remote_address: vec![6, 7],
+            legacy_channel: true,
+        };
+        let bytes = Request::LogicalConnect(full.clone()).encode().unwrap();
+        assert_eq!(
+            Request::decode(18, &bytes),
+            Ok(Request::LogicalConnect(full))
+        );
+        let mut body = Vec::new();
+        put_u32(&mut body, 2, 5);
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, REQUEST_LOGICAL_CONNECT, &body);
+        assert_eq!(Request::decode(18, &bytes), Err(ProtoError::NotAllowed));
+        let mut body = Vec::new();
+        put_u32(&mut body, 2, 6);
+        put_bytes(&mut body, 6, &[0; LOGICAL_ADDRESS_MAX + 1]);
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, REQUEST_LOGICAL_CONNECT, &body);
+        assert_eq!(Request::decode(18, &bytes), Err(ProtoError::TooLong));
     }
 
     // ---- revision 4: the batched read -------------------------------------------------

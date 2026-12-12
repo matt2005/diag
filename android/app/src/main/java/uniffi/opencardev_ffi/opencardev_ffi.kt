@@ -706,6 +706,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_describe_read_did(
     ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_read_vin(
+    ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_read_vin_j2534(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_describe_terminal_send(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_did_result_lines(
@@ -802,6 +806,10 @@ internal object UniffiLib {
     external fun uniffi_opencardev_ffi_fn_func_describe_monitor(`settings`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_read_did(`requestId`: Int,`responseId`: Int,`did`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_read_vin(`method`: RustBuffer.ByValue,`requestId`: Int,`responseId`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_read_vin_j2534(`method`: RustBuffer.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_terminal_send(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1018,6 +1026,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_read_did() and 0xFFFF) != 38710) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_read_vin() and 0xFFFF) != 36655) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_read_vin_j2534() and 0xFFFF) != 61775) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_terminal_send() and 0xFFFF) != 48629) {
@@ -2269,6 +2283,53 @@ public object FfiConverterTypeTransportReason: FfiConverterRustBuffer<TransportR
 
 
 
+/**
+ * How a VIN is asked for. The names are the ones the CLI takes for `--method`.
+ */
+
+enum class VinMethod {
+    
+    /**
+     * UDS ReadDataByIdentifier, DID 0xF190, to one ECU.
+     */
+    DID,
+    /**
+     * OBD mode 09 PID 02 to one ECU.
+     */
+    OBD,
+    /**
+     * OBD mode 09 PID 02 to 0x7DF: one VIN per responding ECU.
+     */
+    FUNCTIONAL;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeVinMethod: FfiConverterRustBuffer<VinMethod> {
+    override fun read(buf: ByteBuffer) = try {
+        VinMethod.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: VinMethod) = 4UL
+
+    override fun write(value: VinMethod, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress
@@ -2645,6 +2706,45 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
         FfiConverterUInt.lower(`requestId`),
         FfiConverterUInt.lower(`responseId`),
         FfiConverterUShort.lower(`did`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before a VIN is requested over ELM327, worded by
+         * `opencardev_present::describe_read_vin` (the DID method is `describe_read_did`'s own text).
+         * The IDs are ignored by the functional method, which names no ECU. The dialogs are English
+         * until the `present` request module moves into the catalogue, so no locale is passed.
+         */ fun `describeReadVin`(`method`: VinMethod, `requestId`: kotlin.UInt, `responseId`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_read_vin(
+    
+        
+        FfiConverterTypeVinMethod.lower(`method`),
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before a VIN is requested through the adapter's
+         * J2534 mode, worded by `opencardev_present::describe_read_vin_j2534` in `locale` (a BCP 47 tag).
+         * It says the request is transmitted on the bus. The IDs are ignored by the functional method,
+         * which names the 11-bit functional ID itself.
+         */ fun `describeReadVinJ2534`(`method`: VinMethod, `requestId`: kotlin.UInt, `responseId`: kotlin.UInt, `locale`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_read_vin_j2534(
+    
+        
+        FfiConverterTypeVinMethod.lower(`method`),
+        FfiConverterUInt.lower(`requestId`),
+        FfiConverterUInt.lower(`responseId`),
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }

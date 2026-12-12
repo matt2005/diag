@@ -135,8 +135,10 @@ fn header(buffer: &[u8]) -> Header {
 }
 
 /// Carries whole J2534 frames over the byte stream. A read that returns nothing is not an
-/// error while the deadline is open: a held `Read` answers late.
-pub(crate) struct StreamTransport<S> {
+/// error while the deadline is open: a held `Read` answers late. `send` and `receive` write
+/// to and read from the adapter's stream, so they put bytes on the adapter's link; use it
+/// only after the adapter is in J2534 mode (see [`identify_and_switch`]).
+pub struct StreamTransport<S> {
     stream: S,
     /// How long the next `receive` may wait.
     wait: Duration,
@@ -147,7 +149,8 @@ pub(crate) struct StreamTransport<S> {
 }
 
 impl<S: ByteStream> StreamTransport<S> {
-    pub(crate) fn new(stream: S) -> Self {
+    /// Wraps `stream`; sends nothing until `send` is called.
+    pub fn new(stream: S) -> Self {
         Self {
             stream,
             wait: Duration::ZERO,
@@ -156,17 +159,18 @@ impl<S: ByteStream> StreamTransport<S> {
         }
     }
 
-    pub(crate) fn set_wait(&mut self, wait: Duration) {
+    /// Sets how long the next `receive` may wait.
+    pub fn set_wait(&mut self, wait: Duration) {
         self.wait = wait;
     }
 
     /// The failure that closed the transport, once.
-    pub(crate) fn take_failure(&mut self) -> Option<CoreError> {
+    pub fn take_failure(&mut self) -> Option<CoreError> {
         self.failure.take()
     }
 
-    /// Drops what is buffered and waiting on the stream.
-    pub(crate) fn discard_pending(&mut self, wait: Duration) {
+    /// Drops what is buffered and waiting on the stream. Reads only; sends nothing.
+    pub fn discard_pending(&mut self, wait: Duration) {
         self.buffer.clear();
         drain(&mut self.stream, wait);
     }
@@ -228,10 +232,10 @@ impl<S: ByteStream> Transport for StreamTransport<S> {
 /// is not an ELM327, is refused here with `ATI` the only byte sent. The `ATI` goes through the
 /// ELM327 link's own identity check, so its answer is judged by the same rule as every other
 /// ELM327 request.
-pub(crate) fn identify_and_switch<S: ByteStream>(
-    stream: &mut S,
-    wait: Duration,
-) -> Result<(), CoreError> {
+///
+/// This sends bytes to the adapter: `ATI`, then `AT VIF PASSTHRU`, which changes the adapter's
+/// mode. After `Ok` the stream carries J2534 frames, not ELM327 text.
+pub fn identify_and_switch<S: ByteStream>(stream: &mut S, wait: Duration) -> Result<(), CoreError> {
     Elm327Link::new(&mut *stream)
         .with_reply_wait(wait)
         .verify_identity()?;

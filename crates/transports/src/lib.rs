@@ -10,7 +10,13 @@
 //! J2534 driver, so BLE is not covered. Android
 //! BLE, USB, and Bluetooth transports live in the Kotlin app and reach the core
 //! through `opencardev-ffi`.
+//!
+//! Features: `driver` (J2534 driver loader, `libloading`) and `serial` (ELM327 serial backend,
+//! `serialport`) are on by default with `enumeration`, for the desktop and the CLI. `wire` adds
+//! `j2534::WireApi`, the J2534 `Api` over the firmware's binary link, and needs neither of them,
+//! so Android builds with `default-features = false, features = ["wire"]`.
 
 pub mod elm327;
 pub mod j2534;
 pub mod opendiag_fw;
+pub mod vin_read;
