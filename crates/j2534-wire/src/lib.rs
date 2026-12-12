@@ -27,4 +27,5 @@ pub mod fragment;
 pub mod frame;
 pub mod operation;
 pub mod protobuf;
+pub mod protocol;
 pub mod session;

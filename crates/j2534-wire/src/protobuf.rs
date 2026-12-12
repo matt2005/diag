@@ -353,7 +353,7 @@ pub struct Filter {
 }
 
 /// `LogicalConnect` in `j2534.proto`: opens a logical channel over the physical
-/// channel `physical`. Only ISO 15765 (`protocol` 6) is accepted. Addresses are at
+/// channel `physical`. Only ISO 15765 (`protocol` 0x200) is accepted. Addresses are at
 /// most 5 bytes each.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LogicalConnect {
@@ -1390,20 +1390,21 @@ mod tests {
             Request::LogicalDisconnect { id: 3 }.encode().unwrap(),
             [0xA2, 0x01, 0x02, 0x08, 0x03]
         );
-        // Queue { channel: 3, message: { protocol 6, tx_flags 0x40, data } }.
+        // Queue { channel: 3, message: { protocol 0x200, tx_flags 0x40, data } }. 0x200 is
+        // the varint 0x80 0x04.
         assert_eq!(
             Request::Queue(vin_queue()).encode().unwrap(),
             [
-                0x82, 0x01, 0x11, 0x08, 0x03, 0x12, 0x0D, 0x08, 0x06, 0x20, 0x40, 0x3A, 0x07, 0, 0,
-                0x07, 0xE0, 0x22, 0xF1, 0x90
+                0x82, 0x01, 0x12, 0x08, 0x03, 0x12, 0x0E, 0x08, 0x80, 0x04, 0x20, 0x40, 0x3A, 0x07,
+                0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90
             ]
         );
-        // LogicalConnect { physical 2, protocol 6, local 00 00 07 E0, remote 00 00 07 E8 }.
+        // LogicalConnect { physical 2, protocol 0x200, local 00 00 07 E0, remote 00 00 07 E8 }.
         assert_eq!(
             Request::LogicalConnect(logical_connect()).encode().unwrap(),
             [
-                0x9A, 0x01, 0x10, 0x08, 0x02, 0x10, 0x06, 0x32, 0x04, 0, 0, 0x07, 0xE0, 0x3A, 0x04,
-                0, 0, 0x07, 0xE8
+                0x9A, 0x01, 0x11, 0x08, 0x02, 0x10, 0x80, 0x04, 0x32, 0x04, 0, 0, 0x07, 0xE0, 0x3A,
+                0x04, 0, 0, 0x07, 0xE8
             ]
         );
     }
@@ -1498,24 +1499,36 @@ mod tests {
             put_bytes(&mut out, 7, data);
             out
         };
-        let good = queue_bytes(&message(6, &[0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90]));
+        let good = queue_bytes(&message(
+            PROTOCOL_ISO15765,
+            &[0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90],
+        ));
         assert!(matches!(Request::decode(15, &good), Ok(Request::Queue(_))));
-        let broadcast = queue_bytes(&message(6, &[0, 0, 0x07, 0xDF, 0x22, 0xF1, 0x90]));
+        let broadcast = queue_bytes(&message(
+            PROTOCOL_ISO15765,
+            &[0, 0, 0x07, 0xDF, 0x22, 0xF1, 0x90],
+        ));
         assert_eq!(
             Request::decode(15, &broadcast),
             Err(ProtoError::Transmit(TransmitRefusal::ReadNotPhysical))
         );
-        let mode_09 = queue_bytes(&message(6, &[0, 0, 0x07, 0xDF, 0x09, 0x02]));
+        let mode_09 = queue_bytes(&message(PROTOCOL_ISO15765, &[0, 0, 0x07, 0xDF, 0x09, 0x02]));
         assert!(matches!(
             Request::decode(15, &mode_09),
             Ok(Request::Queue(_))
         ));
-        let write = queue_bytes(&message(6, &[0, 0, 0x07, 0xE0, 0x2E, 0xF1, 0x90]));
+        let write = queue_bytes(&message(
+            PROTOCOL_ISO15765,
+            &[0, 0, 0x07, 0xE0, 0x2E, 0xF1, 0x90],
+        ));
         assert_eq!(
             Request::decode(15, &write),
             Err(ProtoError::Transmit(TransmitRefusal::Service))
         );
-        let bad_id = queue_bytes(&message(6, &[0, 0, 0x07, 0xE8, 0x22, 0xF1, 0x90]));
+        let bad_id = queue_bytes(&message(
+            PROTOCOL_ISO15765,
+            &[0, 0, 0x07, 0xE8, 0x22, 0xF1, 0x90],
+        ));
         assert_eq!(
             Request::decode(15, &bad_id),
             Err(ProtoError::Transmit(TransmitRefusal::Id))
@@ -1622,7 +1635,7 @@ mod tests {
         put_bytes(&mut bytes, REQUEST_LOGICAL_CONNECT, &body);
         assert_eq!(Request::decode(18, &bytes), Err(ProtoError::NotAllowed));
         let mut body = Vec::new();
-        put_u32(&mut body, 2, 6);
+        put_u32(&mut body, 2, PROTOCOL_ISO15765);
         put_bytes(&mut body, 6, &[0; LOGICAL_ADDRESS_MAX + 1]);
         let mut bytes = Vec::new();
         put_bytes(&mut bytes, REQUEST_LOGICAL_CONNECT, &body);

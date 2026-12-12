@@ -5,6 +5,8 @@
 //! the OpenDIAG driver header. See `docs/j2534-review-notes.md` for the places
 //! where the firmware is less strict than the standard.
 
+use opencardev_j2534_wire::protocol::Protocol;
+
 /// A J2534 status code, as returned by the API functions.
 pub type Status = u32;
 
@@ -96,13 +98,14 @@ pub fn status_name(code: Status) -> &'static str {
     }
 }
 
-/// Protocol IDs (Table 77).
-pub const PROTOCOL_J1850VPW: u32 = 0x01;
-pub const PROTOCOL_J1850PWM: u32 = 0x02;
-pub const PROTOCOL_ISO9141: u32 = 0x03;
-pub const PROTOCOL_ISO14230: u32 = 0x04;
-pub const PROTOCOL_CAN: u32 = 0x05;
-pub const PROTOCOL_ISO15765_LOGICAL: u32 = 0x200;
+/// Protocol IDs (Table 77). The values are the wire crate's `Protocol`, so the transports and
+/// the wire share one definition.
+pub const PROTOCOL_J1850VPW: u32 = Protocol::J1850Vpw.j2534_id();
+pub const PROTOCOL_J1850PWM: u32 = Protocol::J1850Pwm.j2534_id();
+pub const PROTOCOL_ISO9141: u32 = Protocol::Iso9141.j2534_id();
+pub const PROTOCOL_ISO14230: u32 = Protocol::Iso14230.j2534_id();
+pub const PROTOCOL_CAN: u32 = Protocol::Can.j2534_id();
+pub const PROTOCOL_ISO15765_LOGICAL: u32 = Protocol::Iso15765.j2534_id();
 
 /// Connect flags (Table 78). The 29-bit CAN flag is also the TxFlags bit for
 /// a 29-bit identifier, since both use 0x100.

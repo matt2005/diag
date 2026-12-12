@@ -30,9 +30,11 @@
 //! service byte, which would let the service check be read the wrong way.
 
 use crate::protobuf::Message;
+use crate::protocol::Protocol;
 
-/// `Message.protocol` of an ISO 15765 message.
-pub const PROTOCOL_ISO15765: u32 = 6;
+/// `Message.protocol` and `LogicalConnect.protocol` of an ISO 15765 channel. The firmware
+/// refuses any other value (`logical_connect` and `submit_tx`).
+pub const PROTOCOL_ISO15765: u32 = Protocol::Iso15765.j2534_id();
 /// Transmit flag `ISO15765_FRAME_PAD` (`J2534_PAD` in `main/j2534.h`).
 pub const TX_FRAME_PAD: u32 = 0x40;
 /// Transmit flag `CAN_29BIT_ID` (`J2534_29BIT` in `main/j2534.h`).

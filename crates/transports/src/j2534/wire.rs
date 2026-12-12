@@ -33,10 +33,10 @@
 //! `ERR_TIMEOUT` (no answer) and `ERR_FAILED` (framing or protobuf), with the detail in
 //! [`Api::last_error`].
 //!
-//! `ISO15765` is protocol 6 on the wire and `0x200` (`PROTOCOL_ISO15765_LOGICAL`) in the
-//! transport, which follows the J2534 driver: the protocol of a queued message and of a
-//! logical connect is translated here, and a received message keeps the protocol the
-//! firmware reported.
+//! `ISO15765` is `0x200` (`PROTOCOL_ISO15765_LOGICAL`) on the wire as well as in the
+//! transport: the firmware compares the protocol of a logical connect and of a queued
+//! message with its channel protocol `J2534_ISOTP`, which is `0x200`, so the numbers are
+//! passed through unchanged, as the J2534 driver does.
 //!
 //! `read_version` answers the firmware's own text. The other two strings of the J2534 call
 //! describe the host layer, because there is no driver here to supply them: the DLL string
@@ -49,7 +49,6 @@
 //!
 //! Evidence for this module is host-only: a scripted peer, no adapter.
 
-use opencardev_j2534_wire::allow::PROTOCOL_ISO15765;
 use opencardev_j2534_wire::operation::status;
 use opencardev_j2534_wire::protobuf::{
     Connect, Filter, FilterType, LogicalConnect, Message, ProtoError, Queue, Read, Request,
@@ -149,15 +148,6 @@ impl<T: WireTransport> WireApi<T> {
     }
 }
 
-/// The wire's protocol number for a transport protocol ID.
-fn wire_protocol(protocol_id: u32) -> u32 {
-    if protocol_id == PROTOCOL_ISO15765_LOGICAL {
-        PROTOCOL_ISO15765
-    } else {
-        protocol_id
-    }
-}
-
 /// An address of a channel descriptor as the wire carries it: 4 CAN ID bytes, and the extended
 /// address byte only when the address-type flag is set (`main/j2534.c` checks the length).
 fn address(bytes: &[u8; 5], tx_flags: u32) -> Vec<u8> {
@@ -227,7 +217,7 @@ impl<T: WireTransport> Api for WireApi<T> {
         }
         let logical = LogicalConnect {
             physical,
-            protocol: wire_protocol(protocol_id),
+            protocol: protocol_id,
             flags,
             local_flags: descriptor.local_tx_flags,
             remote_flags: descriptor.remote_tx_flags,
@@ -274,7 +264,7 @@ impl<T: WireTransport> Api for WireApi<T> {
                 Request::Queue(Queue {
                     channel,
                     message: Message {
-                        protocol: wire_protocol(message.protocol_id),
+                        protocol: message.protocol_id,
                         tx_flags: message.tx_flags,
                         data: message.data.clone(),
                         ..Message::default()
@@ -437,21 +427,21 @@ mod tests {
         0x52, 0x10, 0x08, 0x02, 0x10, 0x01, 0x22, 0x04, 0, 0, 0, 0, 0x2A, 0x04, 0, 0, 0, 0,
     ];
     /// Logical channel over physical 2: local 0x7E8, remote 0x7E0.
-    const LOGICAL_CONNECT_7E8_7E0: [u8; 19] = [
-        0x9A, 0x01, 0x10, 0x08, 0x02, 0x10, 0x06, 0x32, 0x04, 0, 0, 0x07, 0xE8, 0x3A, 0x04, 0, 0,
-        0x07, 0xE0,
+    const LOGICAL_CONNECT_7E8_7E0: [u8; 20] = [
+        0x9A, 0x01, 0x11, 0x08, 0x02, 0x10, 0x80, 0x04, 0x32, 0x04, 0, 0, 0x07, 0xE8, 0x3A, 0x04,
+        0, 0, 0x07, 0xE0,
     ];
     const DISCONNECT_2: [u8; 4] = [0x2A, 0x02, 0x08, 0x02];
     const LOGICAL_DISCONNECT_3: [u8; 5] = [0xA2, 0x01, 0x02, 0x08, 0x03];
     /// OBD mode 09 PID 02 to the functional ID, on channel 4.
-    const QUEUE_VIN_FUNCTIONAL_4: [u8; 17] = [
-        0x82, 0x01, 0x0E, 0x08, 0x04, 0x12, 0x0A, 0x08, 0x06, 0x3A, 0x06, 0, 0, 0x07, 0xDF, 0x09,
-        0x02,
+    const QUEUE_VIN_FUNCTIONAL_4: [u8; 18] = [
+        0x82, 0x01, 0x0F, 0x08, 0x04, 0x12, 0x0B, 0x08, 0x80, 0x04, 0x3A, 0x06, 0, 0, 0x07, 0xDF,
+        0x09, 0x02,
     ];
     /// Service 0x22, DID F190, to 0x7E0, on channel 3.
-    const QUEUE_READ_DID_3: [u8; 18] = [
-        0x82, 0x01, 0x0F, 0x08, 0x03, 0x12, 0x0B, 0x08, 0x06, 0x3A, 0x07, 0, 0, 0x07, 0xE0, 0x22,
-        0xF1, 0x90,
+    const QUEUE_READ_DID_3: [u8; 19] = [
+        0x82, 0x01, 0x10, 0x08, 0x03, 0x12, 0x0C, 0x08, 0x80, 0x04, 0x3A, 0x07, 0, 0, 0x07, 0xE0,
+        0x22, 0xF1, 0x90,
     ];
     const READ_NOW_3: [u8; 4] = [0x32, 0x02, 0x08, 0x03];
     const READ_100MS_3: [u8; 6] = [0x32, 0x04, 0x08, 0x03, 0x10, 0x64];
@@ -486,11 +476,11 @@ mod tests {
         out
     }
 
-    /// One received message on protocol 6: timestamp 1000 us, data `00 00 07 E8 62 F1 90`.
+    /// One received message on protocol 0x200: timestamp 1000 us, data `00 00 07 E8 62 F1 90`.
     fn read_answer() -> Vec<u8> {
         vec![
-            0x18, 0x01, 0x22, 0x0E, 0x08, 0x06, 0x28, 0xE8, 0x07, 0x3A, 0x07, 0, 0, 0x07, 0xE8,
-            0x62, 0xF1, 0x90,
+            0x18, 0x01, 0x22, 0x0F, 0x08, 0x80, 0x04, 0x28, 0xE8, 0x07, 0x3A, 0x07, 0, 0, 0x07,
+            0xE8, 0x62, 0xF1, 0x90,
         ]
     }
 
@@ -585,7 +575,7 @@ mod tests {
             Ok(3)
         );
         // A DID read to a physical ID and the functional VIN request, both on the
-        // transport's protocol number, which the wire sends as 6.
+        // ISO 15765 protocol ID, which the wire carries unchanged.
         let did = RawMessage {
             protocol_id: PROTOCOL_ISO15765_LOGICAL,
             data: vec![0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90],
@@ -596,7 +586,7 @@ mod tests {
         assert_eq!(
             api.read_msgs(3, 1, 100),
             Ok(vec![RawMessage {
-                protocol_id: 6,
+                protocol_id: PROTOCOL_ISO15765_LOGICAL,
                 rx_status: 0,
                 tx_flags: 0,
                 timestamp_us: 1000,
@@ -674,8 +664,8 @@ mod tests {
             };
             assert_eq!(api.connect(1, &request), Err(ERR_PROTOCOL_ID_NOT_SUPPORTED));
         }
-        // The wire's own number for ISO 15765 is not the transport's.
-        for protocol_id in [PROTOCOL_CAN, PROTOCOL_ISO15765 /* 6 */] {
+        // Only the J2534 ISO 15765 ID connects a logical channel: the old wire number 6 is refused.
+        for protocol_id in [PROTOCOL_CAN, 6] {
             assert_eq!(
                 api.logical_connect(2, protocol_id, 0, &descriptor()),
                 Err(ERR_PROTOCOL_ID_NOT_SUPPORTED)

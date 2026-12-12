@@ -19,7 +19,7 @@ opencardev-services = { path = "../services" }
 # the `driver` feature turns it on, and Android builds without it.
 libloading = { version = "0.8", optional = true }
 # The J2534 binary link of the OpenDIAG firmware, for `j2534::WireApi` (feature `wire`).
-opencardev-j2534-wire = { path = "../j2534-wire", optional = true }
+opencardev-j2534-wire = { path = "../j2534-wire" }
 # The desktop serial backend of the ELM327 transport (Phase 9, D2). Caret minimum 4.10.1:
 # 4.9.0 is the first release that enumerates USB ports on Linux from sysfs without
 # libudev, 4.10.0 is yanked, and Cargo.lock holds the exact version. Default features
@@ -42,7 +42,7 @@ enumeration = ["serial", "serialport/usbportinfo-interface"]
 # The J2534 `Api` over the firmware's binary link (`j2534::WireApi`), for a host that has the
 # adapter's byte stream and no driver library (Android). Pulls in neither `libloading` nor
 # `serialport`.
-wire = ["dep:opencardev-j2534-wire"]
+wire = []
 # Runs the Phase 2 test against a real driver library and its loopback peer.
 # Needs OPENCARDEV_J2534_DRIVER; see tools/docker/driver-loopback.sh.
 driver-loopback = ["driver"]
