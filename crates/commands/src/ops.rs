@@ -21,10 +21,10 @@ use opencardev_elm327::{Elm327Link, check_standard_ids, check_terminal_command};
 use opencardev_link::IsoTpLink;
 use opencardev_present::{
     Message, VIN_DID, adapter_bus_line, adapter_info_lines, checked_vin, decoded_pid_numbers,
-    describe_did_line, describe_scan_summary, describe_tester_present, dtc_reply_lines, ecu_cards,
-    find_ecus_lines, functional_ecu_line, functional_vin_lines as present_functional_vin_lines,
-    read_did_action, read_vin_action, scan_action, scan_card_lines, terminal_reply_lines,
-    vin_from_obd_reply,
+    describe_did_line, describe_read_vin_j2534, describe_scan_summary, describe_tester_present,
+    dtc_reply_lines, ecu_cards, find_ecus_lines, functional_ecu_line,
+    functional_vin_lines as present_functional_vin_lines, read_did_action, read_vin_action,
+    scan_action, scan_card_lines, terminal_reply_lines, vin_from_obd_reply,
 };
 use opencardev_services::obd::{self, DtcList, EcuVin, functional_dtc_list, scan_current_data};
 use opencardev_services::uds::TesterPresentReply as Reply;
@@ -359,20 +359,22 @@ fn plan_read<T: Transport>(
     })
 }
 
-/// Plans a VIN read over J2534. The functional request goes to the functional ID of the bus's ID
-/// width (`obd::functional_addressing`). Connects nothing and sends nothing.
+/// Plans a VIN read over J2534. The plan is only its action: the sentence the Android dialog
+/// shows for the same request, which already names the IDs and the bus mode. The functional
+/// request goes to the functional ID of the bus's ID width (`obd::functional_addressing`).
+/// Connects nothing and sends nothing.
 pub fn plan_read_vin<T: Transport>(
     transport: &IdentifiedTransport<T>,
     args: &ReadVinArgs,
     read: VinRead,
 ) -> Result<Plan, Failure> {
-    plan_read(
-        transport,
-        &args.driver,
-        &args.bus,
-        ecu_lines(read.target(), args.bus.id_width),
-        vin_action(read),
-    )
+    preflight(&transport.transport, &args.bus)?;
+    Ok(Plan {
+        device: String::new(),
+        bus: String::new(),
+        ecus: Vec::new(),
+        action: passthru_vin_action(read, args.bus.id_width),
+    })
 }
 
 /// The ECU lines of a plan: the one ECU, or every ECU that answers the functional ID. The ID is
@@ -387,9 +389,25 @@ fn ecu_lines(target: Option<Target>, id_width: CanIdWidth) -> Vec<String> {
     }
 }
 
-/// The action of a VIN plan (`read_vin_action`).
+/// The action of a VIN plan over ELM327 (`read_vin_action`).
 fn vin_action(read: VinRead) -> String {
     read_vin_action(read.method(), crate::locale::output_locale())
+}
+
+/// The action of a VIN plan over J2534: the sentence the Android confirmation shows for the same
+/// request (`describe_read_vin_j2534`). The IDs are the ones the read sends: the ECU's, or the
+/// functional ID of the bus's ID width (the same one `ecu_lines` names), with no reply ID.
+fn passthru_vin_action(read: VinRead, id_width: CanIdWidth) -> String {
+    let (request_id, response_id) = match read.target() {
+        Some(target) => (target.request_id, target.response_id),
+        None => (obd::functional_addressing(id_width).0, 0),
+    };
+    describe_read_vin_j2534(
+        read.method(),
+        request_id,
+        response_id,
+        crate::locale::output_locale(),
+    )
 }
 
 /// The plan of a read over the ELM327 serial port, for Read DID and Read VIN. The adapter, not
@@ -789,6 +807,7 @@ mod tests {
         BitRates, Bus, BusCapability, CanIdWidth, Capabilities, Frame, Framing, Transport,
     };
 
+    use opencardev_present::VinMethod;
     use opencardev_transports::j2534::Version;
     use opencardev_transports::opendiag_fw::{OpenDiagIdentity, Unidentified, require_identified};
 
@@ -1566,7 +1585,7 @@ mod tests {
             self.written.lock().unwrap().push(command.clone());
             let reply = match command.as_str() {
                 "ATI" => "ELM327 v2.3".to_owned(),
-                "ATDPN" => "6".to_owned(),
+                "ATDPN" => opencardev_elm327::ElmProtocol::Iso15765Can11Bit500.to_string(),
                 "22F190" | "0902" | "03" | "3E00" | "ATRV" | "0100" => self.ecu_frame.to_owned(),
                 "0105" => "7E8 03 41 05 5A AA AA AA".to_owned(),
                 "010C" => "7E8 04 41 0C 1A F8 AA AA".to_owned(),
@@ -2012,7 +2031,22 @@ mod tests {
             let text = String::from_utf8(out).expect("utf-8");
             assert!(text.contains("Device: COM5 (ELM327 v2.3)"), "{text}");
             assert!(text.contains("Bus:    found by the adapter"), "{text}");
-            assert!(text.contains("Read-only."), "{text}");
+            // ELM327 keeps its own wording: the plan's whole Action line, pinned.
+            let action = match read {
+                VinRead::Did(_) => {
+                    "send ReadDataByIdentifier (0x22 F190) to this ECU and wait for its reply. \
+Read-only."
+                }
+                VinRead::Obd(_) => {
+                    "send OBD mode 09 PID 02 (vehicle information, VIN) to this ECU and wait for \
+its reply. Read-only."
+                }
+                VinRead::Functional => {
+                    "send OBD mode 09 PID 02 (vehicle information, VIN) to every ECU and wait for \
+each reply. Read-only."
+                }
+            };
+            assert!(text.contains(&format!("Action: {action}\n")), "{text}");
         }
     }
 
@@ -2175,14 +2209,37 @@ mod tests {
     }
 
     /// SIMULATED. A declined J2534 plan connects and sends nothing, for every method, and the
-    /// plan names the read-only request that would have been sent.
+    /// plan's `Action:` line is the whole confirmation sentence (`describe_read_vin_j2534`), so
+    /// the Android dialog and this plan show the same text for the same request.
     #[test]
     fn read_vin_declined_sends_nothing() {
         let target = target(0x7E0, 0x7E8);
+        let tail = " The adapter returns to ELM327 mode when the USB connection closes.";
+        let head = "Action: Read-only. The adapter is switched to J2534 mode and the J2534 driver \
+is identified. Then";
         for (read, wanted) in [
-            (VinRead::Did(target), "ReadDataByIdentifier (0x22 F190)"),
-            (VinRead::Obd(target), "OBD mode 09 PID 02"),
-            (VinRead::Functional, "OBD mode 09 PID 02"),
+            (
+                VinRead::Did(target),
+                format!(
+                    "{head} ReadDataByIdentifier 0x22 F190 (the VIN), a diagnostic read, not a \
+write service, is transmitted on the bus to ECU 0x7E0 (reply 0x7E8) and its reply is read.{tail}"
+                ),
+            ),
+            (
+                VinRead::Obd(target),
+                format!(
+                    "{head} OBD mode 09 PID 02 (the VIN), a diagnostic read, not a write service, \
+is transmitted on the bus to ECU 0x7E0 (reply 0x7E8) and its reply is read.{tail}"
+                ),
+            ),
+            (
+                VinRead::Functional,
+                format!(
+                    "{head} OBD mode 09 PID 02 (the VIN), a diagnostic read, not a write service, \
+is transmitted on the bus to every ECU (request 0x7DF) and the VIN each one answers with is \
+shown.{tail}"
+                ),
+            ),
         ] {
             let log = Rc::new(RefCell::new(Log::default()));
             let args = vin_args_j2534(false, CanIdWidth::Bits11);
@@ -2207,8 +2264,35 @@ mod tests {
             assert!(sent_frames(&log).is_empty(), "{read:?}");
             assert!(log.borrow().connects.is_empty(), "{read:?}");
             let text = String::from_utf8(out).expect("utf-8");
-            assert!(text.contains(wanted), "{text}");
+            assert!(text.contains(&wanted), "{text}");
         }
+    }
+
+    /// SIMULATED. The J2534 plan's action is the Android dialog's sentence for the same request
+    /// (`describe_read_vin_j2534` with the IDs the read sends), for each method on an 11-bit bus.
+    /// The CLI and the desktop both print this plan, so they show the Android text too.
+    #[test]
+    fn a_j2534_vin_plan_is_the_android_dialog_sentence() {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let transport = admitted(ScriptedBus::new(Rc::clone(&log), Vec::new()));
+        let locale = crate::locale::output_locale();
+        let target = target(0x7E0, 0x7E8);
+        for (read, method, request_id, response_id) in [
+            (VinRead::Did(target), VinMethod::Did, 0x7E0, 0x7E8),
+            (VinRead::Obd(target), VinMethod::Obd, 0x7E0, 0x7E8),
+            (VinRead::Functional, VinMethod::Functional, 0x7DF, 0),
+        ] {
+            let args = vin_args_j2534(false, CanIdWidth::Bits11);
+            let plan = plan_read_vin(&transport, &args, read).expect("plan");
+
+            assert_eq!(
+                plan.action,
+                describe_read_vin_j2534(method, request_id, response_id, locale),
+                "{read:?}"
+            );
+        }
+        assert!(sent_frames(&log).is_empty());
+        assert!(log.borrow().connects.is_empty());
     }
 
     /// SIMULATED. An unidentified driver never reaches a VIN read: it is refused when the
@@ -2259,7 +2343,7 @@ mod tests {
         );
         let text = String::from_utf8(out).expect("utf-8");
         assert!(
-            text.contains("every ECU that answers, request 0x18DB33F1"),
+            text.contains("is transmitted on the bus to every ECU (request 0x18DB33F1)"),
             "{text}"
         );
         assert!(text.contains("\nECU 0x18DAF110: "), "{text}");
@@ -2348,7 +2432,7 @@ mod tests {
         );
         let text = String::from_utf8(out).expect("utf-8");
         assert!(
-            text.contains("every ECU that answers, request 0x7DF"),
+            text.contains("is transmitted on the bus to every ECU (request 0x7DF)"),
             "{text}"
         );
         assert!(text.contains("\nECU 0x7E8: "), "{text}");

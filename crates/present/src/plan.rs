@@ -9,14 +9,21 @@ pub struct Plan {
     pub action: String,
 }
 
-/// The plan as printed before anything is sent, one entry per line.
+/// The plan as printed before anything is sent, one entry per line. A device, bus or ECU field
+/// that is empty is left out, so a plan that is only its action (a J2534 Read VIN, whose action
+/// already names the IDs) prints one line.
 pub fn plan_lines(plan: &Plan) -> Vec<String> {
-    let mut lines = vec![
-        format!("Device: {}", plan.device),
-        format!("Bus:    {}", plan.bus),
-        "ECUs:".to_owned(),
-    ];
-    lines.extend(plan.ecus.iter().map(|ecu| format!("  {ecu}")));
+    let mut lines = Vec::new();
+    if !plan.device.is_empty() {
+        lines.push(format!("Device: {}", plan.device));
+    }
+    if !plan.bus.is_empty() {
+        lines.push(format!("Bus:    {}", plan.bus));
+    }
+    if !plan.ecus.is_empty() {
+        lines.push("ECUs:".to_owned());
+        lines.extend(plan.ecus.iter().map(|ecu| format!("  {ecu}")));
+    }
     lines.push(format!("Action: {}", plan.action));
     lines
 }
@@ -54,6 +61,23 @@ pub fn read_did_action(did: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SIMULATED. A plan that is only its action prints that one line, with no device, bus or
+    /// ECU lines before it.
+    #[test]
+    fn an_action_only_plan_prints_one_line() {
+        let plan = Plan {
+            device: String::new(),
+            bus: String::new(),
+            ecus: Vec::new(),
+            action: "Action sentence.".to_owned(),
+        };
+
+        assert_eq!(
+            plan_lines(&plan),
+            vec!["Action: Action sentence.".to_owned()]
+        );
+    }
 
     #[test]
     fn the_plan_prints_device_bus_ecus_and_action() {

@@ -341,10 +341,13 @@ mod tests {
 
     use opencardev_core::{Bus, CanIdWidth, CoreError, IsoTpAddressing, Transport};
     use opencardev_j2534_wire::frame::{FLAG_RESPONSE, Frame};
+    use opencardev_link::AdapterIsoTpLink;
+    use opencardev_services::exchange::Timing;
 
     use super::*;
     use crate::j2534::constants::{ERR_BUFFER_EMPTY, ERR_RESOURCE_CONFLICT};
     use crate::opendiag_fw::{self, IdentifiedTransport};
+    use crate::vin_read::read_vin_did;
 
     /// Every request frame the host sent: operation and payload, shared so a test can read it
     /// after the transport is dropped.
@@ -359,6 +362,10 @@ mod tests {
         script: VecDeque<(u8, Vec<u8>, Vec<u8>)>,
         out: VecDeque<Vec<u8>>,
         log: Log,
+        /// When set, a `Read` is checked for its channel and `max_messages` and its `timeout_ms`
+        /// must not exceed this bound. A read's wait shrinks with the clock, so its exact bytes
+        /// would flake. Every other request is still compared byte for byte.
+        read_timeout_bound: Option<u32>,
     }
 
     impl Peer {
@@ -368,6 +375,7 @@ mod tests {
                 script: script.into(),
                 out: VecDeque::new(),
                 log: Rc::clone(&log),
+                read_timeout_bound: None,
             };
             (peer, log)
         }
@@ -385,7 +393,16 @@ mod tests {
                 .pop_front()
                 .expect("a scripted exchange is left");
             assert_eq!(frame.operation, operation);
-            assert_eq!(frame.payload, expected);
+            match self.read_timeout_bound {
+                Some(bound) if operation == OP_READ => {
+                    assert!(
+                        read_within(&frame.payload, &expected, bound),
+                        "{:?}",
+                        frame.payload
+                    );
+                }
+                _ => assert_eq!(frame.payload, expected),
+            }
             Request::decode(frame.operation, &frame.payload).expect("the device accepts it");
             let answer = Frame {
                 operation: frame.operation,
@@ -456,6 +473,21 @@ mod tests {
     const OP_QUEUE: u8 = 15;
     const OP_LOGICAL_CONNECT: u8 = 18;
     const OP_LOGICAL_DISCONNECT: u8 = 19;
+    const OP_READ: u8 = 5;
+
+    /// The wire of a `Read` request: the channel and `max_messages` of `expected` must match, and
+    /// the `timeout_ms` of `payload` must be no more than `bound`.
+    fn read_within(payload: &[u8], expected: &[u8], bound: u32) -> bool {
+        let (Ok(Request::Read(actual)), Ok(Request::Read(want))) = (
+            Request::decode(OP_READ, payload),
+            Request::decode(OP_READ, expected),
+        ) else {
+            return false;
+        };
+        actual.id == want.id
+            && actual.max_messages == want.max_messages
+            && actual.timeout_ms <= bound
+    }
 
     const FIRMWARE_TEXT: &str = "OpenDIAG v1.0.5; protobuf wire 4; J2534 05.00 subset";
 
@@ -478,10 +510,19 @@ mod tests {
 
     /// One received message on protocol 0x200: timestamp 1000 us, data `00 00 07 E8 62 F1 90`.
     fn read_answer() -> Vec<u8> {
-        vec![
-            0x18, 0x01, 0x22, 0x0F, 0x08, 0x80, 0x04, 0x28, 0xE8, 0x07, 0x3A, 0x07, 0, 0, 0x07,
-            0xE8, 0x62, 0xF1, 0x90,
-        ]
+        read_reply(&[0x00, 0x00, 0x07, 0xE8, 0x62, 0xF1, 0x90])
+    }
+
+    /// A `Read` answer with one message on protocol 0x200 and timestamp 1000 us, whose data is
+    /// `data` (the CAN ID first, as the adapter frames it). The lengths follow from `data`.
+    fn read_reply(data: &[u8]) -> Vec<u8> {
+        let mut message = vec![0x08, 0x80, 0x04, 0x28, 0xE8, 0x07, 0x3A];
+        message.push(u8::try_from(data.len()).expect("a short message"));
+        message.extend_from_slice(data);
+        let mut out = vec![0x18, 0x01, 0x22];
+        out.push(u8::try_from(message.len()).expect("a short message"));
+        out.extend(message);
+        out
     }
 
     fn operations(log: &Log) -> Vec<u8> {
@@ -782,6 +823,49 @@ mod tests {
             [1, 12, 3, 18, 15, 5, 19, 4, 2],
             "no Ioctl (operation 14) among them"
         );
+    }
+
+    /// SIMULATED: a scripted peer, host only. No adapter, ECU or bus was used. The DID 0xF190
+    /// VIN read (`vin_read::read_vin_did`) runs over `AdapterIsoTpLink` on the identified
+    /// `J2534Transport`: the ISO 15765 channel opens, the request is queued with its CAN ID in
+    /// front, and the reply comes back as one adapter-framed message that is checked into a VIN.
+    /// The synthetic VIN is the repository's test value.
+    #[test]
+    fn the_vin_read_over_the_wire_returns_the_vin() {
+        const VIN: &str = "1HGCM82633A004352";
+        let mut reply = vec![0x00, 0x00, 0x07, 0xE8, 0x62, 0xF1, 0x90];
+        reply.extend_from_slice(VIN.as_bytes());
+
+        let mut script = identified_open();
+        script.extend([
+            (OP_CONNECT, CONNECT_CAN_500K.to_vec(), id(2)),
+            (OP_LOGICAL_CONNECT, LOGICAL_CONNECT_7E8_7E0.to_vec(), id(3)),
+            (OP_QUEUE, QUEUE_READ_DID_3.to_vec(), vec![]),
+            (OP_READ, READ_NOW_3.to_vec(), read_reply(&reply)),
+            (OP_LOGICAL_DISCONNECT, LOGICAL_DISCONNECT_3.to_vec(), vec![]),
+            (OP_DISCONNECT, DISCONNECT_2.to_vec(), vec![]),
+            (OP_CLOSE, CLOSE_1.to_vec(), vec![]),
+        ]);
+        let (mut peer, log) = Peer::new(script);
+        // The read waits the default P2 (1000 ms), less the time already spent.
+        peer.read_timeout_bound = Some(1000);
+        {
+            let (transport, identification) =
+                opendiag_fw::open(WireApi::new(peer), "").expect("open");
+            assert!(identification.is_identified());
+            let mut transport = IdentifiedTransport::admit(transport, &identification)
+                .expect("identified")
+                .transport;
+
+            let bus = iso_tp_bus();
+            transport.connect(&bus).expect("connect");
+            let mut link = AdapterIsoTpLink::new(&mut transport, &bus).expect("link");
+            let vin = read_vin_did(&mut link, Timing::default()).expect("a VIN");
+            assert_eq!(vin, VIN);
+            transport.disconnect();
+        }
+        // Nothing but the scripted requests went out, and the drop closed the device.
+        assert_eq!(operations(&log), [1, 12, 3, 18, 15, 5, 19, 4, 2]);
     }
 
     /// SIMULATED: a raw CAN connect with echo off sends the channel's pass filter and no

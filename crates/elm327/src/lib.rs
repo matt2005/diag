@@ -12,11 +12,13 @@
 //! USB. The caller supplies the bytes through `ByteStream`.
 
 mod allow_list;
+mod protocol;
 
 pub use allow_list::{
     Caution, MAX_COMMAND_LENGTH, MAX_REQUEST_BYTES, TerminalCommand, caution_of,
     check_terminal_command, is_read_only, is_read_only_at_query, squash,
 };
+pub use protocol::ElmProtocol;
 
 use std::time::{Duration, Instant};
 
@@ -1110,33 +1112,25 @@ pub enum ProtocolCheck {
 /// Classifies an `ATDPN` reply. On AUTO the adapter answers `0` or `A0` until a
 /// search has succeeded, and then `A` plus the protocol it found, so a number is only
 /// evidence after a successful exchange. Before one, every answer (and no answer) is
-/// "not yet detected", never a mismatch. After one, only 6 (with or without the `A`)
-/// is accepted; `0`, another protocol, `?` or no answer is a mismatch.
+/// "not yet detected", never a mismatch. After one, only [`ElmProtocol::Iso15765Can11Bit500`]
+/// (with or without the `A`) is accepted; `0`, another protocol, `?` or no answer is a mismatch.
 pub fn check_protocol_number(reply: Option<&str>, after_success: bool) -> ProtocolCheck {
     if !after_success {
         return ProtocolCheck::NotYetDetected;
     }
-    let Some(reply) = reply else {
-        return ProtocolCheck::Mismatch;
-    };
-    let number = squash(reply);
-    let digits = number.strip_prefix('A').unwrap_or(number.as_str());
-    if digits == "6" {
-        ProtocolCheck::Verified
-    } else {
-        ProtocolCheck::Mismatch
+    match reply.and_then(ElmProtocol::from_reply) {
+        Some(ElmProtocol::Iso15765Can11Bit500) => ProtocolCheck::Verified,
+        _ => ProtocolCheck::Mismatch,
     }
 }
 
 /// Classifies an `ATDPN` reply read after a bus request answered only `NO DATA`.
-/// Whether AUTO's search succeeded is then not known, so `0` or `A0` (AUTO has not
-/// found a protocol) is "not yet detected". Any other answer is read as after a
+/// Whether AUTO's search succeeded is then not known, so [`ElmProtocol::Automatic`]
+/// (AUTO has not found a protocol) is "not yet detected". Any other answer is read as after a
 /// successful exchange: 6 is verified, and another protocol, `?` or no answer is a
 /// mismatch, so a bus on the wrong protocol is not taken for silence.
 pub fn check_protocol_number_after_no_data(reply: Option<&str>) -> ProtocolCheck {
-    if let Some(reply) = reply
-        && matches!(squash(reply).as_str(), "0" | "A0")
-    {
+    if reply.and_then(ElmProtocol::from_reply) == Some(ElmProtocol::Automatic) {
         return ProtocolCheck::NotYetDetected;
     }
     check_protocol_number(reply, true)
