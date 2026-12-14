@@ -805,6 +805,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_func_console_capture(
     ): Int
+    external fun uniffi_opencardev_android_checksum_func_console_write_allowed(
+    ): Int
     external fun uniffi_opencardev_android_checksum_func_describe_adapter_info(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_describe_ecu_answer(
@@ -915,6 +917,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_console_capture(`pipe`: Long,`adapter`: RustBuffer.ByValue,`evidence`: RustBufferMonitorEvidence.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_console_write_allowed(`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_opencardev_android_fn_func_describe_adapter_info(`info`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_describe_ecu_answer(`answer`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1065,7 +1069,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_can_monitor() and 0xFFFF) != 60726) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_func_console_capture() and 0xFFFF) != 53675) {
+    if ((lib.uniffi_opencardev_android_checksum_func_console_capture() and 0xFFFF) != 59270) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_console_write_allowed() and 0xFFFF) != 7712) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_describe_adapter_info() and 0xFFFF) != 23031) {
@@ -3895,8 +3902,8 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         /**
          * Records the adapter's console behind `pipe` (its second USB serial port) as a debug log:
          * every line goes to `listener` until it says stop or the port is lost. `adapter` names what
-         * Kotlin opened and `evidence` is what the user said the log is. Passive: the shared capture
-         * only reads the pipe, and its `write` is never called. Blocks for the length of the log, so
+         * Kotlin opened and `evidence` is what the user said the log is. The capture writes only the
+         * trace switches (on at the start, off when stopped). Blocks for the length of the log, so
          * call it from a worker thread of its own, beside the adapter's data port.
          */ fun `consoleCapture`(`pipe`: BytePipe, `adapter`: kotlin.String, `evidence`: MonitorEvidence, `listener`: ConsoleListener): ConsoleOutcome {
             return FfiConverterTypeConsoleOutcome.lift(
@@ -3908,6 +3915,21 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterString.lower(`adapter`),
         FfiConverterTypeMonitorEvidence.lower(`evidence`),
         FfiConverterTypeConsoleListener.lower(`listener`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether the console pipe may be written with `bytes`: only the trace switches, exactly as the
+         * capture sends them. Kotlin's console link asks this before every write and refuses the rest.
+         */ fun `consoleWriteAllowed`(`bytes`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_console_write_allowed(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),_status)
 }
     )
     }

@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity() {
      * The debug log switch. On: ask for the adapter (the permission dialog, if it is needed), then
      * the shared Rust capture records the console to a new file until the switch goes off, the port
      * is lost or the adapter is unplugged. Off: ask it to stop; its closing line arrives through
-     * `onEnded`. Read only: nothing is written to the console.
+     * `onEnded`. The only writes to the console are the trace switches, sent by the Rust capture.
      */
     private fun setDebugLog(on: Boolean) {
         if (!on) {

@@ -292,7 +292,7 @@ pub trait Platform: Send + Sync + 'static {
     /// check, so a plan made earlier never runs on an adapter that has changed.
     fn run(&self, request: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure>;
     /// Starts recording the adapter's console to a new file in `folder`, from `port` or the one
-    /// console port the platform lists. Read-only: the console is only read, so this is not a
+    /// console port the platform lists. The only writes are the trace switches, so this is not a
     /// request that needs a plan or a confirmation, and it runs beside any other operation.
     fn debug_log_start(
         &self,

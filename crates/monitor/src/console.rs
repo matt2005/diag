@@ -9,9 +9,10 @@
 //! bytes into lines, dropping the colour escapes ESP-IDF puts on log lines, stamping each line,
 //! the file's name, its header and its summary.
 //!
-//! **Read only.** [`ConsoleSource`] has no `write`, so nothing in this crate can send a
-//! command to the console. The console shell can change the adapter (modes, pin drivers), and
-//! a debug log must never be a way to do that.
+//! **Only the trace switches are written.** The console shell can change the adapter (modes,
+//! pin drivers), so a debug log cannot send arbitrary text. [`ConsoleSource::send_switch`]
+//! takes a [`TraceSwitch`], and a switch is one of four fixed lines that only copy traffic to
+//! the console. Nothing else reaches the console from this crate.
 //!
 //! Platform-free (AD-1): no serial, USB or UniFFI code here. A frontend opens the console
 //! port, adapts it to [`ConsoleSource`] and calls [`run_console_capture`] on its own thread.
@@ -32,8 +33,8 @@ pub const READ_WAIT: Duration = Duration::from_millis(200);
 /// buffer without bound; past this the line is cut and the rest starts a new line.
 pub const MAX_LINE_BYTES: usize = 4096;
 
-/// The adapter's console, read only. A frontend adapts its serial port to this. There is no
-/// way to write to it, by design.
+/// The adapter's console. A frontend adapts its serial port to this. The only write it offers
+/// takes a [`TraceSwitch`], so no other command can be sent.
 pub trait ConsoleSource: Send {
     /// Waits up to `wait` for received bytes. `None` means nothing arrived. An error means the
     /// port is gone (cable pulled, adapter reset), which ends the capture.
@@ -41,6 +42,53 @@ pub trait ConsoleSource: Send {
 
     /// How many received bytes were dropped since the last call, then resets the count.
     fn take_dropped_bytes(&mut self) -> u32;
+
+    /// Sends one trace switch and its line end.
+    fn send_switch(&mut self, switch: TraceSwitch) -> Result<(), CoreError>;
+}
+
+/// The only lines the debug log sends to the console: the firmware's trace switches. Typed, so no
+/// other command can be built. A trace only copies traffic to the console; neither switch changes
+/// the bus, the pins or the mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TraceSwitch {
+    Elm327On,
+    Elm327Off,
+    J2534On,
+    J2534Off,
+}
+
+impl TraceSwitch {
+    /// The line the firmware's shell reads, without its line end.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Elm327On => "trace elm327 on",
+            Self::Elm327Off => "trace elm327 off",
+            Self::J2534On => "trace j2534 on",
+            Self::J2534Off => "trace j2534 off",
+        }
+    }
+
+    /// The bytes sent: the text and the CR LF the shell reads as the end of a line.
+    pub fn bytes(self) -> Vec<u8> {
+        format!("{}\r\n", self.text()).into_bytes()
+    }
+}
+
+/// Switched on when a log starts.
+pub const TRACE_ON: [TraceSwitch; 2] = [TraceSwitch::Elm327On, TraceSwitch::J2534On];
+
+/// Switched off when a log stops on its own account (the switch went off), not when the port is
+/// lost.
+pub const TRACE_OFF: [TraceSwitch; 2] = [TraceSwitch::Elm327Off, TraceSwitch::J2534Off];
+
+/// Whether `bytes` is exactly one trace switch as it is sent. A frontend's console write passes
+/// through this check; any other bytes are refused.
+pub fn is_trace_switch(bytes: &[u8]) -> bool {
+    TRACE_ON
+        .iter()
+        .chain(TRACE_OFF.iter())
+        .any(|switch| switch.bytes() == bytes)
 }
 
 /// `debug-YYYYMMDD-HHMMSS.log`, beside the `monitor-*.log` files, for a stamp from
@@ -57,18 +105,22 @@ pub fn console_stamp(time: SystemTime) -> String {
     format!("{}-{}", &digits[..8], &digits[8..])
 }
 
-/// A console source made from any byte stream by using only its reads. The stream's `write`
-/// is never called: the capture is passive, and this wrapper is how a desktop serial port
-/// becomes a [`ConsoleSource`] without a way to send anything.
-pub struct ReadOnlyStream<S>(pub S);
+/// A console source made from any byte stream. Reads pass through; the only write is a
+/// [`TraceSwitch`], so a desktop serial port becomes a [`ConsoleSource`] that cannot send any
+/// other command.
+pub struct ConsoleStream<S>(pub S);
 
-impl<S: ByteStream> ConsoleSource for ReadOnlyStream<S> {
+impl<S: ByteStream> ConsoleSource for ConsoleStream<S> {
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, CoreError> {
         self.0.read(wait)
     }
 
     fn take_dropped_bytes(&mut self) -> u32 {
         self.0.take_dropped_bytes()
+    }
+
+    fn send_switch(&mut self, switch: TraceSwitch) -> Result<(), CoreError> {
+        self.0.write(&switch.bytes())
     }
 }
 
@@ -107,14 +159,15 @@ pub fn describe_console_summary(summary: &ConsoleSummary) -> String {
 
 /// What the switch does, in one sentence every frontend shows beside it.
 pub const CONSOLE_NOTICE: &str = "Records the adapter's own log lines, from its console (the second USB serial port), to a \
-file. The console is only read; nothing is sent to it.";
+file. It also turns the adapter's ELM327 and J2534 traces on while it records, and off when it \
+stops. Nothing else is sent to the console.";
 
 /// The line shown when a debug log has started. `port` says where the console is: a port name
 /// (`COM6`) on a PC, the USB interface on Android, which has no port name.
 pub fn describe_console_started(path: &str, port: &str) -> String {
     format!(
-        "Debug log recording to {path} from the adapter's console ({port}). The console is only \
-read; nothing is sent to it."
+        "Debug log recording to {path} from the adapter's console ({port}). It turns the traces \
+on and off; nothing else is sent to the console."
     )
 }
 
@@ -136,7 +189,7 @@ pub fn console_log_header(header: &ConsoleLogHeader<'_>) -> Vec<String> {
         "# OpenCarDev-Diag adapter console log".to_owned(),
         format!("# program: opencardev {}", header.program),
         format!("# adapter: {}", header.adapter),
-        "# source: the adapter's console port, read only; nothing was sent to it".to_owned(),
+        "# source: the adapter's console port; only the trace switches were sent to it".to_owned(),
         format!("# evidence: {}", header.evidence.label()),
         format!("# started: {}", utc_text(header.started)),
         "# times: seconds since the capture started, from the host's clock".to_owned(),
@@ -235,14 +288,30 @@ pub enum ConsoleStart<'a> {
     Resumed,
 }
 
+/// Sends each switch and logs it. A switch that cannot be sent is logged and the capture goes on:
+/// the log still records what the console says.
+fn switch_traces<S: ConsoleSource>(
+    source: &mut S,
+    switches: &[TraceSwitch],
+    log: &mut dyn FnMut(&str),
+) {
+    for &switch in switches {
+        match source.send_switch(switch) {
+            Ok(()) => log(&format!("# sent: {}", switch.text())),
+            Err(error) => log(&format!("# could not send {}: {error:?}", switch.text())),
+        }
+    }
+}
+
 /// Reads the console and writes the debug log until `keep_going` says stop or the port is
 /// lost. The header (or the resume note) goes first and the summary last, both through `log`.
+/// The traces are switched on after the header and off when the log is stopped (not when the
+/// port is lost, since there is no console to send to).
 ///
 /// - `elapsed` gives the time since the capture first started; a resumed capture passes the
 ///   original clock, so one file has one time base.
 /// - `keep_going` is asked after every read, including those that returned nothing.
-/// - Passive: the source cannot be written to, and a failed read ends the capture without
-///   failing anything else.
+/// - Only trace switches are sent. A failed read ends the capture without failing anything else.
 pub fn run_console_capture<S: ConsoleSource>(
     source: &mut S,
     start: ConsoleStart<'_>,
@@ -258,6 +327,7 @@ pub fn run_console_capture<S: ConsoleSource>(
         }
         ConsoleStart::Resumed => log(&console_resumed_line(elapsed())),
     }
+    switch_traces(source, &TRACE_ON, log);
     let mut splitter = LineSplitter::default();
     let mut summary = ConsoleSummary {
         lines: 0,
@@ -294,6 +364,9 @@ pub fn run_console_capture<S: ConsoleSource>(
         log(&console_log_line(elapsed(), &text));
         summary.lines += 1;
     }
+    if summary.end == ConsoleEnd::Stopped {
+        switch_traces(source, &TRACE_OFF, log);
+    }
     log(&format!(
         "# summary: {}",
         describe_console_summary(&summary)
@@ -314,6 +387,10 @@ mod tests {
     struct Scripted {
         reads: VecDeque<Result<Option<Vec<u8>>, CoreError>>,
         dropped: VecDeque<u32>,
+        /// Every switch the capture sent, in order.
+        switches: Vec<TraceSwitch>,
+        /// Whether a switch fails to send.
+        refuse: bool,
     }
 
     impl Scripted {
@@ -321,6 +398,8 @@ mod tests {
             Self {
                 reads: reads.into(),
                 dropped: VecDeque::new(),
+                switches: Vec::new(),
+                refuse: false,
             }
         }
     }
@@ -332,6 +411,16 @@ mod tests {
 
         fn take_dropped_bytes(&mut self) -> u32 {
             self.dropped.pop_front().unwrap_or(0)
+        }
+
+        fn send_switch(&mut self, switch: TraceSwitch) -> Result<(), CoreError> {
+            if self.refuse {
+                return Err(CoreError::Transport {
+                    reason: TransportReason::Disconnected,
+                });
+            }
+            self.switches.push(switch);
+            Ok(())
         }
     }
 
@@ -372,7 +461,7 @@ mod tests {
     fn the_started_line_names_the_console_once() {
         assert_eq!(
             describe_console_started("debug-1.log", "COM6"),
-            "Debug log recording to debug-1.log from the adapter's console (COM6). The console is only read; nothing is sent to it."
+            "Debug log recording to debug-1.log from the adapter's console (COM6). It turns the traces on and off; nothing else is sent to the console."
         );
         assert!(
             describe_console_started("d.log", "USB interface 2")
@@ -446,14 +535,18 @@ mod tests {
         assert_eq!(log[0], "# OpenCarDev-Diag adapter console log");
         assert_eq!(log[1], "# program: opencardev 0.1.7");
         assert_eq!(log[2], "# adapter: COM6 (OpenDIAG console)");
-        assert!(log[3].contains("read only; nothing was sent to it"));
+        assert!(log[3].contains("only the trace switches were sent to it"));
         assert_eq!(log[4], "# evidence: bench");
         assert!(log[5].starts_with("# started: 2026-"), "{}", log[5]);
-        assert_eq!(log[7], "(1.500000) I (10) elm327: Set Header to 0x7E0");
+        assert_eq!(log[7], "# sent: trace elm327 on");
+        assert_eq!(log[8], "# sent: trace j2534 on");
+        assert_eq!(log[9], "(1.500000) I (10) elm327: Set Header to 0x7E0");
         assert_eq!(
-            log[8],
+            log[10],
             "(1.500000) I (20) elm327: CAN receive identifier 0x7E8"
         );
+        assert_eq!(log[11], "# sent: trace elm327 off");
+        assert_eq!(log[12], "# sent: trace j2534 off");
         assert_eq!(
             log.last().unwrap(),
             "# summary: 2 lines, 81 bytes received, 0 bytes dropped; stopped by the user."
@@ -526,7 +619,9 @@ mod tests {
             "# the console port was reopened at 12.000000 s; output in between was not captured"
         );
         assert!(!log.iter().any(|l| l.starts_with("# OpenCarDev-Diag")));
-        assert_eq!(log[1], "(12.000000) I (1) a: back");
+        assert_eq!(log[1], "# sent: trace elm327 on");
+        assert_eq!(log[2], "# sent: trace j2534 on");
+        assert_eq!(log[3], "(12.000000) I (1) a: back");
     }
 
     /// SIMULATED. The file name has one rule for every frontend.
@@ -540,14 +635,16 @@ mod tests {
         assert_eq!(console_stamp(time), "20261130-005320");
     }
 
-    /// A stream whose `write` fails the test: the wrapper must never call it.
-    struct NoWrites {
+    /// A byte stream that records what is written to it and replays reads.
+    struct Recording {
         reads: VecDeque<Option<Vec<u8>>>,
+        written: Vec<Vec<u8>>,
     }
 
-    impl ByteStream for NoWrites {
-        fn write(&mut self, _bytes: &[u8]) -> Result<(), CoreError> {
-            panic!("the console capture wrote to the console");
+    impl ByteStream for Recording {
+        fn write(&mut self, bytes: &[u8]) -> Result<(), CoreError> {
+            self.written.push(bytes.to_vec());
+            Ok(())
         }
 
         fn read(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, CoreError> {
@@ -559,11 +656,13 @@ mod tests {
         }
     }
 
-    /// SIMULATED. A byte stream used as a console is only read: a capture over it never writes.
+    /// SIMULATED. A byte stream used as a console writes only the trace switches: on at the start,
+    /// off when the log stops, each with its line end and nothing else.
     #[test]
-    fn a_stream_used_as_a_console_is_never_written_to() {
-        let mut source = ReadOnlyStream(NoWrites {
+    fn a_stream_used_as_a_console_writes_only_the_trace_switches() {
+        let mut source = ConsoleStream(Recording {
             reads: VecDeque::from([Some(b"I (1) a: x\n".to_vec())]),
+            written: Vec::new(),
         });
         let header = header();
         let mut log = Vec::new();
@@ -579,5 +678,82 @@ mod tests {
             },
         );
         assert_eq!(summary.lines, 1);
+        assert_eq!(
+            source.0.written,
+            [
+                b"trace elm327 on\r\n".to_vec(),
+                b"trace j2534 on\r\n".to_vec(),
+                b"trace elm327 off\r\n".to_vec(),
+                b"trace j2534 off\r\n".to_vec(),
+            ]
+        );
+    }
+
+    /// SIMULATED. The switches are sent after the header and logged; a log that the port loss
+    /// ends sends no off switches, since there is no console to send them to.
+    #[test]
+    fn the_switches_are_logged_on_start_and_off_on_a_stop_only() {
+        let mut source = Scripted::new(vec![]);
+        let (log, _) = run(&mut source, 1);
+        let on: Vec<&String> = log
+            .iter()
+            .filter(|l| l.starts_with("# sent: trace"))
+            .collect();
+        assert_eq!(
+            on,
+            [
+                "# sent: trace elm327 on",
+                "# sent: trace j2534 on",
+                "# sent: trace elm327 off",
+                "# sent: trace j2534 off"
+            ]
+        );
+        assert_eq!(
+            source.switches,
+            [
+                TraceSwitch::Elm327On,
+                TraceSwitch::J2534On,
+                TraceSwitch::Elm327Off,
+                TraceSwitch::J2534Off
+            ]
+        );
+
+        let mut lost = Scripted::new(vec![Err(CoreError::Transport {
+            reason: TransportReason::Disconnected,
+        })]);
+        let (log, summary) = run(&mut lost, 5);
+        assert_eq!(summary.end, ConsoleEnd::PortLost);
+        assert_eq!(lost.switches, [TraceSwitch::Elm327On, TraceSwitch::J2534On]);
+        assert!(!log.iter().any(|l| l.contains("trace elm327 off")));
+    }
+
+    /// SIMULATED. A switch that cannot be sent is logged, and the capture still records the console.
+    #[test]
+    fn a_refused_switch_is_logged_and_the_capture_goes_on() {
+        let mut source = Scripted::new(vec![bytes("I (1) a: still here\n")]);
+        source.refuse = true;
+        let (log, summary) = run(&mut source, 2);
+        assert!(
+            log.iter()
+                .any(|l| l.starts_with("# could not send trace elm327 on: "))
+        );
+        assert_eq!(summary.lines, 1);
+        assert!(source.switches.is_empty());
+    }
+
+    /// SIMULATED. Only the four trace switch lines, with their line end, are accepted by the check
+    /// every console write passes through.
+    #[test]
+    fn only_the_trace_switch_lines_are_allowed_through() {
+        for switch in TRACE_ON.iter().chain(TRACE_OFF.iter()) {
+            assert!(is_trace_switch(&switch.bytes()));
+        }
+        assert!(!is_trace_switch(b"trace elm327 on"));
+        assert!(!is_trace_switch(b"trace elm327 on\n"));
+        assert!(!is_trace_switch(b"trace elm327 on\r\n\r\n"));
+        assert!(!is_trace_switch(b"trace elm327 on \r\n"));
+        assert!(!is_trace_switch(b"version\r\n"));
+        assert!(!is_trace_switch(b"ctrl reset\r\n"));
+        assert!(!is_trace_switch(b""));
     }
 }

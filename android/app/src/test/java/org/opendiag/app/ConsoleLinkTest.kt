@@ -8,10 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** The debug log's console link: reads pass through, every write fails. JVM, fake port. */
-class ReadOnlyLinkTest {
+/** The debug log's console link: reads pass through; a write reaches the port only when allowed. JVM, fake port. */
+class ConsoleLinkTest {
     private class FakeLink : SerialLink {
-        var written = 0
+        val written = mutableListOf<ByteArray>()
         var closed = false
 
         override fun read(buffer: ByteArray, timeoutMs: Int): Int {
@@ -20,7 +20,7 @@ class ReadOnlyLinkTest {
         }
 
         override fun write(bytes: ByteArray) {
-            written++
+            written += bytes
         }
 
         override fun close() {
@@ -28,10 +28,12 @@ class ReadOnlyLinkTest {
         }
     }
 
+    private val traceSwitch = "trace elm327 on\r\n".toByteArray()
+
     @Test
     fun readsGoThroughAndCloseIsPassedOn() {
         val inner = FakeLink()
-        val link = ReadOnlyLink(inner)
+        val link = ConsoleLink(inner) { false }
         val buffer = ByteArray(32)
 
         val n = link.read(buffer, 100)
@@ -43,17 +45,28 @@ class ReadOnlyLinkTest {
     }
 
     @Test
-    fun aWriteFailsAndNeverReachesTheConsole() {
+    fun aWriteTheCoreAllowsReachesTheConsole() {
         val inner = FakeLink()
-        val link = ReadOnlyLink(inner)
+        val link = ConsoleLink(inner) { it.contentEquals(traceSwitch) }
+
+        link.write(traceSwitch)
+
+        assertEquals(1, inner.written.size)
+        assertArrayEquals(traceSwitch, inner.written[0])
+    }
+
+    @Test
+    fun aWriteTheCoreRefusesFailsAndNeverReachesTheConsole() {
+        val inner = FakeLink()
+        val link = ConsoleLink(inner) { false }
 
         try {
             link.write(byteArrayOf(0x76, 0x0D))
-            fail("a write to the console was accepted")
+            fail("a refused write was accepted")
         } catch (e: IOException) {
-            assertTrue(e.message!!.contains("read only"))
+            assertTrue(e.message!!.contains("trace switches"))
         }
 
-        assertEquals(0, inner.written)
+        assertEquals(0, inner.written.size)
     }
 }

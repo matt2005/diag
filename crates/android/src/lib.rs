@@ -531,10 +531,17 @@ pub struct ConsoleOutcome {
     pub summary: String,
 }
 
+/// Whether the console pipe may be written with `bytes`: only the trace switches, exactly as the
+/// capture sends them. Kotlin's console link asks this before every write and refuses the rest.
+#[uniffi::export]
+pub fn console_write_allowed(bytes: Vec<u8>) -> bool {
+    opencardev_monitor::is_trace_switch(&bytes)
+}
+
 /// Records the adapter's console behind `pipe` (its second USB serial port) as a debug log:
 /// every line goes to `listener` until it says stop or the port is lost. `adapter` names what
-/// Kotlin opened and `evidence` is what the user said the log is. Passive: the shared capture
-/// only reads the pipe, and its `write` is never called. Blocks for the length of the log, so
+/// Kotlin opened and `evidence` is what the user said the log is. The capture writes only the
+/// trace switches (on at the start, off when stopped). Blocks for the length of the log, so
 /// call it from a worker thread of its own, beside the adapter's data port.
 #[uniffi::export]
 pub fn console_capture(
@@ -543,7 +550,7 @@ pub fn console_capture(
     evidence: MonitorEvidence,
     listener: Arc<dyn ConsoleListener>,
 ) -> ConsoleOutcome {
-    let mut source = opencardev_monitor::ReadOnlyStream(elm327::PipeStream::new(pipe));
+    let mut source = opencardev_monitor::ConsoleStream(elm327::PipeStream::new(pipe));
     let header = opencardev_monitor::ConsoleLogHeader {
         program: opencardev_core::VERSION,
         adapter: &adapter,

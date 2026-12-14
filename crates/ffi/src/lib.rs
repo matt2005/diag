@@ -1062,11 +1062,11 @@ mod tests {
             debug_log_file_name(1_796_000_000),
             "debug-20261130-005320.log"
         );
-        assert!(debug_log_notice().contains("only read"));
+        assert!(debug_log_notice().contains("turns the adapter's ELM327 and J2534 traces on"));
         assert_eq!(
             debug_log_started_line("debug-1.log".to_owned(), "USB interface 2".to_owned()),
             "Debug log recording to debug-1.log from the adapter's console (USB interface 2). \
-The console is only read; nothing is sent to it."
+It turns the traces on and off; nothing else is sent to the console."
         );
     }
 

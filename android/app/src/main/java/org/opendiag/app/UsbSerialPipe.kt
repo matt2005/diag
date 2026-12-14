@@ -42,13 +42,22 @@ interface SerialLink {
 }
 
 /**
- * A serial link that can only be read, for the adapter's console. The firmware shell behind that
- * port can change the adapter (modes, pin drivers), so the debug log never writes to it: the core
- * capture never calls write, and this makes any call fail as well.
+ * The adapter's console link. Reads pass through. A write reaches the port only when [allowed] says
+ * so: the Rust core decides which bytes the console may take (the trace switches, and nothing else),
+ * because the firmware shell behind that port can change the adapter. Anything refused fails here and
+ * never reaches the console.
  */
-internal class ReadOnlyLink(private val inner: SerialLink) : SerialLink {
+internal class ConsoleLink(
+    private val inner: SerialLink,
+    private val allowed: (ByteArray) -> Boolean,
+) : SerialLink {
     override fun read(buffer: ByteArray, timeoutMs: Int): Int = inner.read(buffer, timeoutMs)
-    override fun write(bytes: ByteArray) = throw IOException("the adapter's console is read only")
+
+    override fun write(bytes: ByteArray) {
+        if (!allowed(bytes)) throw IOException("the adapter's console accepts only the trace switches")
+        inner.write(bytes)
+    }
+
     override fun close() = inner.close()
 }
 

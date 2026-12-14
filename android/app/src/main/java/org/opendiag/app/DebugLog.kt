@@ -43,7 +43,7 @@ sealed interface DebugLogUiState {
  * The debug log: records the adapter's console (its second USB serial port) to a new file from the
  * switch going on to it going off. The capture, the cleaning and timing of the lines, the header
  * and the summary are the shared Rust (`console_capture`); this opens the port, owns the file and
- * the thread, and nothing more. Passive: the console pipe is read only.
+ * the thread, and nothing more. The only writes it allows are the trace switches the Rust capture sends.
  *
  * It runs on a thread of its own and never uses the scan worker, so it records beside whatever
  * holds the adapter's data port. [deliver] hands a callback to the main thread.

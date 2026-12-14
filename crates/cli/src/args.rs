@@ -93,8 +93,9 @@ the adapter to a vehicle without written authorization (OD-14).
 lines, from its console, to a new file debug-<date>-<time>.log in <dir> while the command runs.
 The console is the adapter's second USB serial port: it is found as the one OpenDIAG port on USB
 interface 2, or named with --debug-port <name> (required with two adapters, or where the
-interface number is not reported). It is only read, never written to, and an existing file is
-never overwritten. `adapters --transport elm327` lists the ports.
+interface number is not reported). The only things it writes to the console are the trace switches
+(`trace elm327` and `trace j2534`, on at the start and off at the end), and an existing file is never
+overwritten. `adapters --transport elm327` lists the ports.
 
 Exit codes: 0 success, 1 operational failure or not confirmed, 2 usage error.";
 

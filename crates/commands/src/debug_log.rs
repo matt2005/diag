@@ -5,8 +5,8 @@
 //! (cleaning, stamping, header, summary, the file name) is in `opencardev_monitor::console`;
 //! Android has the same switch through UniFFI and the same module.
 //!
-//! Passive: the console port is opened and only read. Nothing is written to it, so a debug
-//! log cannot change the adapter.
+//! The console port is opened for the trace switches only: on at the start, off when the log
+//! stops. Nothing else is written to it, because the console shell can change the adapter.
 
 use std::fs::OpenOptions;
 use std::io::{self, LineWriter, Write};
@@ -17,7 +17,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime};
 
 use opencardev_monitor::{
-    ConsoleLogHeader, ConsoleSource, ConsoleStart, ConsoleSummary, Evidence, ReadOnlyStream,
+    ConsoleLogHeader, ConsoleSource, ConsoleStart, ConsoleStream, ConsoleSummary, Evidence,
     console_log_name, console_stamp, describe_console_started, describe_console_summary,
     run_console_capture,
 };
@@ -69,7 +69,7 @@ impl DebugLog {
             .map_err(|error| Failure::Operation(error.to_string()))?;
         let path = directory.join(console_log_name(&console_stamp(SystemTime::now())));
         Self::run(
-            ReadOnlyStream(stream),
+            ConsoleStream(stream),
             path,
             format!("{name} (OpenDIAG console)"),
             &name,
@@ -212,10 +212,11 @@ mod tests {
     use std::time::Duration;
 
     use opencardev_core::CoreError;
+    use opencardev_monitor::TraceSwitch;
 
     use super::*;
 
-    /// A console that replays what it was given, then stays quiet.
+    /// A console that replays what it was given, then stays quiet. Switches are accepted.
     struct Scripted(Arc<Mutex<VecDeque<Vec<u8>>>>);
 
     impl ConsoleSource for Scripted {
@@ -229,6 +230,10 @@ mod tests {
 
         fn take_dropped_bytes(&mut self) -> u32 {
             0
+        }
+
+        fn send_switch(&mut self, _switch: TraceSwitch) -> Result<(), CoreError> {
+            Ok(())
         }
     }
 

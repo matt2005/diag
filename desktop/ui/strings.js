@@ -77,7 +77,7 @@ const STRINGS = {
   monitorReviewButton: "Review capture",
   // Debug log
   debugHeading: "Debug log",
-  debugHint: "Needs the OpenDIAG adapter on USB. Records the adapter's own log lines, from its console (its second serial port), to a new file while the switch is on. The console is only read; nothing is sent to it. Leave the port empty to find the console by its USB interface; name it when two adapters are connected.",
+  debugHint: "Needs the OpenDIAG adapter on USB. Records the adapter's own log lines, from its console (its second serial port), to a new file while the switch is on. It turns the adapter's traces on while it records and off when it stops; nothing else is sent to the console. Leave the port empty to find the console by its USB interface; name it when two adapters are connected.",
   debugOnLabel: "Record the adapter's console",
   debugFolderLabel: "Folder",
   debugPortLabel: "Console port (empty: find it)",

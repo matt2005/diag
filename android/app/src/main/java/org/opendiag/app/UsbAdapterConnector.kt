@@ -15,6 +15,7 @@ import com.hoho.android.usbserial.driver.ProbeTable
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.io.IOException
+import uniffi.opencardev_android.consoleWriteAllowed
 
 /** Why no pipe was opened. The screen shows these; none is an `FfiError`. */
 enum class UsbOpenFailure { NoSupport, NoAdapter, PermissionDenied, OpenFailed, RequestPending }
@@ -218,13 +219,13 @@ class UsbAdapterConnector(private val context: Context) {
 
     /**
      * Opens the adapter's console (port index 1) for the debug log, on a connection of its own so
-     * it runs beside whatever holds the data port. The pipe is read only: its link refuses every
-     * write, because the console shell can change the adapter. Blocking USB setup: call from the
-     * debug log's own thread, not the scan worker.
+     * it runs beside whatever holds the data port. The link refuses every write except the trace
+     * switches, which the Rust core checks (the console shell can change the adapter). Blocking USB
+     * setup: call from the debug log's own thread, not the scan worker.
      */
     fun openConsole(device: UsbDevice): UsbSerialPipe {
         val port = openPort(device, CONSOLE_PORT_INDEX)
-        val pipe = UsbSerialPipe(ReadOnlyLink(PortLink(port)))
+        val pipe = UsbSerialPipe(ConsoleLink(PortLink(port), ::consoleWriteAllowed))
         consolePipe = pipe
         return pipe
     }

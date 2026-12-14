@@ -830,21 +830,21 @@ mod tests {
     /// counts the writes it is given.
     struct ConsoleScript {
         chunks: Mutex<VecDeque<Vec<u8>>>,
-        writes: Mutex<u32>,
+        written: Mutex<Vec<Vec<u8>>>,
     }
 
     impl ConsoleScript {
         fn new(text: &str, size: usize) -> Self {
             Self {
                 chunks: Mutex::new(text.as_bytes().chunks(size).map(<[u8]>::to_vec).collect()),
-                writes: Mutex::new(0),
+                written: Mutex::new(Vec::new()),
             }
         }
     }
 
     impl BytePipe for ConsoleScript {
-        fn write(&self, _bytes: Vec<u8>) -> Result<(), PipeError> {
-            *self.writes.lock().unwrap() += 1;
+        fn write(&self, bytes: Vec<u8>) -> Result<(), PipeError> {
+            self.written.lock().unwrap().push(bytes);
             Ok(())
         }
         fn read(&self, _timeout_ms: u32) -> Result<Option<Vec<u8>>, PipeError> {
@@ -877,10 +877,11 @@ mod tests {
         }
     }
 
-    /// SIMULATED. A debug log over the pipe is passive: the header, the cleaned and timed
-    /// console lines and the summary reach the listener, and nothing is written to the pipe.
+    /// SIMULATED. A debug log over the pipe writes only the trace switches, on at the start and off
+    /// when it stops. The header, the cleaned and timed console lines and the summary reach the
+    /// listener.
     #[test]
-    fn a_debug_log_over_a_pipe_never_writes_to_it() {
+    fn a_debug_log_over_a_pipe_writes_only_the_trace_switches() {
         let pipe = Arc::new(ConsoleScript::new(
             "\u{1b}[0;32mI (10) elm327: Set Header to 0x7E0\u{1b}[0m\r\nI (20) elm327: next\r\n",
             9,
@@ -897,7 +898,15 @@ mod tests {
             listener.clone(),
         );
 
-        assert_eq!(*pipe.writes.lock().unwrap(), 0);
+        assert_eq!(
+            *pipe.written.lock().unwrap(),
+            [
+                b"trace elm327 on\r\n".to_vec(),
+                b"trace j2534 on\r\n".to_vec(),
+                b"trace elm327 off\r\n".to_vec(),
+                b"trace j2534 off\r\n".to_vec(),
+            ]
+        );
         assert_eq!((outcome.lines, outcome.port_lost), (2, false));
         let lines = listener.lines.lock().unwrap();
         assert_eq!(lines[0], "# OpenCarDev-Diag adapter console log");

@@ -26,10 +26,10 @@ pub use config::{
     MAX_SECONDS, MonitorConfig,
 };
 pub use console::{
-    CONSOLE_NOTICE, ConsoleEnd, ConsoleLogHeader, ConsoleSource, ConsoleStart, ConsoleSummary,
-    LineSplitter, ReadOnlyStream, clean_line, console_log_header, console_log_line,
-    console_log_name, console_resumed_line, console_stamp, describe_console_started,
-    describe_console_summary, run_console_capture,
+    CONSOLE_NOTICE, ConsoleEnd, ConsoleLogHeader, ConsoleSource, ConsoleStart, ConsoleStream,
+    ConsoleSummary, LineSplitter, TRACE_OFF, TRACE_ON, TraceSwitch, clean_line, console_log_header,
+    console_log_line, console_log_name, console_resumed_line, console_stamp,
+    describe_console_started, describe_console_summary, is_trace_switch, run_console_capture,
 };
 pub use format::{
     FORM_HINT, LOST_LINE, LOST_NOTICE, LogFormat, LogHeader, MONITOR_NOTICE, MonitorFrame,
