@@ -1,8 +1,4 @@
 <!doctype html>
-<!-- SPDX-License-Identifier: GPL-3.0-only -->
-<!-- The words of this window live in the STRINGS object at the top of app.js. An element with
-     data-text="key" is filled from it at start-up, and data-placeholder="key" fills a placeholder;
-     write no English here. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -11,177 +7,227 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="banner" data-text="bannerReadOnly"></header>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- The words of this window live in the STRINGS object in strings.js. An element with
+     data-text="key" is filled from it at start-up, and data-placeholder="key" fills a placeholder;
+     write no English here. -->
+<div class="app">
+  <header class="top">
+    <span class="name" data-text="pageTitle"></span>
+    <span class="status">
+      <span class="chip" id="chip-transport"></span>
+      <span class="chip" id="chip-device"></span>
+      <span class="chip ro" data-text="readOnlyBadge"></span>
+    </span>
+  </header>
 
-  <main>
-    <section>
-      <h2 data-text="adapterHeading"></h2>
-      <div class="row">
-        <label><input type="radio" name="transport" value="j2534" checked> <span data-text="adapterJ2534Label"></span></label>
-        <label><input type="radio" name="transport" value="elm327"> <span data-text="adapterElm327Label"></span></label>
-      </div>
-      <div class="row">
-        <label><span data-text="adapterFoundLabel"></span> <select id="choice" disabled></select></label>
-        <button id="list-adapters" type="button" data-text="adapterRefreshButton"></button>
-      </div>
-      <div id="j2534-fields" class="row">
-        <label><span data-text="adapterDriverLabel"></span> <input id="driver" type="text" size="44" spellcheck="false"></label>
-        <label><span data-text="adapterDeviceLabel"></span> <input id="device" type="text" size="20" spellcheck="false"></label>
-      </div>
-      <div id="elm327-fields" class="row" hidden>
-        <label><span data-text="adapterPortLabel"></span> <input id="port" type="text" size="20" spellcheck="false"></label>
-      </div>
-      <div class="row">
-        <button id="adapter-info" type="button" data-text="adapterInfoButton"></button>
-        <button id="read-voltage" type="button" data-text="adapterVoltageButton"></button>
-      </div>
-    </section>
+  <nav class="rail">
+    <button class="nav-item" type="button" data-nav="adapter" data-text="navAdapter"></button>
+    <button class="nav-item" type="button" data-nav="read" data-text="navRead"></button>
+    <button class="nav-item" type="button" data-nav="monitor" data-text="navMonitor"></button>
+    <button class="nav-item" type="button" data-nav="terminal" data-text="navTerminal"></button>
+  </nav>
 
-    <section>
-      <h2 data-text="didHeading"></h2>
-      <div class="row">
-        <label><span data-text="didRequestLabel"></span> <input id="request-id" type="text" size="10" spellcheck="false"></label>
-        <label><span data-text="didReplyLabel"></span> <input id="response-id" type="text" size="10" spellcheck="false"></label>
-        <label><span data-text="didDidLabel"></span> <input id="did" type="text" size="8" spellcheck="false"></label>
-        <button id="plan-read" type="button" data-text="didReviewButton"></button>
-      </div>
-    </section>
+  <main class="content">
+    <div class="page" data-page="adapter">
+      <p class="sub" data-text="bannerReadOnly"></p>
 
-    <section>
-      <h2 data-text="vinHeading"></h2>
-      <p class="hint" data-text="vinHint"></p>
-      <div class="row">
-        <label><span data-text="vinMethodLabel"></span>
-          <select id="vin-method">
-            <option value="did" data-text="vinMethodDid"></option>
-            <option value="obd" data-text="vinMethodObd"></option>
-            <option value="functional" data-text="vinMethodFunctional"></option>
-          </select>
-        </label>
-        <span id="vin-ecu-fields">
-          <label><span data-text="didRequestLabel"></span> <input id="vin-request-id" type="text" size="10" spellcheck="false"></label>
-          <label><span data-text="didReplyLabel"></span> <input id="vin-response-id" type="text" size="10" spellcheck="false"></label>
-        </span>
-        <button id="plan-vin" type="button" data-text="vinReviewButton"></button>
-      </div>
-    </section>
+      <section>
+        <h2 data-text="adapterHeading"></h2>
+        <div class="row">
+          <span data-text="adapterTransportLabel"></span>
+          <label><input type="radio" name="transport" value="j2534" checked> <span data-text="adapterJ2534Label"></span></label>
+          <label><input type="radio" name="transport" value="elm327"> <span data-text="adapterElm327Label"></span></label>
+        </div>
+        <div class="row">
+          <label><span data-text="adapterFoundLabel"></span> <select id="choice" disabled></select></label>
+          <button id="list-adapters" type="button" data-text="adapterRefreshButton"></button>
+        </div>
+        <div id="j2534-fields" class="row">
+          <label><span data-text="adapterDriverLabel"></span> <input id="driver" type="text" size="44" spellcheck="false"></label>
+          <label><span data-text="adapterDeviceLabel"></span> <input id="device" type="text" size="20" spellcheck="false"></label>
+        </div>
+        <div id="elm327-fields" class="row" hidden>
+          <label><span data-text="adapterPortLabel"></span> <input id="port" type="text" size="20" spellcheck="false"></label>
+        </div>
+        <div class="row">
+          <button id="adapter-info" type="button" data-text="adapterInfoButton"></button>
+          <button id="read-voltage" type="button" data-text="adapterVoltageButton"></button>
+        </div>
+      </section>
 
-    <section>
-      <h2 data-text="dtcsHeading"></h2>
-      <p class="hint" data-text="dtcsHint"></p>
-      <div class="row">
-        <label><span data-text="dtcsListLabel"></span>
-          <select id="dtc-list">
-            <option value="stored" data-text="dtcsListStored"></option>
-            <option value="pending" data-text="dtcsListPending"></option>
-            <option value="permanent" data-text="dtcsListPermanent"></option>
-          </select>
-        </label>
-        <button id="plan-dtcs" type="button" data-needs="elm327" data-text="dtcsReviewButton"></button>
-      </div>
-    </section>
+      <section>
+        <h2 data-text="debugHeading"></h2>
+        <p class="hint" data-text="debugHint"></p>
+        <div class="row">
+          <label><input id="debug-on" type="checkbox"> <span data-text="debugOnLabel"></span></label>
+          <label><span data-text="debugFolderLabel"></span> <input id="debug-folder" type="text" size="30" spellcheck="false"></label>
+          <label><span data-text="debugPortLabel"></span> <input id="debug-port" type="text" size="10" spellcheck="false"></label>
+          <label><span data-text="debugEvidenceLabel"></span>
+            <select id="debug-evidence">
+              <option value="" data-text="evidenceNotStated"></option>
+              <option value="bench" data-text="evidenceBench"></option>
+              <option value="vehicle" data-text="evidenceVehicle"></option>
+            </select>
+          </label>
+        </div>
+        <div id="debug-status" role="status"></div>
+      </section>
 
-    <section>
-      <h2 data-text="currentHeading"></h2>
-      <p class="hint" data-text="currentHint"></p>
-      <div class="row">
-        <button id="plan-current" type="button" data-needs="elm327" data-text="currentReviewButton"></button>
-      </div>
-    </section>
+      <section>
+        <h2 data-text="scanHeading"></h2>
+        <p class="hint" data-text="scanHint"></p>
+        <div class="row">
+          <label><span data-text="scanPairsLabel"></span> <input id="scan-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
+          <button id="plan-scan" type="button" data-needs="j2534" data-text="scanReviewButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-scan" data-text="scanNeedsJ2534" hidden></p>
+      </section>
+    </div>
 
-    <section>
-      <h2 data-text="findHeading"></h2>
-      <p class="hint" data-text="findHint"></p>
-      <div class="row">
-        <label><span data-text="findPairsLabel"></span> <input id="find-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
-        <button id="plan-find" type="button" data-needs="elm327" data-text="findReviewButton"></button>
-      </div>
-    </section>
+    <div class="page" data-page="read" hidden>
+      <p class="sub" data-text="readScreenSub"></p>
 
-    <section>
-      <h2 data-text="scanHeading"></h2>
-      <p class="hint" data-text="scanHint"></p>
-      <div class="row">
-        <label><span data-text="scanPairsLabel"></span> <input id="scan-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
-        <button id="plan-scan" type="button" data-needs="j2534" data-text="scanReviewButton"></button>
-      </div>
-    </section>
+      <section>
+        <h2 data-text="targetHeading"></h2>
+        <p class="hint" data-text="targetHint"></p>
+        <div class="row">
+          <label><span data-text="didRequestLabel"></span> <input id="target-request-id" type="text" size="10" spellcheck="false"></label>
+          <label><span data-text="didReplyLabel"></span> <input id="target-response-id" type="text" size="10" spellcheck="false"></label>
+        </div>
+      </section>
 
-    <section>
-      <h2 data-text="terminalHeading"></h2>
-      <p class="hint" data-text="terminalHint"></p>
-      <div class="row">
-        <label><span data-text="terminalCommandLabel"></span> <input id="terminal-command" type="text" size="30" spellcheck="false" autocomplete="off"></label>
-        <button id="plan-terminal" type="button" data-needs="elm327" data-text="terminalReviewButton"></button>
-      </div>
-      <div id="terminal-refusal" class="refusal"></div>
-      <p id="terminal-notice" class="hint"></p>
-    </section>
+      <section>
+        <h2 data-text="didHeading"></h2>
+        <div class="row">
+          <label><span data-text="didDidLabel"></span> <input id="did" type="text" size="8" spellcheck="false"></label>
+          <button id="plan-read" type="button" data-text="didReviewButton"></button>
+        </div>
+      </section>
 
-    <section>
-      <h2 data-text="monitorHeading"></h2>
-      <p class="hint" data-text="monitorHint"></p>
-      <div class="row">
-        <label><span data-text="monitorBitrateLabel"></span> <input id="monitor-bitrate" type="text" size="10" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
-        <label><span data-text="monitorSecondsLabel"></span> <input id="monitor-seconds" type="text" size="6" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
-        <label><span data-text="monitorFramesLabel"></span> <input id="monitor-frames" type="text" size="8" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
-      </div>
-      <div class="row">
-        <label><span data-text="monitorEvidenceLabel"></span>
-          <select id="monitor-evidence">
-            <option value="" data-text="evidenceNotStated"></option>
-            <option value="bench" data-text="evidenceBench"></option>
-            <option value="vehicle" data-text="evidenceVehicle"></option>
-          </select>
-        </label>
-        <label><span data-text="monitorFormatLabel"></span>
-          <select id="monitor-format">
-            <option value="candump" data-text="monitorFormatCandump"></option>
-            <option value="csv" data-text="monitorFormatCsv"></option>
-          </select>
-        </label>
-        <label><span data-text="monitorOutLabel"></span> <input id="monitor-out" type="text" size="30" spellcheck="false"></label>
-        <button id="plan-monitor" type="button" data-needs="elm327" data-text="monitorReviewButton"></button>
-      </div>
-    </section>
+      <section>
+        <h2 data-text="vinHeading"></h2>
+        <p class="hint" data-text="vinHint"></p>
+        <div class="row">
+          <label><span data-text="vinMethodLabel"></span>
+            <select id="vin-method">
+              <option value="did" data-text="vinMethodDid"></option>
+              <option value="obd" data-text="vinMethodObd"></option>
+              <option value="functional" data-text="vinMethodFunctional"></option>
+            </select>
+          </label>
+          <button id="plan-vin" type="button" data-text="vinReviewButton"></button>
+        </div>
+        <p class="why" id="vin-target-reason" data-text="vinTargetReason" hidden></p>
+      </section>
 
-    <section>
-      <h2 data-text="debugHeading"></h2>
-      <p class="hint" data-text="debugHint"></p>
-      <div class="row">
-        <label><input id="debug-on" type="checkbox"> <span data-text="debugOnLabel"></span></label>
-        <label><span data-text="debugFolderLabel"></span> <input id="debug-folder" type="text" size="30" spellcheck="false"></label>
-        <label><span data-text="debugPortLabel"></span> <input id="debug-port" type="text" size="10" spellcheck="false"></label>
-        <label><span data-text="debugEvidenceLabel"></span>
-          <select id="debug-evidence">
-            <option value="" data-text="evidenceNotStated"></option>
-            <option value="bench" data-text="evidenceBench"></option>
-            <option value="vehicle" data-text="evidenceVehicle"></option>
-          </select>
-        </label>
-      </div>
-      <div id="debug-status" role="status"></div>
-    </section>
+      <section>
+        <h2 data-text="dtcsHeading"></h2>
+        <p class="hint" data-text="dtcsHint"></p>
+        <div class="row">
+          <label><span data-text="dtcsListLabel"></span>
+            <select id="dtc-list">
+              <option value="stored" data-text="dtcsListStored"></option>
+              <option value="pending" data-text="dtcsListPending"></option>
+              <option value="permanent" data-text="dtcsListPermanent"></option>
+            </select>
+          </label>
+          <button id="plan-dtcs" type="button" data-needs="elm327" data-text="dtcsReviewButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-dtcs" data-text="needsElm327Reason" hidden></p>
+      </section>
 
-    <section>
-      <h2 data-text="outputHeading"></h2>
-      <div class="row"><button id="stop-run" type="button" disabled data-text="outputStopButton"></button></div>
-      <div id="status" role="status"></div>
-      <h3 id="output-title"></h3>
-      <pre id="output"></pre>
-    </section>
+      <section>
+        <h2 data-text="currentHeading"></h2>
+        <p class="hint" data-text="currentHint"></p>
+        <div class="row">
+          <button id="plan-current" type="button" data-needs="elm327" data-text="currentReviewButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-current" data-text="needsElm327Reason" hidden></p>
+      </section>
+
+      <section>
+        <h2 data-text="findHeading"></h2>
+        <p class="hint" data-text="findHint"></p>
+        <div class="row">
+          <label><span data-text="findPairsLabel"></span> <input id="find-pairs" type="text" size="40" value="7E0:7E8" spellcheck="false"></label>
+          <button id="plan-find" type="button" data-needs="elm327" data-text="findReviewButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-find" data-text="needsElm327Reason" hidden></p>
+      </section>
+    </div>
+
+    <div class="page" data-page="monitor" hidden>
+      <p class="sub" data-text="monitorScreenSub"></p>
+
+      <section>
+        <h2 data-text="monitorHeading"></h2>
+        <p class="hint" data-text="monitorHint"></p>
+        <div class="row">
+          <label><span data-text="monitorBitrateLabel"></span> <input id="monitor-bitrate" type="text" size="10" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
+          <label><span data-text="monitorSecondsLabel"></span> <input id="monitor-seconds" type="text" size="6" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
+          <label><span data-text="monitorFramesLabel"></span> <input id="monitor-frames" type="text" size="8" spellcheck="false" data-placeholder="monitorDefaultPlaceholder"></label>
+        </div>
+        <div class="row">
+          <label><span data-text="monitorEvidenceLabel"></span>
+            <select id="monitor-evidence">
+              <option value="" data-text="evidenceNotStated"></option>
+              <option value="bench" data-text="evidenceBench"></option>
+              <option value="vehicle" data-text="evidenceVehicle"></option>
+            </select>
+          </label>
+          <label><span data-text="monitorFormatLabel"></span>
+            <select id="monitor-format">
+              <option value="candump" data-text="monitorFormatCandump"></option>
+              <option value="csv" data-text="monitorFormatCsv"></option>
+            </select>
+          </label>
+          <label><span data-text="monitorOutLabel"></span> <input id="monitor-out" type="text" size="30" spellcheck="false"></label>
+          <button id="plan-monitor" type="button" data-needs="elm327" data-text="monitorReviewButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-monitor" data-text="needsElm327Reason" hidden></p>
+      </section>
+    </div>
+
+    <div class="page" data-page="terminal" hidden>
+      <p class="sub" data-text="terminalScreenSub"></p>
+
+      <section>
+        <h2 data-text="terminalHeading"></h2>
+        <p class="hint" data-text="terminalHint"></p>
+        <div class="row">
+          <label><span data-text="terminalCommandLabel"></span> <input id="terminal-command" type="text" size="30" spellcheck="false" autocomplete="off"></label>
+          <button id="plan-terminal" type="button" data-needs="elm327" data-text="terminalReviewButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-terminal" data-text="needsElm327Reason" hidden></p>
+        <div id="terminal-refusal" class="refusal"></div>
+        <p id="terminal-notice" class="hint"></p>
+      </section>
+    </div>
   </main>
 
-  <dialog id="confirm">
-    <h2 data-text="confirmHeading"></h2>
-    <pre id="confirm-lines"></pre>
-    <p id="confirm-expiry"></p>
+  <aside class="pane">
     <div class="row">
-      <button id="confirm-run" type="button" data-text="confirmRunButton"></button>
-      <button id="confirm-cancel" type="button" data-text="confirmCancelButton"></button>
+      <h2 data-text="outputHeading"></h2>
+      <button id="stop-run" type="button" disabled data-text="outputStopButton"></button>
     </div>
-  </dialog>
+    <div id="status" role="status"></div>
+    <h3 id="output-title"></h3>
+    <pre id="output"></pre>
+  </aside>
+</div>
 
-  <script src="app.js"></script>
+<dialog id="confirm">
+  <h2 data-text="confirmHeading"></h2>
+  <pre id="confirm-lines"></pre>
+  <p id="confirm-expiry"></p>
+  <div class="row">
+    <button id="confirm-run" type="button" data-text="confirmRunButton"></button>
+    <button id="confirm-cancel" type="button" data-text="confirmCancelButton"></button>
+  </div>
+</dialog>
+
+<script src="strings.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@ workspace `agent.md` ("Translation rules").
 |---|---|---|
 | Text Rust produces: failures, results, confirmations, plan lines | `crates/present`; failures are in the catalogue, `crates/present/src/message.rs` | a new `Locale` and a new `render` arm |
 | Android's own words (buttons, headings, notices) | `android/app/src/main/res/values/strings.xml` | Android's resource system (`values-<locale>/strings.xml`) |
-| The desktop window's own words | the `STRINGS` object at the top of `desktop/ui/app.js` | a second object per language, chosen from `navigator.language` (not built: only English exists) |
+| The desktop window's own words | the `STRINGS` object in `desktop/ui/strings.js` (loaded before `app.js`) | a second object per language, chosen from `navigator.language` (not built: only English exists) |
 
 Only the failures are in the catalogue so far. The other `present` modules (find-ECU lines, DTC
 lines, scan cards, plan and confirmation text) still write English directly and move over one at a

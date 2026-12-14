@@ -32,13 +32,13 @@ Evidence labels: **desktop** (the window ran, no adapter), **bench** (an OpenDIA
 
 No approval needed beyond running the program. Nothing is sent to any device.
 
-1. The exe starts. The window title says "(read-only)" and the green read-only banner shows. If it reports a missing DLL, note the exact text.
+1. The exe starts. The window title says "(read-only)", the top bar shows the Read-only mark, and the Adapter screen opens with its read-only line. If it reports a missing DLL, note the exact text.
 2. With **J2534 driver** selected, the adapter list fills on start. Without the x64 driver installed it shows the registered entries greyed out with their reason, or "No J2534 devices are registered."
 3. Switch to **ELM327 serial**. The list shows the OpenDIAG serial ports, or says none were found. Neither case hangs.
-4. Terminal, ELM327 selected: type `ATRV`. No sentence shows, and "Review send" enables. Type `04`. The allow-list sentence shows and the button stays off. Clear the box: the button is off and no sentence shows.
-5. DID section, empty fields, "Review read": a typed error appears in the status line (the shared parser's text). No dialog opens.
+4. Terminal screen (left rail), ELM327 selected: type `ATRV`. No sentence shows, and "Review send" enables. Type `04`. The allow-list sentence shows and the button stays off. Clear the box: the button is off and no sentence shows.
+5. Read screen, DID section, empty fields, "Review read": a typed error appears in the status line in the Output pane (the shared parser's text). No dialog opens.
 6. Press Escape in an open dialog, if one opens: it is a cancel, nothing is sent.
-7. Note any section that does not respond, and the browser-console text if you can open it (it is a WebView2 window, so right-click and Inspect may be off).
+7. Note any screen or section that does not respond, and the browser-console text if you can open it (it is a WebView2 window, so right-click and Inspect may be off).
 
 Settles: the page's script runs, the command names match, the IPC argument names, the CSP does not block the page.
 

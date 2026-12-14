@@ -6,11 +6,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.opencardev_android.AdapterInfo
 import uniffi.opencardev_android.describeAdapterInfo
+import uniffi.opencardev_ffi.describeUsbScan
 import uniffi.opencardev_ffi.ecuTitle
 import uniffi.opencardev_ffi.pidFailureLine
 import uniffi.opencardev_ffi.pidValueLine
@@ -28,7 +33,8 @@ sealed interface ScanUiState {
 /**
  * Scan results over whatever pipe [onRun] uses. The caller says where the bytes come from.
  * The USB button is disabled while [usbEnabled] is false, that is while another section holds
- * the adapter.
+ * the adapter. The USB scan is sent only after the confirmation dialog's "Send scan" is pressed;
+ * the dialog text is worded in Rust (`describeUsbScan`).
  */
 @Composable
 fun ScanScreen(
@@ -39,25 +45,47 @@ fun ScanScreen(
     onRunUsb: (() -> Unit)? = null,
     usbEnabled: Boolean = true,
 ) {
+    var confirming by remember { mutableStateOf(false) }
+
     Section(null, modifier, AdapterUse.SCAN) {
         Button(onClick = onRun, enabled = state != ScanUiState.Running) { Text(runLabel) }
         if (onRunUsb != null) {
-            Button(onClick = onRunUsb, enabled = usbEnabled && state != ScanUiState.Running) { Text(stringResource(R.string.scan_usb_button)) }
+            Button(onClick = { confirming = true }, enabled = usbEnabled && state != ScanUiState.Running) { Text(stringResource(R.string.scan_usb_button)) }
             Text(stringResource(R.string.scan_usb_notice))
         }
         when (state) {
             ScanUiState.Idle -> ResultMessage(stringResource(R.string.scan_heading), stringResource(R.string.scan_idle))
             ScanUiState.Running -> ResultMessage(stringResource(R.string.scan_heading), stringResource(R.string.scan_running))
             is ScanUiState.NotRun -> ResultMessage(stringResource(R.string.scan_not_run), state.reason)
-            is ScanUiState.Done -> when (val outcome = state.outcome) {
-                is ScanOutcome.Failed -> FailureBox(stringResource(R.string.scan_failed), outcome.failure)
-                is ScanOutcome.Report -> {
-                    if (outcome.ecus.isEmpty()) {
-                        ResultMessage(stringResource(R.string.scan_heading), stringResource(R.string.scan_no_ecu))
-                    }
-                    outcome.ecus.forEach { EcuBox(it) }
-                }
+            is ScanUiState.Done -> ScanOutcomeView(state.outcome, stringResource(R.string.scan_heading))
+        }
+    }
+
+    if (confirming && onRunUsb != null) {
+        ConfirmSend(
+            title = stringResource(R.string.scan_usb_confirm_title),
+            text = describeUsbScan(appLocaleTag()),
+            confirmLabel = stringResource(R.string.scan_usb_confirm_send),
+            onConfirm = onRunUsb,
+            onDismiss = { confirming = false },
+        )
+    }
+}
+
+/**
+ * The outcome of a current-data scan: the failure, or one box per ECU that answered. The Adapter
+ * screen's scan and the Read screen's Current data both show it, so the two show the same result.
+ * [heading] is the heading of the "no ECU answered" line.
+ */
+@Composable
+fun ScanOutcomeView(outcome: ScanOutcome, heading: String) {
+    when (outcome) {
+        is ScanOutcome.Failed -> FailureBox(stringResource(R.string.scan_failed), outcome.failure)
+        is ScanOutcome.Report -> {
+            if (outcome.ecus.isEmpty()) {
+                ResultMessage(heading, stringResource(R.string.scan_no_ecu))
             }
+            outcome.ecus.forEach { EcuBox(it) }
         }
     }
 }

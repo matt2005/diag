@@ -2,8 +2,7 @@
 use opencardev_services::obd::{self, EcuScan};
 
 use crate::failure::{ErrorView, describe_view};
-use crate::message::Locale;
-use crate::requests::AUTO_SEARCH_NOTICE;
+use crate::message::{Locale, Message};
 use crate::results::{ecu_title, pid_failure_line, pid_value_line, supported_pids_line};
 
 /// One decoded mode 01 value, ready to show.
@@ -131,13 +130,12 @@ pub fn scan_card_lines(cards: &[EcuCard]) -> Vec<String> {
     lines
 }
 
-/// The sentence a confirmation shows before a current-data scan is sent.
-pub fn describe_current_data_read() -> String {
-    format!(
-        "{AUTO_SEARCH_NOTICE} It then sends the read-only OBD mode 01 requests (current data) to \
-every ECU: the supported-PID list, then coolant temperature, engine speed and vehicle speed \
-where an ECU lists them."
-    )
+/// The sentence a confirmation shows before a mode 01 (current data) scan is sent: the Adapter
+/// screen's USB scan, the Android Current data section and the desktop Current data plan. It is
+/// the scan `elm327_scan_current_data` runs (ATI, the setup, the mode 01 requests), worded in the
+/// catalogue.
+pub fn describe_usb_scan(locale: Locale) -> String {
+    Message::UsbScanDialog.render(locale)
 }
 
 #[cfg(test)]

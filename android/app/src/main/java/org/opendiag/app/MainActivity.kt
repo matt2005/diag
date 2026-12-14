@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private var monitorSession: MonitorSession? = null
     private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
     private var dtcState by mutableStateOf<DtcUiState>(DtcUiState.Idle)
+    private var currentDataState by mutableStateOf<ScanUiState>(ScanUiState.Idle)
     private var terminalState by mutableStateOf(TerminalUiState())
     private var adapterAttached by mutableStateOf(false)
 
@@ -164,13 +165,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The read-only requests to an ECU: trouble codes, find ECUs, a data identifier, a J2534 read. */
+    /** The read-only requests to an ECU: trouble codes, current data, find ECUs, a data identifier, a J2534 read. */
     @Composable
     private fun ReadScreen() {
         DtcSection(
             state = dtcState,
             enabled = !busy.isBusy,
             onRead = ::runReadDtcs,
+        )
+        CurrentDataSection(
+            state = currentDataState,
+            enabled = !busy.isBusy,
+            onRead = ::runCurrentData,
         )
         FindEcusSection(
             state = findEcusState,
@@ -201,19 +207,35 @@ class MainActivity : ComponentActivity() {
      * READ-ONLY. The only bytes this scan sends are the ELM327 identity check (ATI, which a port
      * that is not an ELM327 fails before anything else is sent), the setup (ATE0, ATH1, ATS1,
      * ATAR, ATSH7DF), mode 01 requests and the read-only protocol check (ATDPN, and ATDP when the
-     * protocol is refused), all written by the Rust `elm327_current_data` over the pipe.
+     * protocol is refused), all written by the Rust `elm327_scan_current_data` over the pipe.
      * There is no write, clear (mode 04) or UDS path here, and none may be added to this method.
-     * Bench use only until the user authorizes a vehicle.
+     * Bench use only until the user authorizes a vehicle. It runs only after the user confirms the
+     * dialog in `ScanScreen`, which names what is sent (`describeUsbScan`).
      */
-    private fun runUsbScan() = runOnAdapter(
-        what = AdapterUse.SCAN,
-        markRunning = { scanState = ScanUiState.Running; true },
-        notRun = { scanState = ScanUiState.NotRun(usbReason(it)) },
+    private fun runUsbScan() = runScanOverAdapter(AdapterUse.SCAN) { scanState = it }
+
+    /**
+     * READ-ONLY. The Read screen's Current data: the same mode 01 scan as [runUsbScan], sent only
+     * after the user confirms in the dialog (`CurrentDataSection`). Same bench-only rule as the scan.
+     */
+    private fun runCurrentData() = runScanOverAdapter(AdapterUse.CURRENT_DATA) { currentDataState = it }
+
+    /**
+     * The one mode 01 scan over the adapter, shown through [show]: running, then the outcome, or why
+     * it did not run. Both scan entries go through here and [runOnAdapter], so they share the same
+     * request and the same busy check.
+     */
+    private fun runScanOverAdapter(what: String, show: (ScanUiState) -> Unit) = runOnAdapter(
+        what = what,
+        markRunning = { show(ScanUiState.Running); true },
+        notRun = { show(ScanUiState.NotRun(usbReason(it))) },
         work = { pipe -> runScan(pipe) },
     ) { result ->
-        scanState = result.fold(
-            onSuccess = { ScanUiState.Done(it) },
-            onFailure = { ScanUiState.NotRun(usbReason(it)) },
+        show(
+            result.fold(
+                onSuccess = { ScanUiState.Done(it) },
+                onFailure = { ScanUiState.NotRun(usbReason(it)) },
+            ),
         )
     }
 

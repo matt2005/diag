@@ -712,6 +712,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_describe_terminal_send(
     ): Int
+    external fun uniffi_opencardev_ffi_checksum_func_describe_usb_scan(
+    ): Int
     external fun uniffi_opencardev_ffi_checksum_func_did_result_lines(
     ): Int
     external fun uniffi_opencardev_ffi_checksum_func_did_title(
@@ -812,6 +814,8 @@ internal object UniffiLib {
     external fun uniffi_opencardev_ffi_fn_func_describe_read_vin_j2534(`method`: RustBuffer.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_describe_terminal_send(`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_ffi_fn_func_describe_usb_scan(`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_ffi_fn_func_did_result_lines(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1035,6 +1039,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_describe_terminal_send() and 0xFFFF) != 48629) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_ffi_checksum_func_describe_usb_scan() and 0xFFFF) != 41675) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_ffi_checksum_func_did_result_lines() and 0xFFFF) != 42044) {
@@ -2759,6 +2766,22 @@ public object FfiConverterSequenceTypeEcuIdPair: FfiConverterRustBuffer<List<Ecu
     
         
         FfiConverterString.lower(`command`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The sentence the confirmation dialog shows before a mode 01 (current data) scan is sent: the
+         * Adapter screen's USB scan and the Current data section both send it. Worded in `locale` (a
+         * BCP 47 tag).
+         */ fun `describeUsbScan`(`locale`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_ffi_fn_func_describe_usb_scan(
+    
+        
+        FfiConverterString.lower(`locale`),_status)
 }
     )
     }

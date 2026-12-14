@@ -702,6 +702,14 @@ pub fn describe_dtc_read(kind: DtcKind) -> String {
     opencardev_present::describe_dtc_read(kind.into())
 }
 
+/// The sentence the confirmation dialog shows before a mode 01 (current data) scan is sent: the
+/// Adapter screen's USB scan and the Current data section both send it. Worded in `locale` (a
+/// BCP 47 tag).
+#[uniffi::export]
+pub fn describe_usb_scan(locale: String) -> String {
+    opencardev_present::describe_usb_scan(opencardev_present::Locale::from_tag(&locale))
+}
+
 /// The result lines for one DTC read, one per answering ECU.
 #[uniffi::export]
 pub fn dtc_result_lines(ecus: Vec<EcuDtcs>, locale: String) -> Vec<String> {
@@ -1162,6 +1170,23 @@ The console is only read; nothing is sent to it."
             assert!(dtc_kind_label(kind).contains(mode));
             assert!(describe_dtc_read(kind).contains(mode));
         }
+    }
+
+    #[test]
+    fn the_usb_scan_dialog_names_the_identity_check_and_mode_01_in_the_locale() {
+        let english = describe_usb_scan("en-US".to_owned());
+        assert_eq!(
+            english,
+            opencardev_present::describe_usb_scan(opencardev_present::Locale::EnglishUs)
+        );
+        assert!(english.contains("ATI") && english.contains("mode 01"));
+        assert!(english.contains("no write, clear or session service"));
+        assert!(english.ends_with("which puts its own traffic on the bus."));
+        assert_eq!(
+            describe_usb_scan("en-GB".to_owned()),
+            opencardev_present::describe_usb_scan(opencardev_present::Locale::EnglishGb)
+        );
+        assert!(describe_usb_scan("en-XA".to_owned()).starts_with('['));
     }
 
     #[test]

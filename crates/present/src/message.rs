@@ -241,6 +241,8 @@ pub enum Message<'a> {
         response_id: u32,
     },
     VinDialogFunctional,
+    // The Adapter screen's USB scan: the confirmation dialog, shown before any request is sent.
+    UsbScanDialog,
     // Read VIN: the confirmation dialog over J2534, where the adapter is switched to J2534 mode
     // and the request is transmitted on the bus.
     VinDialogJ2534Ecu {
@@ -310,6 +312,7 @@ impl Message<'_> {
             Self::VinFlagWithFunctional { .. } => "vin.method.functional_flag",
             Self::PlanEcuFunctional { .. } => "plan.ecu_functional",
             Self::PlanBusAuto => "plan.bus_auto",
+            Self::UsbScanDialog => "scan.usb_dialog",
             Self::NextProtocolError => "next.protocol",
             Self::NextEcuAnswered => "next.negative_response.answered",
             Self::NextTimeout => "next.timeout",
@@ -405,6 +408,7 @@ impl Message<'_> {
             | Self::VinPlanFunctional
             | Self::VinTitle
             | Self::PlanBusAuto
+            | Self::UsbScanDialog
             | Self::NextTransport { .. }
             | Self::NextAdapter { .. }
             | Self::NextProtocolError
@@ -575,6 +579,14 @@ every ECU and wait for each reply. Read-only."
                 style.param(format!("0x{request_id:X}"))
             ),
             Self::PlanBusAuto => "found by the adapter (AUTO protocol search)".to_owned(),
+            Self::UsbScanDialog => "Read-only: it asks the vehicle for data (OBD mode 01) and sends no \
+write, clear or session service. In order: the ELM327 identity query (ATI), and a port that does \
+not answer as an ELM327 gets nothing more; then the echo, header, spaces and addressing settings, \
+which put nothing on the bus; then the mode 01 requests to every ECU, the supported-PID list first, \
+then coolant temperature, engine speed and vehicle speed where an ECU lists them. If the adapter \
+has not found the vehicle's protocol yet, that first request starts its AUTO search, which puts \
+its own traffic on the bus."
+                .to_owned(),
             Self::NextTransport { reason } => match reason {
                 TransportReason::Disconnected => {
                     "unplug the adapter's USB cable and plug it in again, then run Test adapter"
@@ -772,6 +784,7 @@ mod tests {
             Message::VinFlagWithFunctional { flag: "--ecu" },
             Message::PlanEcuFunctional { request_id: 0x7DF },
             Message::PlanBusAuto,
+            Message::UsbScanDialog,
             Message::NextProtocolError,
             Message::NextEcuAnswered,
             Message::NextTimeout,
@@ -836,6 +849,7 @@ mod tests {
             | Message::VinFlagWithFunctional { .. }
             | Message::PlanEcuFunctional { .. }
             | Message::PlanBusAuto
+            | Message::UsbScanDialog
             | Message::NextTransport { .. }
             | Message::NextAdapter { .. }
             | Message::NextProtocolError
@@ -856,7 +870,8 @@ mod tests {
                 id.starts_with("failure.")
                     || id.starts_with("next.")
                     || id.starts_with("vin.")
-                    || id.starts_with("plan."),
+                    || id.starts_with("plan.")
+                    || id.starts_with("scan."),
                 "{id}"
             );
             assert!(
@@ -1346,5 +1361,22 @@ mod tests {
             Message::VinDialogFunctional.log_line(),
             "vin.dialog.functional"
         );
+    }
+
+    #[test]
+    fn the_usb_scan_dialog_renders_the_whole_string_in_every_locale() {
+        let dialog = Message::UsbScanDialog;
+        let expected = "Read-only: it asks the vehicle for data (OBD mode 01) and sends no write, clear or session service. In order: the ELM327 identity query (ATI), and a port that does not answer as an ELM327 gets nothing more; then the echo, header, spaces and addressing settings, which put nothing on the bus; then the mode 01 requests to every ECU, the supported-PID list first, then coolant temperature, engine speed and vehicle speed where an ECU lists them. If the adapter has not found the vehicle's protocol yet, that first request starts its AUTO search, which puts its own traffic on the bus.";
+        assert_eq!(dialog.render(Locale::EnglishUs), expected);
+        assert_eq!(dialog.render(Locale::EnglishGb), expected);
+        let pseudo = dialog.render(Locale::Pseudo);
+        assert!(pseudo.starts_with("[\u{154}"), "{pseudo}");
+        assert!(pseudo.ends_with(']'), "{pseudo}");
+        assert!(!pseudo.contains("ATI"), "{pseudo}");
+    }
+
+    #[test]
+    fn the_usb_scan_dialog_log_line_is_its_id() {
+        assert_eq!(Message::UsbScanDialog.log_line(), "scan.usb_dialog");
     }
 }

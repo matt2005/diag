@@ -34,6 +34,7 @@ class AdapterBusy {
 /** The names sections give when they take the adapter; the screen shows them in the "waiting" line. */
 object AdapterUse {
     const val SCAN = "Scan"
+    const val CURRENT_DATA = "Current data"
     const val ADAPTER_TEST = "Adapter test"
     const val READ_DID = "Read data identifier"
     const val READ_VIN = "Read VIN"

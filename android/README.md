@@ -4,7 +4,8 @@ A single-activity Compose app (application id `org.opendiag.app`). It shows the 
 `core_version()`, a header that reads "Adapter connected" or "No adapter connected" from USB attach
 and detach, and a scan screen. It has USB serial code (`UsbSerialPipe`, `UsbAdapterConnector`, over
 usb-serial-for-android) for the OpenDIAG adapter, and sections for Test adapter, Scan over USB, read
-data identifier, find ECUs, trouble codes (read-only, modes 03, 07 and 0A), J2534 read, CAN monitor and a
+data identifier, find ECUs, trouble codes (read-only, modes 03, 07 and 0A), current data (read-only, mode 01,
+the same request as the Adapter screen's scan and the desktop's Current data), J2534 read, CAN monitor and a
 read-only terminal. The scan can also run over
 hand-written ELM327 text (`RecordedElm327`). Bytes pass through `QueuedBytePipe`, a fixed-capacity
 byte queue that counts drops. There is no Bluetooth code. All calls into Rust run on one worker

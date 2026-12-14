@@ -14,8 +14,8 @@ use opencardev_commands::{
 };
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
-    EcuIdPair, Message, describe_current_data_read, describe_dtc_read, describe_find_ecus,
-    describe_read_did, describe_read_vin, describe_terminal_send, did_result_lines, did_title,
+    EcuIdPair, Message, describe_dtc_read, describe_find_ecus, describe_read_did,
+    describe_read_vin, describe_terminal_send, describe_usb_scan, did_result_lines, did_title,
     dtc_result_title, plan_lines, read_vin_title,
 };
 use opencardev_services::exchange::Timing;
@@ -380,7 +380,7 @@ impl Platform for RealPlatform {
             Request::ReadDid(request) => plan_read_did(request),
             Request::ReadVin(request) => plan_read_vin(request),
             Request::ReadDtcs { list, .. } => Ok(vec![describe_dtc_read(*list)]),
-            Request::ReadCurrentData { .. } => Ok(vec![describe_current_data_read()]),
+            Request::ReadCurrentData { .. } => Ok(vec![describe_usb_scan(output_locale())]),
             Request::FindEcus { candidates, .. } => {
                 let pairs: Vec<EcuIdPair> = candidates
                     .iter()

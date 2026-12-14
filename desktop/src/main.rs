@@ -179,6 +179,7 @@ mod tests {
     const CONFIG: &str = include_str!("../tauri.conf.json");
     const PAGE: &str = include_str!("../ui/index.html");
     const SCRIPT: &str = include_str!("../ui/app.js");
+    const STRINGS_FILE: &str = include_str!("../ui/strings.js");
 
     /// The shell's own code, without this test module.
     fn shell_code() -> &'static str {
@@ -258,13 +259,16 @@ mod tests {
                 .contains("$(\"plan-vin\").addEventListener(\"click\", planning(\"plan_read_vin\"")
         );
         assert!(!SCRIPT.contains("invoke(\"plan_read_vin\""));
-        // The ECU fields are hidden for the functional method, which names no ECU.
-        assert!(SCRIPT.contains("=== \"functional\""));
+        // The functional method names no ECU, so the reason says the Target card's IDs do not apply.
+        assert!(SCRIPT.contains("!== \"functional\""));
+        // The VIN and DID reads take their IDs from the Target card, not from fields of their own.
+        assert!(SCRIPT.contains("$(\"target-request-id\").value"));
+        assert!(!SCRIPT.contains("vin-request-id"));
         for id in [
             "vin-method",
-            "vin-ecu-fields",
-            "vin-request-id",
-            "vin-response-id",
+            "vin-target-reason",
+            "target-request-id",
+            "target-response-id",
         ] {
             assert!(PAGE.contains(&format!("id=\"{id}\"")), "{id}");
         }
@@ -281,7 +285,7 @@ mod tests {
     /// The page loads only its own files, and the CSP keeps it that way.
     #[test]
     fn the_page_loads_nothing_remote_and_the_csp_is_strict() {
-        for text in [PAGE, SCRIPT] {
+        for text in [PAGE, SCRIPT, STRINGS_FILE] {
             for banned in [
                 "http://",
                 "https://",
@@ -318,25 +322,23 @@ mod tests {
     }
 
     const STRINGS_START: &str = "const STRINGS = {";
-    const TELL: &str = "Add the text to the STRINGS object at the top of desktop/ui/app.js \
+    const TELL: &str = "Add the text to the STRINGS object in desktop/ui/strings.js \
         (key in camelCase, text unchanged) and refer to it: data-text=\"key\" in index.html, \
         STRINGS.key in app.js. The window's own words live there so they can be translated.";
 
-    /// The STRINGS object, from `const STRINGS = {` to its closing `};`.
+    /// The STRINGS object, from `const STRINGS = {` to its closing `};`, in strings.js.
     fn strings_block() -> &'static str {
-        let start = SCRIPT
+        let start = STRINGS_FILE
             .find(STRINGS_START)
-            .expect("STRINGS object in app.js");
-        let end = start + SCRIPT[start..].find("\n};").expect("end of STRINGS");
-        &SCRIPT[start..end + 3]
+            .expect("STRINGS object in strings.js");
+        let end = start + STRINGS_FILE[start..].find("\n};").expect("end of STRINGS");
+        &STRINGS_FILE[start..end + 3]
     }
 
-    /// The script without the STRINGS object and without `//` comments.
+    /// The script without `//` comments. The words are not in it: they are in strings.js.
     fn script_outside_strings() -> String {
-        let block = strings_block();
-        let start = SCRIPT.find(block).expect("block in script");
-        let rest = format!("{}{}", &SCRIPT[..start], &SCRIPT[start + block.len()..]);
-        rest.lines()
+        SCRIPT
+            .lines()
             .map(|line| line.split("//").next().unwrap_or(""))
             .collect::<Vec<_>>()
             .join("\n")
@@ -490,6 +492,18 @@ mod tests {
                     .to_owned()
             })
             .collect()
+    }
+
+    /// The words live in strings.js, which the page loads before app.js. app.js holds none of them.
+    #[test]
+    fn the_words_live_in_their_own_file_loaded_before_the_script() {
+        assert!(!SCRIPT.contains("const STRINGS"));
+        assert!(STRINGS_FILE.starts_with("// SPDX-License-Identifier: GPL-3.0-only"));
+        let strings_at = PAGE
+            .find("src=\"strings.js\"")
+            .expect("strings.js is loaded");
+        let script_at = PAGE.find("src=\"app.js\"").expect("app.js is loaded");
+        assert!(strings_at < script_at);
     }
 
     /// The script sets no user-visible text of its own: every sentence is in STRINGS.

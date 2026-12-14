@@ -31,7 +31,7 @@ pub use input::{
 pub use message::{AdapterLine, FailureMessage, Locale, Message, VinOutcome, VinRequestKind};
 pub use pids::{
     EcuCard, PidFailureView, PidReading, PidValueView, decode_pid, decoded_pid_numbers,
-    describe_current_data_read, ecu_cards, scan_card_lines, supported_pid_numbers,
+    describe_usb_scan, ecu_cards, scan_card_lines, supported_pid_numbers,
 };
 pub use plan::{
     ASSUME_YES_LINE, CONFIRM_PROMPT, Plan, describe_bus, is_yes, plan_lines, read_did_action,
