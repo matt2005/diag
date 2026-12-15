@@ -300,7 +300,7 @@ impl ScanResult {
 /// and again in `execute_*` (so a plan made earlier is never run on a transport that has
 /// since changed). The identity gate has already run: an `IdentifiedTransport` exists only
 /// after it.
-fn preflight<T: Transport>(transport: &T, bus_args: &BusArgs) -> Result<Bus, Failure> {
+pub(crate) fn preflight<T: Transport>(transport: &T, bus_args: &BusArgs) -> Result<Bus, Failure> {
     let bus = bus_args.bus();
     require_raw_frames(transport.capabilities())?;
     transport.capabilities().check(&bus)?;
@@ -423,7 +423,7 @@ pub fn plan_read_elm327(adapter: &str, target: Option<Target>, action: String) -
 }
 
 /// Opens the session for a command whose plan was confirmed, after the pre-flight checks.
-fn open_session<T: Transport>(
+pub(crate) fn open_session<T: Transport>(
     transport: IdentifiedTransport<T>,
     bus_args: &BusArgs,
 ) -> Result<Session<T>, Failure> {
@@ -434,7 +434,7 @@ fn open_session<T: Transport>(
 
 /// Prints the plan and asks (or, with `--yes`, only prints). A decline returns before the
 /// session opens, so it connects nothing and sends nothing.
-fn confirm_plan(
+pub(crate) fn confirm_plan(
     plan: &Plan,
     yes: bool,
     confirm: &mut dyn Confirm,

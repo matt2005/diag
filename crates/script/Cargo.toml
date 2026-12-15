@@ -1,0 +1,15 @@
+[package]
+name = "opencardev-script"
+description = "Diagnostic scripts: a reviewed, bounded, read-only flow of UDS requests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-present = { path = "../present" }
+opencardev-services = { path = "../services" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_yaml_ng = "0.10.0"

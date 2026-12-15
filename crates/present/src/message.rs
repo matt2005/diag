@@ -195,6 +195,107 @@ pub enum DbcProblem {
     UnterminatedText,
 }
 
+/// Why a diagnostic script is refused. Each reason is a rule of the file format. The names in it
+/// are the script's own words and are shown as they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptProblem {
+    /// The YAML is not valid, or a key or value is not allowed. `detail` is the parser's words.
+    Yaml { detail: String },
+    /// `schema` names another format or version.
+    UnknownSchema { found: String },
+    /// A required text key is empty.
+    Missing { what: String },
+    /// `bus` is not `can-<bit/s>`, from 10000 to 1000000.
+    BadBus { text: String },
+    /// A number is outside its range, from `min` to `cap`.
+    OutOfRange {
+        what: String,
+        value: u64,
+        min: u64,
+        cap: u64,
+    },
+    /// A name is not a plain name (letters, digits and underscores, starting with a letter or `_`).
+    BadName { name: String },
+    /// A name (step, repeat or variable) is used more than once.
+    DuplicateName { name: String },
+    /// A CAN identifier is above 0x7FF. Only 11-bit identifiers are supported.
+    BadIdentifier { id: u32 },
+    /// The request and reply identifiers are the same.
+    SameIdentifiers { id: u32 },
+    /// The request service is not one a script may send (0x22, 0x3E or 0xAA).
+    ServiceNotAllowed { service: u8 },
+    /// The request service changes the ECU or its state. Refused before anything is sent.
+    WriteClassService { service: u8 },
+    /// The request is empty, or longer than one ISO-TP single frame.
+    RequestLength { length: usize },
+    /// `status` is neither `unverified` nor `confirmed`.
+    BadStatus { status: String },
+    /// A step has no `evidence` text.
+    MissingEvidence { name: String },
+    /// A list that needs at least one node is empty.
+    EmptyList { what: String },
+    /// A repeat has no `max`.
+    RepeatWithoutMax { name: String },
+    /// Repeats are nested deeper than `max_repeat_nesting` allows.
+    NestingAboveCap { depth: u64, cap: u64 },
+    /// The worst-case request count is above the hard cap.
+    RequestsAboveCap { worst: u64, cap: u64 },
+    /// A node follows an unconditional stop, so it can never run.
+    Unreachable { name: String },
+    /// A variable is used, set or saved without being declared in `vars`.
+    UndeclaredVariable { name: String },
+    /// An expression is not valid. `text` is the expression as it is written.
+    Expression {
+        text: String,
+        problem: ExpressionProblem,
+    },
+}
+
+/// What is wrong with an expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExpressionProblem {
+    Empty,
+    /// A name that is not a variable, a number, `b[n]` or `last.*`.
+    UnknownName {
+        name: String,
+    },
+    /// A token the grammar does not allow here.
+    Unexpected {
+        at: String,
+    },
+    /// Parentheses or brackets do not match.
+    Unbalanced,
+    /// A number that does not parse, decimal or `0x` hexadecimal.
+    BadNumber {
+        text: String,
+    },
+    /// A `b[n]` index that is not a whole number from 0 to 255.
+    BadByteIndex {
+        text: String,
+    },
+    /// A comparison, `and`, `or`, `not` or `last.*` in an equation. Those are for conditions.
+    NotAnEquation,
+}
+
+/// Why a script stopped while it ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvalProblem {
+    DivideByZero,
+    /// `b[index]` is past the end of a reply of `length` bytes.
+    IndexPastReply {
+        index: usize,
+        length: usize,
+    },
+    /// `b[index]` was read, but the last step had no positive reply.
+    NoReply {
+        index: usize,
+    },
+    /// A variable has no value yet.
+    UnsetVariable {
+        name: String,
+    },
+}
+
 /// One message and its parameters. Borrowed text is the adapter's or the core's own words,
 /// which are never translated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,6 +427,114 @@ pub enum Message<'a> {
         format: &'a str,
         line: usize,
     },
+    // Diagnostic scripts: a reviewed, bounded flow of requests. A run is read-only.
+    /// The script file is refused. `line` is 0 when the parser has no line for the problem.
+    ScriptRefused {
+        source: &'a str,
+        line: usize,
+        problem: &'a ScriptProblem,
+    },
+    ScriptFileError {
+        path: &'a str,
+        detail: &'a str,
+    },
+    ScriptHeader {
+        name: &'a str,
+        origin: &'a str,
+        licence: &'a str,
+    },
+    /// One request of the review. `when` is the condition that selects it, or empty.
+    ScriptReviewStep {
+        step: &'a str,
+        request_id: u32,
+        reply_id: u32,
+        request: &'a str,
+        status: &'a str,
+        evidence: &'a str,
+        when: &'a str,
+    },
+    ScriptWorstCase {
+        worst: u64,
+        cap: u64,
+    },
+    ScriptBranch {
+        condition: &'a str,
+        taken: bool,
+    },
+    ScriptRepeat {
+        name: &'a str,
+        passes: u64,
+        until_met: bool,
+    },
+    ScriptSet {
+        var: &'a str,
+        value: &'a str,
+    },
+    ScriptReply {
+        step: &'a str,
+        reply: &'a str,
+    },
+    ScriptNegative {
+        step: &'a str,
+        service: u8,
+        code: u8,
+    },
+    ScriptNoReply {
+        step: &'a str,
+    },
+    /// A decoded value. It is always shown with its equation and status.
+    ScriptDecoded {
+        step: &'a str,
+        name: &'a str,
+        value: &'a str,
+        unit: &'a str,
+        equation: &'a str,
+        status: &'a str,
+    },
+    ScriptSaved {
+        step: &'a str,
+        var: &'a str,
+        value: &'a str,
+    },
+    ScriptEvalError {
+        at: &'a str,
+        problem: &'a EvalProblem,
+    },
+    ScriptCapReached {
+        cap: u64,
+    },
+    ScriptStopped {
+        reason: &'a str,
+    },
+    ScriptTimeoutStop {
+        step: &'a str,
+    },
+    ScriptWriteClassReply {
+        step: &'a str,
+        service: u8,
+    },
+    ScriptFinished {
+        requests: u64,
+    },
+    ScriptLinkFailed {
+        detail: &'a str,
+    },
+    ScriptRunRecord {
+        name: &'a str,
+        device: &'a str,
+        evidence: &'a str,
+        file_hash: &'a str,
+    },
+    /// The action line of the confirmation before a script run.
+    ScriptPlanAction {
+        name: &'a str,
+        worst: u64,
+        cap: u64,
+    },
+    ScriptBusMismatch {
+        script: &'a str,
+        given: &'a str,
+    },
 }
 
 impl Message<'_> {
@@ -368,6 +577,29 @@ impl Message<'_> {
             Self::DbcSignal { .. } => "dbc.signal",
             Self::DbcFileError { .. } => "dbc.file",
             Self::LogLineRefused { .. } => "log.refused",
+            Self::ScriptRefused { .. } => "script.refused",
+            Self::ScriptFileError { .. } => "script.file",
+            Self::ScriptHeader { .. } => "script.header",
+            Self::ScriptReviewStep { .. } => "script.review.step",
+            Self::ScriptWorstCase { .. } => "script.review.worst",
+            Self::ScriptBranch { .. } => "script.branch",
+            Self::ScriptRepeat { .. } => "script.repeat",
+            Self::ScriptSet { .. } => "script.set",
+            Self::ScriptReply { .. } => "script.reply",
+            Self::ScriptNegative { .. } => "script.negative",
+            Self::ScriptNoReply { .. } => "script.no_reply",
+            Self::ScriptDecoded { .. } => "script.decoded",
+            Self::ScriptSaved { .. } => "script.saved",
+            Self::ScriptEvalError { .. } => "script.eval_error",
+            Self::ScriptCapReached { .. } => "script.cap_reached",
+            Self::ScriptStopped { .. } => "script.stopped",
+            Self::ScriptTimeoutStop { .. } => "script.timeout_stop",
+            Self::ScriptWriteClassReply { .. } => "script.write_class_reply",
+            Self::ScriptFinished { .. } => "script.finished",
+            Self::ScriptLinkFailed { .. } => "script.link_failed",
+            Self::ScriptRunRecord { .. } => "script.record",
+            Self::ScriptPlanAction { .. } => "script.plan",
+            Self::ScriptBusMismatch { .. } => "script.bus_mismatch",
             Self::NextTransport { reason } => {
                 return format!(
                     "next.transport.{}",
@@ -457,6 +689,85 @@ impl Message<'_> {
                 line,
                 problem,
             } => format!("{id} source={source:?} line={line} problem={problem:?}"),
+            Self::ScriptRefused {
+                source,
+                line,
+                problem,
+            } => format!("{id} source={source:?} line={line} problem={problem:?}"),
+            Self::ScriptFileError { path, detail } => {
+                format!("{id} path={path:?} detail={detail:?}")
+            }
+            Self::ScriptHeader {
+                name,
+                origin,
+                licence,
+            } => format!("{id} name={name:?} origin={origin:?} licence={licence:?}"),
+            Self::ScriptReviewStep {
+                step,
+                request_id,
+                reply_id,
+                request,
+                status,
+                evidence,
+                when,
+            } => format!(
+                "{id} step={step:?} request={request:?} request_id=0x{request_id:X} reply_id=0x{reply_id:X} status={status:?} evidence={evidence:?} when={when:?}"
+            ),
+            Self::ScriptWorstCase { worst, cap } => format!("{id} worst={worst} cap={cap}"),
+            Self::ScriptBranch { condition, taken } => {
+                format!("{id} condition={condition:?} taken={taken}")
+            }
+            Self::ScriptRepeat {
+                name,
+                passes,
+                until_met,
+            } => format!("{id} name={name:?} passes={passes} until_met={until_met}"),
+            Self::ScriptSet { var, value } => format!("{id} var={var:?} value={value:?}"),
+            Self::ScriptReply { step, reply } => format!("{id} step={step:?} reply={reply:?}"),
+            Self::ScriptNegative {
+                step,
+                service,
+                code,
+            } => format!("{id} step={step:?} service=0x{service:02X} code=0x{code:02X}"),
+            Self::ScriptNoReply { step } => format!("{id} step={step:?}"),
+            Self::ScriptDecoded {
+                step,
+                name,
+                value,
+                unit,
+                equation,
+                status,
+            } => format!(
+                "{id} step={step:?} name={name:?} value={value:?} unit={unit:?} equation={equation:?} status={status:?}"
+            ),
+            Self::ScriptSaved { step, var, value } => {
+                format!("{id} step={step:?} var={var:?} value={value:?}")
+            }
+            Self::ScriptEvalError { at, problem } => {
+                format!("{id} at={at:?} problem={problem:?}")
+            }
+            Self::ScriptCapReached { cap } => format!("{id} cap={cap}"),
+            Self::ScriptStopped { reason } => format!("{id} reason={reason:?}"),
+            Self::ScriptTimeoutStop { step } => format!("{id} step={step:?}"),
+            Self::ScriptWriteClassReply { step, service } => {
+                format!("{id} step={step:?} service=0x{service:02X}")
+            }
+            Self::ScriptFinished { requests } => format!("{id} requests={requests}"),
+            Self::ScriptLinkFailed { detail } => format!("{id} detail={detail:?}"),
+            Self::ScriptRunRecord {
+                name,
+                device,
+                evidence,
+                file_hash,
+            } => format!(
+                "{id} name={name:?} device={device:?} evidence={evidence:?} file_hash={file_hash:?}"
+            ),
+            Self::ScriptPlanAction { name, worst, cap } => {
+                format!("{id} name={name:?} worst={worst} cap={cap}")
+            }
+            Self::ScriptBusMismatch { script, given } => {
+                format!("{id} script={script:?} given={given:?}")
+            }
             Self::DbcSkipped { source, count } => format!("{id} source={source:?} count={count}"),
             Self::DbcSignal {
                 source,
@@ -701,6 +1012,175 @@ its own traffic on the bus."
                 "line {line} of the {} log is not a CAN frame, so the log was not read",
                 style.param(format)
             ),
+            Self::ScriptRefused {
+                source,
+                line,
+                problem,
+            } => {
+                let problem = script_problem_en(problem, style);
+                if line == 0 {
+                    format!("{}: {problem}", style.param(source))
+                } else {
+                    format!("{} line {line}: {problem}", style.param(source))
+                }
+            }
+            Self::ScriptFileError { path, detail } => format!(
+                "cannot read the script file {}: {}",
+                style.param(path),
+                style.param(detail)
+            ),
+            Self::ScriptHeader {
+                name,
+                origin,
+                licence,
+            } => format!(
+                "script {} ({}), from {}",
+                style.param(name),
+                style.param(licence),
+                style.param(origin)
+            ),
+            Self::ScriptReviewStep {
+                step,
+                request_id,
+                reply_id,
+                request,
+                status,
+                evidence,
+                when,
+            } => {
+                let when = if when.is_empty() {
+                    String::new()
+                } else {
+                    format!(", when {}", style.param(when))
+                };
+                format!(
+                    "{}: request {} to {}, reply on {}, status {}{when}; evidence: {}",
+                    style.param(step),
+                    style.param(request),
+                    style.param(format!("0x{request_id:03X}")),
+                    style.param(format!("0x{reply_id:03X}")),
+                    style.param(status),
+                    style.param(evidence)
+                )
+            }
+            Self::ScriptWorstCase { worst, cap } => format!(
+                "at most {} request(s) in one run; the run stops at {}",
+                style.param(worst),
+                style.param(cap)
+            ),
+            Self::ScriptBranch { condition, taken } => format!(
+                "condition {} is {}; the {} branch is taken",
+                style.param(condition),
+                if taken { "true" } else { "false" },
+                if taken { "then" } else { "else" }
+            ),
+            Self::ScriptRepeat {
+                name,
+                passes,
+                until_met,
+            } => format!(
+                "repeat {} ran {} pass(es); until {}",
+                style.param(name),
+                style.param(passes),
+                if until_met { "met" } else { "not met" }
+            ),
+            Self::ScriptSet { var, value } => {
+                format!("set {} to {}", style.param(var), style.param(value))
+            }
+            Self::ScriptReply { step, reply } => {
+                format!("{}: reply {}", style.param(step), style.param(reply))
+            }
+            Self::ScriptNegative {
+                step,
+                service,
+                code,
+            } => format!(
+                "{}: negative response to service {}, code {}",
+                style.param(step),
+                style.param(format!("0x{service:02X}")),
+                style.param(format!("0x{code:02X}"))
+            ),
+            Self::ScriptNoReply { step } => {
+                format!("{}: no reply within the wait", style.param(step))
+            }
+            Self::ScriptDecoded {
+                step,
+                name,
+                value,
+                unit,
+                equation,
+                status,
+            } => {
+                let unit = if unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", style.param(unit))
+                };
+                format!(
+                    "{}: {} = {}{unit} by {}, status {}",
+                    style.param(step),
+                    style.param(name),
+                    style.param(value),
+                    style.param(equation),
+                    style.param(status)
+                )
+            }
+            Self::ScriptSaved { step, var, value } => format!(
+                "{}: saved {} as {}",
+                style.param(step),
+                style.param(value),
+                style.param(var)
+            ),
+            Self::ScriptEvalError { at, problem } => format!(
+                "stopped at {}: {}",
+                style.param(at),
+                eval_problem_en(problem, style)
+            ),
+            Self::ScriptCapReached { cap } => format!(
+                "stopped: the request cap of {} was reached",
+                style.param(cap)
+            ),
+            Self::ScriptStopped { reason } => {
+                format!("stopped by the script: {}", style.param(reason))
+            }
+            Self::ScriptTimeoutStop { step } => format!(
+                "stopped: {} had no reply, and the script stops on a timeout",
+                style.param(step)
+            ),
+            Self::ScriptWriteClassReply { step, service } => format!(
+                "stopped: {} answered for service {}, which changes the ECU",
+                style.param(step),
+                style.param(format!("0x{service:02X}"))
+            ),
+            Self::ScriptFinished { requests } => {
+                format!("finished: {} request(s) sent", style.param(requests))
+            }
+            Self::ScriptLinkFailed { detail } => {
+                format!("stopped: the link failed: {}", style.param(detail))
+            }
+            Self::ScriptRunRecord {
+                name,
+                device,
+                evidence,
+                file_hash,
+            } => format!(
+                "run record: script {}, device {}, evidence {}, file {}",
+                style.param(name),
+                style.param(device),
+                style.param(evidence),
+                style.param(file_hash)
+            ),
+            Self::ScriptPlanAction { name, worst, cap } => format!(
+                "send the script {}: at most {} request(s), stopped at {}",
+                style.param(name),
+                style.param(worst),
+                style.param(cap)
+            ),
+            Self::ScriptBusMismatch { script, given } => format!(
+                "the script is for {}; the command line gives {}",
+                style.param(script),
+                style.param(given)
+            ),
             Self::DbcSkipped { source, count } => format!(
                 "{count} statement(s) in {} are not read, so they are not decoded",
                 style.param(source)
@@ -731,6 +1211,144 @@ its own traffic on the bus."
                     style.param(source)
                 )
             }
+        }
+    }
+}
+
+/// Formats a decoded or evaluated number: whole numbers without a decimal point, otherwise up to
+/// six decimal places with the trailing zeros removed. Shared by the DBC decoder and the scripts.
+pub fn format_number(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        return format!("{}", value as i64);
+    }
+    let fixed = format!("{value:.6}");
+    fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn script_problem_en(problem: &ScriptProblem, style: Style) -> String {
+    match problem {
+        ScriptProblem::Yaml { detail } => format!(
+            "the file is not valid, or has a key or value the format does not allow: {}",
+            style.param(detail)
+        ),
+        ScriptProblem::UnknownSchema { found } => {
+            format!("schema {} is not opendiag-script/1", style.param(found))
+        }
+        ScriptProblem::Missing { what } => format!("{} is empty", style.param(what)),
+        ScriptProblem::BadBus { text } => format!(
+            "bus {} is not can-<bit/s>, from 10000 to 1000000",
+            style.param(text)
+        ),
+        ScriptProblem::OutOfRange {
+            what,
+            value,
+            min,
+            cap,
+        } => format!(
+            "{} is {}; it must be from {} to {}",
+            style.param(what),
+            style.param(value),
+            style.param(min),
+            style.param(cap)
+        ),
+        ScriptProblem::BadName { name } => format!(
+            "{} is not a plain name (letters, digits and underscores, starting with a letter or _)",
+            style.param(name)
+        ),
+        ScriptProblem::DuplicateName { name } => {
+            format!("the name {} is used more than once", style.param(name))
+        }
+        ScriptProblem::BadIdentifier { id } => format!(
+            "identifier {} is above 0x7FF; only 11-bit identifiers are supported",
+            style.param(format!("0x{id:03X}"))
+        ),
+        ScriptProblem::SameIdentifiers { id } => format!(
+            "the request and reply identifiers are both {}",
+            style.param(format!("0x{id:03X}"))
+        ),
+        ScriptProblem::ServiceNotAllowed { service } => format!(
+            "service {} is not one a script may send (0x22, 0x3E, 0xAA)",
+            style.param(format!("0x{service:02X}"))
+        ),
+        ScriptProblem::WriteClassService { service } => format!(
+            "service {} changes the ECU or its state, so a script may not send it",
+            style.param(format!("0x{service:02X}"))
+        ),
+        ScriptProblem::RequestLength { length } => format!(
+            "the request has {} byte(s); it must have from 1 to 7, the UDS payload without the ISO-TP length byte",
+            style.param(length)
+        ),
+        ScriptProblem::BadStatus { status } => format!(
+            "status {} is not unverified or confirmed",
+            style.param(status)
+        ),
+        ScriptProblem::MissingEvidence { name } => {
+            format!("step {} has no evidence note", style.param(name))
+        }
+        ScriptProblem::EmptyList { what } => format!("{} has no nodes", style.param(what)),
+        ScriptProblem::RepeatWithoutMax { name } => {
+            format!("repeat {} has no max", style.param(name))
+        }
+        ScriptProblem::NestingAboveCap { depth, cap } => format!(
+            "repeats are nested {} deep; max_repeat_nesting allows {}",
+            style.param(depth),
+            style.param(cap)
+        ),
+        ScriptProblem::RequestsAboveCap { worst, cap } => format!(
+            "the worst case is {} requests; the hard cap is {}",
+            style.param(worst),
+            style.param(cap)
+        ),
+        ScriptProblem::Unreachable { name } => {
+            format!("{} follows a stop, so it can never run", style.param(name))
+        }
+        ScriptProblem::UndeclaredVariable { name } => {
+            format!("variable {} is not declared in vars", style.param(name))
+        }
+        ScriptProblem::Expression { text, problem } => format!(
+            "expression {}: {}",
+            style.param(text),
+            expression_problem_en(problem, style)
+        ),
+    }
+}
+
+fn expression_problem_en(problem: &ExpressionProblem, style: Style) -> String {
+    match problem {
+        ExpressionProblem::Empty => "it is empty".to_owned(),
+        ExpressionProblem::UnknownName { name } => format!(
+            "{} is not a variable, a number, b[n] or last.*",
+            style.param(name)
+        ),
+        ExpressionProblem::Unexpected { at } => format!("unexpected {}", style.param(at)),
+        ExpressionProblem::Unbalanced => "parentheses or brackets do not match".to_owned(),
+        ExpressionProblem::BadNumber { text } => {
+            format!("{} is not a number", style.param(text))
+        }
+        ExpressionProblem::BadByteIndex { text } => format!(
+            "b[{}] needs a whole-number index from 0 to 255",
+            style.param(text)
+        ),
+        ExpressionProblem::NotAnEquation => {
+            "comparisons, and, or, not and last.* are only allowed in conditions".to_owned()
+        }
+    }
+}
+
+fn eval_problem_en(problem: &EvalProblem, style: Style) -> String {
+    match problem {
+        EvalProblem::DivideByZero => "division by zero".to_owned(),
+        EvalProblem::IndexPastReply { index, length } => format!(
+            "b[{}] is past the {}-byte reply",
+            style.param(index),
+            style.param(length)
+        ),
+        EvalProblem::NoReply { index } => format!(
+            "b[{}] needs a reply, and the last step had none",
+            style.param(index)
+        ),
+        EvalProblem::UnsetVariable { name } => {
+            format!("variable {} has no value yet", style.param(name))
         }
     }
 }
@@ -1019,7 +1637,30 @@ mod tests {
             | Message::DbcSkipped { .. }
             | Message::DbcSignal { .. }
             | Message::DbcFileError { .. }
-            | Message::LogLineRefused { .. } => {}
+            | Message::LogLineRefused { .. }
+            | Message::ScriptRefused { .. }
+            | Message::ScriptFileError { .. }
+            | Message::ScriptHeader { .. }
+            | Message::ScriptReviewStep { .. }
+            | Message::ScriptWorstCase { .. }
+            | Message::ScriptBranch { .. }
+            | Message::ScriptRepeat { .. }
+            | Message::ScriptSet { .. }
+            | Message::ScriptReply { .. }
+            | Message::ScriptNegative { .. }
+            | Message::ScriptNoReply { .. }
+            | Message::ScriptDecoded { .. }
+            | Message::ScriptSaved { .. }
+            | Message::ScriptEvalError { .. }
+            | Message::ScriptCapReached { .. }
+            | Message::ScriptStopped { .. }
+            | Message::ScriptTimeoutStop { .. }
+            | Message::ScriptWriteClassReply { .. }
+            | Message::ScriptFinished { .. }
+            | Message::ScriptLinkFailed { .. }
+            | Message::ScriptRunRecord { .. }
+            | Message::ScriptPlanAction { .. }
+            | Message::ScriptBusMismatch { .. } => {}
         }
     }
 
@@ -1037,7 +1678,8 @@ mod tests {
                     || id.starts_with("plan.")
                     || id.starts_with("scan.")
                     || id.starts_with("dbc.")
-                    || id.starts_with("log."),
+                    || id.starts_with("log.")
+                    || id.starts_with("script."),
                 "{id}"
             );
             assert!(

@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use opencardev_commands::request::VinRead;
 use opencardev_commands::{
     Confirm, DebugLog, Failure, adapters, monitor, open_elm327, open_elm327_stream_named,
-    open_transport, ops, output_failure,
+    open_transport, ops, output_failure, script,
 };
 use opencardev_monitor::Timing as MonitorTiming;
 use opencardev_services::exchange::Timing;
@@ -63,6 +63,14 @@ fn run(command: Command) -> Result<(), Failure> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
     match command {
+        Command::ScriptCheck(path) => {
+            script::check(&path, &mut out)?;
+        }
+        Command::ScriptRun { path, args } => {
+            let transport = open_transport(&args.driver)?;
+            let mut confirm = StdinConfirm;
+            script::run(transport, &path, &args, &mut confirm, &mut out)?;
+        }
         Command::Version => {
             writeln!(out, "opencardev {}", opencardev_core::VERSION).map_err(output_failure)?;
         }

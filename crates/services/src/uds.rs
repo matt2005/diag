@@ -22,6 +22,12 @@ use opencardev_link::MessageLink;
 use crate::exchange::{Classified, RESPONSE_PENDING, Timing, classify_reply, exchange};
 
 /// Diagnostic Session Control.
+/// Services that change the ECU or its state. None may be sent from this module, and a
+/// diagnostic script refuses them too (`opencardev-script`), so the list lives here once.
+pub const WRITE_CLASS_SERVICES: [u8; 12] = [
+    0x11, 0x14, 0x2E, 0x2F, 0x31, 0x27, 0x34, 0x36, 0x37, 0x85, 0x28, 0x02,
+];
+
 pub const SID_DIAGNOSTIC_SESSION_CONTROL: u8 = 0x10;
 /// Read DTC Information.
 pub const SID_READ_DTC_INFORMATION: u8 = 0x19;
@@ -752,10 +758,6 @@ mod tests {
 
     #[test]
     fn write_class_services_are_absent() {
-        // Services that change the ECU or its state. None may be sent from this module.
-        const WRITE_CLASS: [u8; 12] = [
-            0x11, 0x14, 0x2E, 0x2F, 0x31, 0x27, 0x34, 0x36, 0x37, 0x85, 0x28, 0x02,
-        ];
         const READ_ONLY_SIDS: [u8; 4] = [
             SID_DIAGNOSTIC_SESSION_CONTROL,
             SID_READ_DTC_INFORMATION,
@@ -805,7 +807,7 @@ mod tests {
                 READ_ONLY_SIDS.contains(&service),
                 "unexpected service {service:#04x}"
             );
-            assert!(!WRITE_CLASS.contains(&service));
+            assert!(!WRITE_CLASS_SERVICES.contains(&service));
             if service == SID_DIAGNOSTIC_SESSION_CONTROL {
                 assert!(
                     matches!(message.get(1), Some(0x01) | Some(0x03)),

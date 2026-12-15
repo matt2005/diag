@@ -15,6 +15,7 @@ pub mod monitor;
 pub mod open;
 pub mod ops;
 pub mod request;
+pub mod script;
 
 pub use confirm::{Confirm, Plan, authorize, authorize_lines, output_failure};
 pub use debug_log::{DebugLog, DebugLogOutcome};

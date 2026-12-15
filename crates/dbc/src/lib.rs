@@ -139,11 +139,7 @@ impl Decoded<'_> {
     /// The value as the user reads it: a whole number without a decimal point, otherwise up to
     /// six decimal places with trailing zeros removed.
     pub fn value_text(&self) -> String {
-        if self.value.fract() == 0.0 && self.value.abs() < 1e15 {
-            return format!("{}", self.value as i64);
-        }
-        let fixed = format!("{:.6}", self.value);
-        fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+        opencardev_present::format_number(self.value)
     }
 }
 

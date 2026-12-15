@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use opencardev_commands::request::{Elm327ReadDidArgs, Elm327ReadVinArgs, ReadVinArgs, VinRead};
+use opencardev_commands::script::ScriptRunArgs;
 use opencardev_commands::{
     BusArgs, DriverArgs, Elm327Args, Failure, MonitorArgs, MonitorForm, ReadDidArgs, ScanArgs,
     Target, output_locale,
@@ -39,6 +40,9 @@ Usage:
   opencardev monitor --transport elm327 [--port <name>] [--bitrate <bps>] [--seconds <n>]
                       [--frames <n>] [--out <file>] [--format <candump|csv>]
                       [--evidence <bench|vehicle>] [--dbc <file>] [--yes]
+  opencardev script check <file>
+  opencardev script run <file> --driver <path> --device <name> --bus <can11> --bitrate <bps>
+                      --evidence <bench|vehicle> [--yes]
   any command that opens an adapter also takes [--debug-log <dir> [--debug-port <name>]]
 
 scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataByIdentifier
@@ -46,6 +50,12 @@ scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataB
 confirmation. --yes skips the question only. It never changes the target list.
 --rx-offset is added to each request ID to give that ECU's response ID.
 voltage reads battery voltage on pin 16 and sends nothing to an ECU.
+script check reads a diagnostic script (opendiag-script/1), checks it against the format's rules,
+and prints its review: every request it can send, the condition that selects each one, the worst
+case and the cap. It connects to nothing. script run prints the same review and the plan, then asks
+as the other reads do. The script names its own ECU identifiers, so there is no --ecu. Its bus must
+match --bus and --bitrate: 11-bit identifiers at the script's bit rate. --evidence is required and
+is written into the run's record, as bench or vehicle. Scripts run over J2534 only.
 read-vin reads the vehicle identification number and sends nothing else. --method did (the
 default) sends ReadDataByIdentifier 0x22 F190 to the one --ecu. --method obd sends OBD mode 09
 PID 02 to the one --ecu. --method functional sends mode 09 PID 02 to 0x7DF and prints one line per
@@ -126,6 +136,13 @@ pub enum Command {
     },
     /// `monitor`: a listen-only CAN capture over the ELM327 serial port.
     Monitor(MonitorArgs),
+    /// `script check <file>`: reads and reviews a diagnostic script. Sends nothing.
+    ScriptCheck(String),
+    /// `script run <file>`: the review, the plan and the question, then the flow over J2534.
+    ScriptRun {
+        path: String,
+        args: ScriptRunArgs,
+    },
 }
 
 /// Which adapter path a command takes (`--transport`). J2534 is the default, so a
@@ -365,6 +382,37 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
                 MonitorArgs::from_form(&form).map_err(usage)?,
             ))
         }
+        "script" => {
+            let Some((action, tail)) = rest.split_first() else {
+                return Err(usage("script takes check or run"));
+            };
+            let Some((path, flags)) = tail.split_first() else {
+                return Err(usage(format!("script {action} needs a file")));
+            };
+            match action.as_str() {
+                "check" => {
+                    Options::parse(flags, &[], &[])?;
+                    Ok(Command::ScriptCheck(path.clone()))
+                }
+                "run" => {
+                    let options = Options::parse(
+                        flags,
+                        &["--driver", "--device", "--bus", "--bitrate", "--evidence"],
+                        &["--yes"],
+                    )?;
+                    Ok(Command::ScriptRun {
+                        path: path.clone(),
+                        args: ScriptRunArgs {
+                            driver: driver_args(&options)?,
+                            bus: bus_args(&options)?,
+                            evidence: script_evidence(&options)?,
+                            yes: options.has("--yes"),
+                        },
+                    })
+                }
+                other => Err(usage(format!("script takes check or run, not `{other}`"))),
+            }
+        }
         other => Err(usage(format!("unknown command `{other}`"))),
     }
 }
@@ -377,6 +425,17 @@ fn no_options(rest: &[String]) -> Result<(), Failure> {
     match rest.first() {
         None => Ok(()),
         Some(extra) => Err(usage(format!("unexpected argument `{extra}`"))),
+    }
+}
+
+/// `--evidence` for `script run`: stated on every run, never guessed. Only `bench` or `vehicle`.
+fn script_evidence(options: &Options) -> Result<&'static str, Failure> {
+    match options.required("--evidence")? {
+        "bench" => Ok("bench"),
+        "vehicle" => Ok("vehicle"),
+        other => Err(usage(format!(
+            "--evidence takes bench or vehicle, not `{other}`"
+        ))),
     }
 }
 
@@ -643,6 +702,52 @@ mod tests {
             Ok(Command::Scan(args)) => args,
             other => panic!("expected a scan command, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn script_check_takes_one_file_and_no_flags() {
+        assert_eq!(
+            parse(&words("script check routes/zafira.yaml")),
+            Ok(Command::ScriptCheck("routes/zafira.yaml".to_owned()))
+        );
+        assert!(parse(&words("script check routes/zafira.yaml --yes")).is_err());
+    }
+
+    #[test]
+    fn script_run_takes_the_driver_bus_and_a_stated_evidence_label() {
+        let line = words(&format!(
+            "script run routes/zafira.yaml {DRIVER} {BUS} --evidence bench --yes"
+        ));
+        let Ok(Command::ScriptRun { path, args }) = parse(&line) else {
+            panic!("expected a script run");
+        };
+        assert_eq!(path, "routes/zafira.yaml");
+        assert_eq!(args.evidence, "bench");
+        assert!(args.yes);
+        assert_eq!(args.bus.bitrate_bps, 500_000);
+        assert_eq!(args.driver.device, "OpenDIAG");
+    }
+
+    #[test]
+    fn script_run_refuses_a_missing_or_unknown_evidence_label() {
+        let missing = words(&format!("script run routes/zafira.yaml {DRIVER} {BUS}"));
+        assert!(parse(&missing).expect_err("no evidence").is_usage());
+        let guessed = words(&format!(
+            "script run routes/zafira.yaml {DRIVER} {BUS} --evidence car"
+        ));
+        let failure = parse(&guessed).expect_err("unknown label");
+        assert!(
+            failure.to_string().contains("bench or vehicle"),
+            "{failure}"
+        );
+    }
+
+    #[test]
+    fn script_run_takes_no_transport_or_ecu_flags() {
+        let line = words(&format!(
+            "script run routes/zafira.yaml {DRIVER} {BUS} --evidence bench --ecu 7E0"
+        ));
+        assert!(parse(&line).expect_err("refused").is_usage());
     }
 
     #[test]

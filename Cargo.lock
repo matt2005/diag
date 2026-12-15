@@ -363,6 +363,7 @@ dependencies = [
  "opencardev-link",
  "opencardev-monitor",
  "opencardev-present",
+ "opencardev-script",
  "opencardev-services",
  "opencardev-transports",
 ]
@@ -442,6 +443,17 @@ dependencies = [
  "opencardev-core",
  "opencardev-elm327",
  "opencardev-services",
+]
+
+[[package]]
+name = "opencardev-script"
+version = "0.0.0"
+dependencies = [
+ "opencardev-core",
+ "opencardev-present",
+ "opencardev-services",
+ "serde",
+ "serde_yaml_ng",
 ]
 
 [[package]]

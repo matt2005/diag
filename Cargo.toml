@@ -16,6 +16,7 @@ members = [
     "crates/j2534-wire",
     "crates/monitor",
     "crates/dbc",
+    "crates/script",
 ]
 
 [workspace.package]
