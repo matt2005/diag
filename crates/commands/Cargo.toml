@@ -13,6 +13,7 @@ publish.workspace = true
 # UI toolkit; `check-core-deps.sh` guards the frontends that use it.
 [dependencies]
 opencardev-core = { path = "../core" }
+opencardev-dbc = { path = "../dbc" }
 opencardev-elm327 = { path = "../elm327" }
 opencardev-link = { path = "../link" }
 opencardev-monitor = { path = "../monitor" }

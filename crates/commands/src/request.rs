@@ -89,6 +89,8 @@ pub struct MonitorArgs {
     pub format: opencardev_monitor::LogFormat,
     /// The log file. `None` shows the frames and saves nothing.
     pub out: Option<String>,
+    /// A DBC file to decode each frame with, for the screen only. `None` decodes nothing.
+    pub dbc: Option<String>,
     pub yes: bool,
 }
 
@@ -168,6 +170,7 @@ pub struct MonitorForm<'a> {
     pub evidence: &'a str,
     pub format: &'a str,
     pub out: Option<&'a str>,
+    pub dbc: Option<&'a str>,
     pub yes: bool,
 }
 
@@ -200,6 +203,7 @@ impl MonitorArgs {
             evidence: Evidence::parse(form.evidence)?,
             format,
             out: text(form.out),
+            dbc: text(form.dbc),
             yes: form.yes,
         })
     }
@@ -231,6 +235,7 @@ mod tests {
             evidence: "Bench",
             format: "CSV",
             out: Some(" run.csv "),
+            dbc: None,
             yes: true,
         })
         .unwrap();

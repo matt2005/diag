@@ -13,6 +13,7 @@
 
 pub mod config;
 pub mod console;
+pub mod decode;
 pub mod format;
 pub mod session;
 mod sink;
@@ -31,10 +32,11 @@ pub use console::{
     console_log_line, console_log_name, console_resumed_line, console_stamp,
     describe_console_started, describe_console_summary, is_trace_switch, run_console_capture,
 };
+pub use decode::{Decoder, decoded_lines};
 pub use format::{
-    FORM_HINT, LOST_LINE, LOST_NOTICE, LogFormat, LogHeader, MONITOR_NOTICE, MonitorFrame,
-    StopReason, Summary, describe_monitor, describe_summary, log_header, log_lines, plan_lines,
-    screen_line, screen_lines, utc_text,
+    FORM_HINT, LOST_LINE, LOST_NOTICE, LogFormat, LogHeader, LogReadError, MONITOR_NOTICE,
+    MonitorFrame, StopReason, Summary, describe_monitor, describe_summary, log_header, log_lines,
+    plan_lines, read_log, screen_line, screen_lines, utc_text,
 };
 pub use session::{
     CONNECT_LISTEN_ONLY, MAX_READ_TIMEOUT_MS, ReadMessage, Sink, Timing, WIRE_REVISION,

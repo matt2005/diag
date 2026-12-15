@@ -11,6 +11,7 @@ publish.workspace = true
 # pipe and the desktop serial port. It joins the core graph that `check-core-deps.sh` guards.
 [dependencies]
 opencardev-core = { path = "../core" }
+opencardev-dbc = { path = "../dbc" }
 opencardev-elm327 = { path = "../elm327" }
 opencardev-j2534-wire = { path = "../j2534-wire" }
 opencardev-present = { path = "../present" }

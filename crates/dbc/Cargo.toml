@@ -1,0 +1,11 @@
+[package]
+name = "opencardev-dbc"
+description = "opencardev read-only DBC signal database reader and decoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opencardev-present = { path = "../present" }

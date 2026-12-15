@@ -93,6 +93,9 @@ pub const LOST_NOTICE: &str =
 /// The same marker in a log, as a comment.
 const LOST_COMMENT: &str = "# frames were lost here: the adapter's buffer overflowed";
 
+/// The column row a CSV log starts with, after its comment lines.
+const CSV_COLUMNS: &str = "time_s,id,extended,length,data";
+
 /// The sentence every confirmation shows before a capture starts.
 pub const MONITOR_NOTICE: &str = "Listen-only and read-only: the adapter receives CAN frames without acknowledging them, sending error frames or transmitting, and no request is sent to any ECU. The adapter is switched to J2534 mode and returns to ELM327 mode when the USB connection closes. A capture stops at its time or frame limit, and a busy bus can lose frames (the capture says so). Bench only: do not connect the adapter to a vehicle without written authorization (OD-14).";
 
@@ -194,9 +197,129 @@ pub fn log_header(header: &LogHeader<'_>, format: LogFormat) -> Vec<String> {
         "# times: seconds since the first frame, from the adapter's clock".to_owned(),
     ];
     if format == LogFormat::Csv {
-        lines.push("time_s,id,extended,length,data".to_owned());
+        lines.push(CSV_COLUMNS.to_owned());
     }
     lines
+}
+
+/// A saved log line that is not a frame. `line` is 1-based.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogReadError {
+    pub line: usize,
+}
+
+/// Reads a saved log back to frames: the inverse of [`log_lines`]. Comment lines are skipped,
+/// except the lost-frames marker, which sets `lost_before` on the frame after it, and the CSV
+/// column row is skipped. A line that is not a frame refuses the whole log, with its number, so
+/// a partly read log is never taken for a complete one.
+pub fn read_log(text: &str, format: LogFormat) -> Result<Vec<MonitorFrame>, LogReadError> {
+    let mut frames = Vec::new();
+    let mut lost = false;
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == LOST_COMMENT {
+            lost = true;
+            continue;
+        }
+        if line.starts_with('#') || (format == LogFormat::Csv && line == CSV_COLUMNS) {
+            continue;
+        }
+        let parsed = match format {
+            LogFormat::Candump => parse_candump(line),
+            LogFormat::Csv => parse_csv(line),
+        };
+        let mut frame = parsed.ok_or(LogReadError { line: index + 1 })?;
+        frame.lost_before = std::mem::take(&mut lost);
+        frames.push(frame);
+    }
+    Ok(frames)
+}
+
+/// `(12.345678) can0 7E8#410C1AF8`.
+fn parse_candump(line: &str) -> Option<MonitorFrame> {
+    let rest = line.strip_prefix('(')?;
+    let (time, rest) = rest.split_once(')')?;
+    let mut parts = rest.split_whitespace();
+    parts.next()?;
+    let (id, data) = parts.next()?.split_once('#')?;
+    if parts.next().is_some() {
+        return None;
+    }
+    frame_from_text(parse_seconds(time)?, id, data)
+}
+
+/// `time_s,id,extended,length,data`.
+fn parse_csv(line: &str) -> Option<MonitorFrame> {
+    let fields: Vec<&str> = line.split(',').collect();
+    let (time, id, extended, length, data) = match fields.as_slice() {
+        [time, id, extended, length, data] => (*time, *id, *extended, *length, *data),
+        _ => return None,
+    };
+    let frame = frame_from_text(parse_seconds(time)?, id, data)?;
+    let extended = match extended {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let length: usize = length.parse().ok()?;
+    if frame.extended != extended || frame.data.len() != length {
+        return None;
+    }
+    Some(frame)
+}
+
+fn frame_from_text(elapsed_us: u64, id: &str, data: &str) -> Option<MonitorFrame> {
+    let (id, extended) = parse_id(id)?;
+    Some(MonitorFrame {
+        elapsed_us,
+        id,
+        extended,
+        data: parse_data(data)?,
+        lost_before: false,
+    })
+}
+
+/// `SS.ffffff`, the form `seconds_text` writes. Up to six fraction digits.
+fn parse_seconds(text: &str) -> Option<u64> {
+    let (seconds, fraction) = text.split_once('.').unwrap_or((text, "0"));
+    if fraction.len() > 6 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let seconds: u64 = seconds.parse().ok()?;
+    let micros: u64 = format!("{fraction:0<6}").parse().ok()?;
+    seconds.checked_mul(1_000_000)?.checked_add(micros)
+}
+
+/// Three hex digits for a standard identifier, eight for an extended one, as `id_text` writes.
+fn parse_id(text: &str) -> Option<(u32, bool)> {
+    if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let extended = match text.len() {
+        3 => false,
+        8 => true,
+        _ => return None,
+    };
+    let id = u32::from_str_radix(text, 16).ok()?;
+    let limit = if extended { 0x1FFF_FFFF } else { 0x7FF };
+    (id <= limit).then_some((id, extended))
+}
+
+/// Hex pairs, up to 64 bytes (the longest CAN FD payload).
+fn parse_data(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2)
+        || text.len() > 128
+        || !text.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).ok())
+        .collect()
 }
 
 /// The line that closes a capture on screen.
@@ -428,5 +551,108 @@ mod tests {
         assert!(describe_monitor(&config).contains("500000 bit/s"));
         assert_eq!(LogFormat::parse("CSV"), Ok(LogFormat::Csv));
         assert!(LogFormat::parse("pcap").is_err());
+    }
+    fn frames() -> Vec<MonitorFrame> {
+        vec![
+            MonitorFrame {
+                elapsed_us: 1_500_000,
+                id: 0x7E8,
+                extended: false,
+                data: vec![0x41, 0x0C, 0x1A, 0xF8],
+                lost_before: false,
+            },
+            MonitorFrame {
+                elapsed_us: 1_500_250,
+                id: 0x18DA_F110,
+                extended: true,
+                data: Vec::new(),
+                lost_before: true,
+            },
+            MonitorFrame {
+                elapsed_us: 4_000_000_001,
+                id: 0x7DF,
+                extended: false,
+                data: vec![0x02, 0x01, 0x00, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA],
+                lost_before: false,
+            },
+        ]
+    }
+
+    /// The whole log a capture writes, header and all, as the monitor would write it.
+    fn written_log(frames: &[MonitorFrame], format: LogFormat) -> String {
+        let config = MonitorConfig::default();
+        let header = LogHeader {
+            program: "test",
+            adapter: "test",
+            config: &config,
+            evidence: Evidence::NotStated,
+            started: UNIX_EPOCH,
+        };
+        let mut lines = log_header(&header, format);
+        for frame in frames {
+            lines.extend(log_lines(frame, format));
+        }
+        lines.join(
+            "
+",
+        )
+    }
+
+    #[test]
+    fn a_candump_log_reads_back_to_the_frames_it_was_written_from() {
+        let written = frames();
+        let text = written_log(&written, LogFormat::Candump);
+        assert_eq!(read_log(&text, LogFormat::Candump), Ok(written));
+    }
+
+    #[test]
+    fn a_csv_log_reads_back_past_its_column_row() {
+        let written = frames();
+        let text = written_log(&written, LogFormat::Csv);
+        assert_eq!(read_log(&text, LogFormat::Csv), Ok(written));
+    }
+
+    #[test]
+    fn a_lost_frames_marker_belongs_to_the_frame_after_it() {
+        let text = "(0.000001) can0 7E8#00
+# frames were lost here: the adapter's buffer overflowed
+(0.000002) can0 7E8#00
+";
+        let read = read_log(text, LogFormat::Candump).expect("valid log");
+        assert_eq!(
+            read.iter().map(|f| f.lost_before).collect::<Vec<_>>(),
+            vec![false, true]
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_frame_refuses_the_log_with_its_number() {
+        let text = "# header
+(0.000001) can0 7E8#00
+(0.000002) can0 7E8#0
+";
+        assert_eq!(
+            read_log(text, LogFormat::Candump),
+            Err(LogReadError { line: 3 })
+        );
+    }
+
+    #[test]
+    fn a_csv_row_whose_length_disagrees_with_its_data_is_refused() {
+        let text = "0.000001,7E8,0,2,00
+";
+        assert_eq!(
+            read_log(text, LogFormat::Csv),
+            Err(LogReadError { line: 1 })
+        );
+    }
+
+    #[test]
+    fn an_identifier_wider_than_its_frame_kind_is_refused() {
+        // A standard identifier is three hex digits and at most 0x7FF.
+        assert!(parse_id("FFF").is_none());
+        assert_eq!(parse_id("7E8"), Some((0x7E8, false)));
+        assert_eq!(parse_id("18DAF110"), Some((0x18DA_F110, true)));
+        assert!(parse_id("20000000").is_none());
     }
 }

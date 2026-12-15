@@ -28,7 +28,9 @@ pub use input::{
     EcuIdPair, MAX_ECU_PAIRS, MAX_TIMEOUT_MS, ReadDidFields, parse_did, parse_ecu_pairs, parse_hex,
     parse_id, parse_read_did_fields, parse_timeout_ms,
 };
-pub use message::{AdapterLine, FailureMessage, Locale, Message, VinOutcome, VinRequestKind};
+pub use message::{
+    AdapterLine, DbcProblem, FailureMessage, Locale, Message, VinOutcome, VinRequestKind,
+};
 pub use pids::{
     EcuCard, PidFailureView, PidReading, PidValueView, decode_pid, decoded_pid_numbers,
     describe_usb_scan, ecu_cards, scan_card_lines, supported_pid_numbers,

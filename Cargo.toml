@@ -15,6 +15,7 @@ members = [
     "crates/vehicle-data",
     "crates/j2534-wire",
     "crates/monitor",
+    "crates/dbc",
 ]
 
 [workspace.package]

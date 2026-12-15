@@ -8,9 +8,11 @@ use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::{self, LineWriter, Write};
 
+use opencardev_dbc::Database;
 use opencardev_elm327::ByteStream;
 pub use opencardev_monitor::Timing;
-use opencardev_monitor::{Capture, CaptureCallbacks, Summary, run_capture};
+use opencardev_monitor::{Capture, CaptureCallbacks, Decoder, Summary, run_capture};
+use opencardev_present::Message;
 
 use crate::confirm::{Confirm, authorize_lines};
 use crate::error::Failure;
@@ -51,10 +53,43 @@ pub fn monitor<S: ByteStream>(
     confirm: &mut dyn Confirm,
     out: &mut dyn Write,
 ) -> Result<Summary, Failure> {
+    // Read the DBC file before the plan is shown, so a file that cannot be read is reported
+    // before anyone is asked to confirm the capture.
+    let database = load_database(args)?;
     if !authorize_lines(&plan_lines(adapter, args), args.yes, confirm, out)? {
         return Err(Failure::Declined);
     }
-    run_on_stream(stream, adapter, args, timing, out, &mut || true)
+    run_with_database(
+        stream,
+        adapter,
+        args,
+        database.as_ref(),
+        timing,
+        out,
+        &mut || true,
+    )
+}
+
+/// Reads the DBC file named by `--dbc`, if any. A file that cannot be read, or that the reader
+/// refuses, is a failure that names the file and, for a refused line, its number.
+fn load_database(args: &MonitorArgs) -> Result<Option<Database>, Failure> {
+    let Some(path) = args.dbc.as_deref() else {
+        return Ok(None);
+    };
+    let locale = crate::locale::output_locale();
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        let detail = error.to_string();
+        Failure::Operation(
+            Message::DbcFileError {
+                path,
+                detail: &detail,
+            }
+            .render(locale),
+        )
+    })?;
+    opencardev_dbc::parse(path, &text)
+        .map(Some)
+        .map_err(|error| Failure::Operation(error.message(path).render(locale)))
 }
 
 /// Runs the capture over `stream`. Each frame goes to `screen` as it arrives and to the log
@@ -69,13 +104,40 @@ pub fn run_on_stream<S: ByteStream>(
     screen: &mut dyn Write,
     keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<Summary, Failure> {
+    let database = load_database(args)?;
+    run_with_database(
+        stream,
+        adapter,
+        args,
+        database.as_ref(),
+        timing,
+        screen,
+        keep_going,
+    )
+}
+
+/// The capture itself, with the database (if any) already read.
+fn run_with_database<S: ByteStream>(
+    stream: S,
+    adapter: &str,
+    args: &MonitorArgs,
+    database: Option<&Database>,
+    timing: &Timing,
+    screen: &mut dyn Write,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> Result<Summary, Failure> {
     let mut file = args.out.as_deref().map(create_log).transpose()?;
+    let decoder = database.map(|database| Decoder {
+        database,
+        locale: crate::locale::output_locale(),
+    });
     let capture = Capture {
         program: opencardev_core::VERSION,
         adapter,
         config: args.config,
         evidence: args.evidence,
         format: args.format,
+        decoder,
     };
     let failure: RefCell<Option<String>> = RefCell::new(None);
     let note = |what: &str, error: io::Error| {
@@ -145,6 +207,7 @@ mod tests {
             evidence: Evidence::Bench,
             format: LogFormat::Candump,
             out,
+            dbc: None,
             yes,
         }
     }
@@ -374,5 +437,85 @@ mod tests {
             "{log}"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    fn args_with_dbc(out: Option<String>, dbc: Option<String>) -> MonitorArgs {
+        MonitorArgs {
+            port: Elm327Args { port: None },
+            config: MonitorConfig::new(500_000, 10, 2).unwrap(),
+            evidence: Evidence::Bench,
+            format: LogFormat::Candump,
+            out,
+            dbc,
+            yes: true,
+        }
+    }
+
+    /// SIMULATED. `--dbc` decodes the frames on the screen. The log keeps the frames only, and
+    /// records the file by id, so it still reads as a frame list in any tool.
+    #[test]
+    fn a_dbc_file_decodes_the_screen_and_the_log_keeps_the_frames() {
+        let dbc = temp_path("ecu.dbc");
+        std::fs::write(
+            &dbc,
+            "BO_ 2024 ECU: 8 ECM
+ SG_ Code : 0|8@1+ (1,0) [0|255] \"\" ECM
+",
+        )
+        .unwrap();
+        let log = temp_path("decoded.log");
+        let device = Device::new(two_frames(), 16);
+        let mut answer = Answer(true, 0);
+        let mut out = Vec::new();
+        monitor(
+            DeviceStream(device),
+            "COM5",
+            &args_with_dbc(Some(log.clone()), Some(dbc.clone())),
+            &timing(),
+            &mut answer,
+            &mut out,
+        )
+        .expect("capture");
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains(&format!("ECU.Code = 65, from {dbc}")),
+            "{text}"
+        );
+        let saved = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            saved.contains(&format!("# dbc.skipped source={dbc:?} count=0")),
+            "{saved}"
+        );
+        assert!(!saved.contains(&format!(", from {dbc}")), "{saved}");
+        assert_eq!(
+            saved.lines().filter(|line| line.starts_with('(')).count(),
+            2
+        );
+        let _ = std::fs::remove_file(&dbc);
+        let _ = std::fs::remove_file(&log);
+    }
+
+    /// SIMULATED. A DBC file that cannot be read stops the capture before the plan is shown and
+    /// before anyone is asked to confirm it, and the adapter is not touched.
+    #[test]
+    fn a_missing_dbc_file_stops_before_the_plan_is_shown() {
+        let device = Device::new(two_frames(), 16);
+        let mut answer = Answer(true, 0);
+        let mut out = Vec::new();
+        let result = monitor(
+            DeviceStream(device.clone()),
+            "COM5",
+            &args_with_dbc(None, Some(temp_path("missing.dbc"))),
+            &timing(),
+            &mut answer,
+            &mut out,
+        );
+        let Err(Failure::Operation(text)) = result else {
+            panic!("{result:?}");
+        };
+        assert!(text.starts_with("cannot read the DBC file"), "{text}");
+        assert_eq!(answer.1, 0);
+        assert!(out.is_empty());
+        assert!(device.events().is_empty());
     }
 }

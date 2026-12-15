@@ -405,6 +405,7 @@ mod tests {
             config: MonitorConfig::default(),
             evidence: Evidence::NotStated,
             format: LogFormat::Candump,
+            decoder: None,
         };
         let result = capture(
             pipe(&device),

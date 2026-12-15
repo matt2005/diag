@@ -488,6 +488,7 @@ pub fn can_monitor(
         config: settings.config()?,
         evidence: evidence.into(),
         format: format.into(),
+        decoder: None,
     };
     let summary = j2534::capture(
         pipe,

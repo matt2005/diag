@@ -754,6 +754,7 @@ fn run_capture_writes_the_header_first_each_frame_and_the_summary_last() {
         config: config(2),
         evidence: Evidence::Bench,
         format: LogFormat::Candump,
+        decoder: None,
     };
     let mut counts = Vec::new();
     let (mut screen, mut log) = (Vec::new(), Vec::new());
@@ -799,6 +800,7 @@ fn run_capture_records_a_failure_in_the_log_and_returns_it() {
         config: config(2),
         evidence: Evidence::NotStated,
         format: LogFormat::Csv,
+        decoder: None,
     };
     let mut log = Vec::new();
     let result = run_capture(

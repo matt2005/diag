@@ -180,6 +180,21 @@ pub enum VinRequestKind {
     Obd,
 }
 
+/// Why a line of a DBC file was refused. The DBC crate reports the line number with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbcProblem {
+    /// A `BO_` line is malformed or repeats an identifier.
+    BadMessage,
+    /// An `SG_` line is malformed, repeats a name, or does not fit its message's bytes.
+    BadSignal,
+    /// An `SG_` line comes before any `BO_` line.
+    SignalWithoutMessage,
+    /// A `VAL_` line is malformed or names no known message and signal.
+    BadValue,
+    /// A quoted text is not closed before the end of the file.
+    UnterminatedText,
+}
+
 /// One message and its parameters. Borrowed text is the adapter's or the core's own words,
 /// which are never translated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +295,37 @@ pub enum Message<'a> {
     NextEcuAnswered,
     NextTimeout,
     NextSessionClosed,
+    // DBC files: a read-only signal database.
+    DbcRefused {
+        source: &'a str,
+        line: usize,
+        problem: DbcProblem,
+    },
+    /// Statements the reader does not decode. They are counted, so a partly read file is visible.
+    DbcSkipped {
+        source: &'a str,
+        count: usize,
+    },
+    /// One decoded signal. `value` and `text` are the file's numbers and words, formatted by the
+    /// decoder.
+    DbcSignal {
+        source: &'a str,
+        message: &'a str,
+        signal: &'a str,
+        value: &'a str,
+        unit: &'a str,
+        text: &'a str,
+    },
+    /// The DBC file could not be read. `detail` is the operating system's words.
+    DbcFileError {
+        path: &'a str,
+        detail: &'a str,
+    },
+    /// A saved log has a line that is not a frame, so the log is refused from that line.
+    LogLineRefused {
+        format: &'a str,
+        line: usize,
+    },
 }
 
 impl Message<'_> {
@@ -317,6 +363,11 @@ impl Message<'_> {
             Self::NextEcuAnswered => "next.negative_response.answered",
             Self::NextTimeout => "next.timeout",
             Self::NextSessionClosed => "next.session_closed",
+            Self::DbcRefused { .. } => "dbc.refused",
+            Self::DbcSkipped { .. } => "dbc.skipped",
+            Self::DbcSignal { .. } => "dbc.signal",
+            Self::DbcFileError { .. } => "dbc.file",
+            Self::LogLineRefused { .. } => "log.refused",
             Self::NextTransport { reason } => {
                 return format!(
                     "next.transport.{}",
@@ -400,6 +451,28 @@ impl Message<'_> {
             Self::VinFlagWithFunctional { flag } => format!("{id} flag={flag:?}"),
             Self::PlanEcuFunctional { request_id } => {
                 format!("{id} request_id=0x{request_id:X}")
+            }
+            Self::DbcRefused {
+                source,
+                line,
+                problem,
+            } => format!("{id} source={source:?} line={line} problem={problem:?}"),
+            Self::DbcSkipped { source, count } => format!("{id} source={source:?} count={count}"),
+            Self::DbcSignal {
+                source,
+                message,
+                signal,
+                value,
+                unit,
+                text: _,
+            } => format!(
+                "{id} source={source:?} message={message:?} signal={signal:?} value={value} unit={unit:?}"
+            ),
+            Self::DbcFileError { path, detail } => {
+                format!("{id} path={path:?} detail={detail:?}")
+            }
+            Self::LogLineRefused { format, line } => {
+                format!("{id} format={format:?} line={line}")
             }
             Self::Timeout
             | Self::SessionClosed
@@ -610,6 +683,54 @@ its own traffic on the bus."
             }
             Self::NextTimeout => "check the connection, then run Test adapter".to_owned(),
             Self::NextSessionClosed => "open the adapter again (Test adapter)".to_owned(),
+            Self::DbcRefused {
+                source,
+                line,
+                problem,
+            } => format!(
+                "{} line {line}: {}",
+                style.param(source),
+                dbc_problem_en(problem)
+            ),
+            Self::DbcFileError { path, detail } => format!(
+                "cannot read the DBC file {}: {}",
+                style.param(path),
+                style.param(detail)
+            ),
+            Self::LogLineRefused { format, line } => format!(
+                "line {line} of the {} log is not a CAN frame, so the log was not read",
+                style.param(format)
+            ),
+            Self::DbcSkipped { source, count } => format!(
+                "{count} statement(s) in {} are not read, so they are not decoded",
+                style.param(source)
+            ),
+            Self::DbcSignal {
+                source,
+                message,
+                signal,
+                value,
+                unit,
+                text,
+            } => {
+                let unit = if unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", style.param(unit))
+                };
+                let text = if text.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", style.param(text))
+                };
+                format!(
+                    "{}.{} = {}{unit}{text}, from {}",
+                    style.param(message),
+                    style.param(signal),
+                    style.param(value),
+                    style.param(source)
+                )
+            }
         }
     }
 }
@@ -694,6 +815,19 @@ fn next_adapter_en(line: AdapterLine) -> &'static str {
 
 /// The name of a UDS negative response code in English, as the OpenDIAG command line names
 /// them (`opendiag-cli/src/obd/uds.rs`). Codes outside the table show their number only.
+/// The English reason a DBC line was refused.
+fn dbc_problem_en(problem: DbcProblem) -> &'static str {
+    match problem {
+        DbcProblem::BadMessage => "a BO_ line is malformed or repeats an identifier",
+        DbcProblem::BadSignal => {
+            "an SG_ line is malformed, repeats a name, or does not fit its message"
+        }
+        DbcProblem::SignalWithoutMessage => "an SG_ line comes before any BO_ line",
+        DbcProblem::BadValue => "a VAL_ line is malformed or names no known message and signal",
+        DbcProblem::UnterminatedText => "a quoted text is not closed before the end of the file",
+    }
+}
+
 fn negative_response_name_en(code: u8) -> Option<&'static str> {
     Some(match code {
         0x10 => "general reject",
@@ -789,6 +923,31 @@ mod tests {
             Message::NextEcuAnswered,
             Message::NextTimeout,
             Message::NextSessionClosed,
+            Message::DbcRefused {
+                source: "bms.dbc",
+                line: 12,
+                problem: DbcProblem::BadSignal,
+            },
+            Message::DbcSkipped {
+                source: "bms.dbc",
+                count: 3,
+            },
+            Message::DbcSignal {
+                source: "bms.dbc",
+                message: "BMS_STATUS",
+                signal: "Voltage",
+                value: "42",
+                unit: "V",
+                text: "",
+            },
+            Message::DbcFileError {
+                path: "bms.dbc",
+                detail: "No such file or directory",
+            },
+            Message::LogLineRefused {
+                format: "candump",
+                line: 9,
+            },
         ];
         for reason in [
             TransportReason::Disconnected,
@@ -855,7 +1014,12 @@ mod tests {
             | Message::NextProtocolError
             | Message::NextEcuAnswered
             | Message::NextTimeout
-            | Message::NextSessionClosed => {}
+            | Message::NextSessionClosed
+            | Message::DbcRefused { .. }
+            | Message::DbcSkipped { .. }
+            | Message::DbcSignal { .. }
+            | Message::DbcFileError { .. }
+            | Message::LogLineRefused { .. } => {}
         }
     }
 
@@ -871,7 +1035,9 @@ mod tests {
                     || id.starts_with("next.")
                     || id.starts_with("vin.")
                     || id.starts_with("plan.")
-                    || id.starts_with("scan."),
+                    || id.starts_with("scan.")
+                    || id.starts_with("dbc.")
+                    || id.starts_with("log."),
                 "{id}"
             );
             assert!(

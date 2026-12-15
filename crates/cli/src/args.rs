@@ -38,7 +38,7 @@ Usage:
   opencardev read-vin --transport elm327 [--port <name>] --method functional [--yes]
   opencardev monitor --transport elm327 [--port <name>] [--bitrate <bps>] [--seconds <n>]
                       [--frames <n>] [--out <file>] [--format <candump|csv>]
-                      [--evidence <bench|vehicle>] [--yes]
+                      [--evidence <bench|vehicle>] [--dbc <file>] [--yes]
   any command that opens an adapter also takes [--debug-log <dir> [--debug-port <name>]]
 
 scan sends TesterPresent (0x3E 0x00) to each --ids ECU. read-did sends ReadDataByIdentifier
@@ -339,6 +339,7 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
                     "--out",
                     "--format",
                     "--evidence",
+                    "--dbc",
                 ],
                 &["--yes"],
             )?;
@@ -357,6 +358,7 @@ pub fn parse(args: &[String]) -> Result<Command, Failure> {
                 evidence: text("--evidence"),
                 format: text("--format"),
                 out: options.value("--out"),
+                dbc: options.value("--dbc"),
                 yes: options.has("--yes"),
             };
             Ok(Command::Monitor(

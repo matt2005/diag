@@ -2180,6 +2180,7 @@ name = "opencardev-commands"
 version = "0.0.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-dbc",
  "opencardev-elm327",
  "opencardev-link",
  "opencardev-monitor",
@@ -2191,6 +2192,13 @@ dependencies = [
 [[package]]
 name = "opencardev-core"
 version = "0.0.0"
+
+[[package]]
+name = "opencardev-dbc"
+version = "0.0.0"
+dependencies = [
+ "opencardev-present",
+]
 
 [[package]]
 name = "opencardev-desktop"
@@ -2237,6 +2245,7 @@ name = "opencardev-monitor"
 version = "0.0.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-dbc",
  "opencardev-elm327",
  "opencardev-j2534-wire",
  "opencardev-present",

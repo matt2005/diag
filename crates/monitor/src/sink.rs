@@ -7,8 +7,10 @@ use std::time::SystemTime;
 
 use opencardev_core::CoreError;
 use opencardev_elm327::ByteStream;
+use opencardev_present::Message;
 
 use crate::config::{Evidence, MonitorConfig};
+use crate::decode::{Decoder, decoded_lines};
 use crate::format::{
     LogFormat, LogHeader, MonitorFrame, Summary, describe_summary, log_header, log_lines,
     screen_lines,
@@ -24,6 +26,7 @@ pub struct LineSink<'a> {
     log: &'a mut dyn FnMut(&str),
     keep_going: &'a mut dyn FnMut() -> bool,
     frames: &'a mut dyn FnMut(u32),
+    decoder: Option<Decoder<'a>>,
     count: u32,
 }
 
@@ -34,6 +37,7 @@ impl<'a> LineSink<'a> {
         log: &'a mut dyn FnMut(&str),
         keep_going: &'a mut dyn FnMut() -> bool,
         frames: &'a mut dyn FnMut(u32),
+        decoder: Option<Decoder<'a>>,
     ) -> Self {
         Self {
             format,
@@ -41,6 +45,7 @@ impl<'a> LineSink<'a> {
             log,
             keep_going,
             frames,
+            decoder,
             count: 0,
         }
     }
@@ -53,6 +58,13 @@ impl Sink for LineSink<'_> {
         }
         for line in log_lines(frame, self.format) {
             (self.log)(&line);
+        }
+        if let Some(decoder) = self.decoder {
+            // Decoded lines are for the screen only: a log in candump or CSV layout must stay
+            // a list of frames that other tools can read.
+            for line in decoded_lines(frame, decoder) {
+                (self.screen)(&line);
+            }
         }
         self.count += 1;
         (self.frames)(self.count);
@@ -83,6 +95,8 @@ pub struct Capture<'a> {
     pub config: MonitorConfig,
     pub evidence: Evidence,
     pub format: LogFormat,
+    /// Decodes each frame to signals as it arrives. `None` shows the frames only.
+    pub decoder: Option<Decoder<'a>>,
 }
 
 /// Runs one capture over `stream`. The log gets its header first, every frame as it arrives,
@@ -111,7 +125,24 @@ pub fn run_capture<S: ByteStream>(
     for line in log_header(&header, capture.format) {
         log(&line);
     }
-    let mut sink = LineSink::new(capture.format, screen, log, keep_going, frames);
+    if let Some(decoder) = capture.decoder {
+        // The file and its skipped count are recorded in the log by id, so the log reads the same
+        // in every language; the screen gets the same fact in the frontend's language.
+        let skipped = Message::DbcSkipped {
+            source: decoder.database.source(),
+            count: decoder.database.skipped(),
+        };
+        screen(&skipped.render(decoder.locale));
+        log(&format!("# {}", skipped.log_line()));
+    }
+    let mut sink = LineSink::new(
+        capture.format,
+        screen,
+        log,
+        keep_going,
+        frames,
+        capture.decoder,
+    );
     let outcome = monitor(stream, &capture.config, timing, &mut sink);
     match &outcome {
         Ok(summary) => {

@@ -500,6 +500,8 @@ impl<P: Platform, C: Clock> Backend<P, C> {
             evidence: &input.evidence,
             format: &input.format,
             out: input.out.as_deref(),
+            // The desktop window does not offer a DBC file yet.
+            dbc: None,
             // The plan the user confirms in the window is the confirmation.
             yes: true,
         })
