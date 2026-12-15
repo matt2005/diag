@@ -7,8 +7,10 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod dbc;
 pub mod elm327;
 pub mod j2534;
+pub mod script;
 
 use std::sync::Arc;
 
@@ -463,7 +465,8 @@ pub struct MonitorOutcome {
 /// Listens on the OBD-II CAN bus through the adapter's J2534 mode, listen-only, and hands each
 /// frame to `listener` as a screen line and a log line until a limit of `settings` is reached or
 /// the listener stops it. The log lines start with the header (`adapter` names what Kotlin
-/// opened, `evidence` is what the user said the capture is) and end with the summary.
+/// opened, `evidence` is what the user said the capture is) and end with the summary. When `dbc`
+/// (from `dbc_load`) is given, each frame's signals are decoded with it.
 ///
 /// Read-only and listen-only: the adapter does not acknowledge frames, send error frames or
 /// transmit, and only Capabilities, Open, Connect, pass filters, Read, Disconnect and Close are
@@ -480,6 +483,7 @@ pub fn can_monitor(
     evidence: MonitorEvidence,
     format: MonitorLogFormat,
     adapter: String,
+    dbc: Option<Arc<dbc::DbcDatabase>>,
     listener: Arc<dyn MonitorListener>,
 ) -> Result<MonitorOutcome, ScanError> {
     let capture = opencardev_monitor::Capture {
@@ -488,7 +492,10 @@ pub fn can_monitor(
         config: settings.config()?,
         evidence: evidence.into(),
         format: format.into(),
-        decoder: None,
+        decoder: dbc.as_deref().map(|dbc| opencardev_monitor::Decoder {
+            database: &dbc.database,
+            locale: dbc.locale,
+        }),
     };
     let summary = j2534::capture(
         pipe,

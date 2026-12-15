@@ -27,6 +27,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import uniffi.opencardev_android.BytePipe
+import uniffi.opencardev_android.DbcDatabase
 import uniffi.opencardev_android.MonitorListener
 import uniffi.opencardev_android.canMonitor
 import uniffi.opencardev_ffi.MonitorEvidence
@@ -167,11 +168,12 @@ fun runMonitor(
     evidence: MonitorEvidence,
     format: MonitorLogFormat,
     session: MonitorSession,
+    dbc: DbcDatabase? = null,
 ): MonitorUiState {
     session.open()?.let { return MonitorUiState.NotRun(it) }
     try {
         return scanCall({ MonitorUiState.NotRun(it) }) {
-            val outcome = canMonitor(pipe, settings, evidence, format, MONITOR_ADAPTER_LABEL, session)
+            val outcome = canMonitor(pipe, settings, evidence, format, MONITOR_ADAPTER_LABEL, dbc, session)
             MonitorUiState.Done(session.snapshot(), outcome.summary, session.logPath, outcome.lost)
         }
     } finally {
@@ -190,6 +192,7 @@ fun MonitorSection(
     enabled: Boolean,
     onStart: (MonitorSettings, MonitorEvidence, MonitorLogFormat) -> Unit,
     modifier: Modifier = Modifier,
+    dbcLine: String? = null,
 ) {
     var bitrateText by remember { mutableStateOf("") }
     var secondsText by remember { mutableStateOf("") }
@@ -205,6 +208,8 @@ fun MonitorSection(
     val running = state is MonitorUiState.Running
 
     Section(stringResource(R.string.monitor_title), modifier, AdapterUse.CAN_MONITOR) {
+        // Rust words which DBC file, if any, frames are decoded with. It is shown before the fields.
+        dbcLine?.let { Text(it) }
         Text(monitorFormHint())
         IdField(stringResource(R.string.monitor_bit_rate), bitrateText, null) { bitrateText = it }
         IdField(stringResource(R.string.monitor_seconds), secondsText, null) { secondsText = it }

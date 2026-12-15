@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use opencardev_commands::Failure;
 use opencardev_commands::request::{
     DriverArgs, Elm327Args, MonitorArgs, MonitorForm, Target, VinRead,
 };
+use opencardev_commands::script::{load_bytes, parse_evidence, review_lines};
+use opencardev_commands::{Failure, dbc, output_locale};
 use opencardev_core::CanIdWidth;
 use opencardev_present::{
-    TERMINAL_NOTICE, VinMethod, normalise_terminal_command, parse_ecu_pairs, parse_id,
+    Message, TERMINAL_NOTICE, VinMethod, normalise_terminal_command, parse_ecu_pairs, parse_id,
     parse_read_did_fields, terminal_refusal,
 };
 use opencardev_services::obd::DtcList;
@@ -16,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ErrorKind, GuiError};
 use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 use crate::platform::{
-    AdapterChoice, DebugLogRun, Listing, Platform, ReadRequest, ReadVinRequest, RealPlatform,
-    Request, StopFlag,
+    AdapterChoice, DebugLogRun, Listing, LoadedDbc, MonitorRequest, Platform, ReadRequest,
+    ReadVinRequest, RealPlatform, Request, ScriptRequest, StopFlag,
 };
 use crate::worker::Worker;
 
@@ -119,6 +120,32 @@ pub struct ScanInput {
     pub pairs: String,
 }
 
+/// A script or DBC file the reader refuses is bad input, so it is a usage error, not an adapter
+/// failure. The text is the reader's own words, with the file name and the line.
+fn refused(failure: Failure) -> GuiError {
+    GuiError::new(ErrorKind::Usage, failure.to_string())
+}
+
+/// A file's name and its text as the window read it. Checking a script or summarising a DBC file
+/// uses only this: nothing is sent and no adapter is opened.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileTextInput {
+    pub source: String,
+    pub text: String,
+}
+
+/// A diagnostic script run over J2534, as typed: the driver and device, the evidence, the script as
+/// read, and the folder for the run record. An empty folder means no record is written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ScriptInput {
+    pub driver: String,
+    pub device: String,
+    pub evidence: String,
+    pub source: String,
+    pub text: String,
+    pub record_folder: Option<String>,
+}
+
 /// A listen-only CAN capture over the ELM327 serial port, every field as typed. An empty field takes
 /// its default; the backend checks them with the shared parsers and the webview checks nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -191,6 +218,9 @@ pub struct Backend<P: Platform = RealPlatform, C: Clock = SystemClock> {
     /// The debug log in progress, if the switch is on. Held here and not on the worker: it
     /// reads the console beside whatever operation owns the adapter.
     debug_log: Mutex<Option<Box<dyn DebugLogRun>>>,
+    /// The DBC file Monitor decodes with, for this session only. Nothing is kept after the window
+    /// closes; a plan made while it is set carries its own copy of the text.
+    loaded_dbc: Mutex<Option<LoadedDbc>>,
 }
 
 impl Backend<RealPlatform, SystemClock> {
@@ -282,6 +312,7 @@ impl<P: Platform, C: Clock> Backend<P, C> {
             plans: PlanStore::with_clock(clock),
             stop: StopFlag::default(),
             debug_log: Mutex::new(None),
+            loaded_dbc: Mutex::new(None),
         }
     }
 
@@ -489,6 +520,43 @@ impl<P: Platform, C: Clock> Backend<P, C> {
         })
     }
 
+    /// Checks a script's text against the format's rules and returns its review. Sends nothing and
+    /// opens no adapter.
+    pub fn review_script(&self, input: &FileTextInput) -> Result<Lines, GuiError> {
+        review_lines(&input.source, input.text.as_bytes())
+            .map(|lines| Lines { lines })
+            .map_err(refused)
+    }
+
+    /// Summarises a DBC file's text: its message and signal counts and what the reader did not
+    /// read. Opens no adapter.
+    pub fn dbc_summary(&self, input: &FileTextInput) -> Result<Lines, GuiError> {
+        dbc::summary_lines(&input.source, &input.text)
+            .map(|lines| Lines { lines })
+            .map_err(refused)
+    }
+
+    /// Checks a script run and describes it. The evidence is required and the script must pass its
+    /// rules before any adapter is opened. The run goes only through `run_plan`, with the text the
+    /// user was shown.
+    pub fn plan_script(&self, input: &ScriptInput) -> Result<PlanView, GuiError> {
+        let driver = driver_args(&input.driver, &input.device)?;
+        let evidence = parse_evidence(&input.evidence, output_locale())
+            .map_err(|text| GuiError::new(ErrorKind::Usage, format!("evidence {text}")))?;
+        let bytes = input.text.clone().into_bytes();
+        load_bytes(&input.source, &bytes).map_err(refused)?;
+        self.plan(Request::Script(ScriptRequest {
+            driver,
+            evidence,
+            source: input.source.clone(),
+            bytes,
+            record_folder: input
+                .record_folder
+                .clone()
+                .filter(|folder| !folder.trim().is_empty()),
+        }))
+    }
+
     /// Validates a capture and describes it. The plan says the adapter will only listen, names the
     /// limits and the log file, and carries the bench-only notice. Opens no adapter.
     pub fn plan_monitor(&self, input: &MonitorInput) -> Result<PlanView, GuiError> {
@@ -506,7 +574,62 @@ impl<P: Platform, C: Clock> Backend<P, C> {
             yes: true,
         })
         .map_err(|text| GuiError::new(ErrorKind::Usage, text))?;
-        self.plan(Request::Monitor(args))
+        let dbc = self
+            .loaded_dbc
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        self.plan(Request::Monitor(MonitorRequest { args, dbc }))
+    }
+
+    /// Loads a DBC file for Monitor, for this session. The file is parsed first, so a file the reader
+    /// refuses is a usage error and the one loaded before is kept. Returns the file's summary and the
+    /// line that says Monitor decodes with it. Opens no adapter.
+    pub fn use_dbc(&self, input: &FileTextInput) -> Result<Lines, GuiError> {
+        dbc::parse_text(&input.source, &input.text).map_err(refused)?;
+        let mut lines = dbc::summary_lines(&input.source, &input.text).map_err(refused)?;
+        lines.push(
+            Message::DbcInUse {
+                source: &input.source,
+            }
+            .render(output_locale()),
+        );
+        *self
+            .loaded_dbc
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(LoadedDbc {
+            source: input.source.clone(),
+            text: input.text.clone(),
+        });
+        Ok(Lines { lines })
+    }
+
+    /// Stops Monitor decoding with the loaded DBC file. Returns the line that says none is loaded.
+    pub fn stop_dbc(&self) -> Result<Lines, GuiError> {
+        *self
+            .loaded_dbc
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        Ok(self.dbc_status())
+    }
+
+    /// The line that says which DBC file Monitor decodes with, or that none is loaded.
+    pub fn dbc_status(&self) -> Lines {
+        let loaded = self
+            .loaded_dbc
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let lines = match loaded {
+            Some(loaded) => vec![
+                Message::DbcInUse {
+                    source: &loaded.source,
+                }
+                .render(output_locale()),
+            ],
+            None => vec![Message::DbcNotLoaded.render(output_locale())],
+        };
+        Lines { lines }
     }
 
     /// Why the read-only allow-list refuses a terminal command, or `None` when it lets it
@@ -581,6 +704,119 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::plans::ManualClock;
+
+    const SCRIPT_TEXT: &str = "schema: opendiag-script/1
+name: t
+licence: GPL-3.0-only
+source: unit test
+bus: can-500000
+flow:
+  - step: s
+    request_id: 0x7E0
+    reply_id: 0x7E8
+    request: [0x22, 0x32, 0x75]
+    evidence: community list
+";
+
+    const BMS_DBC: &str = "VERSION \"\"
+
+BO_ 1024 BMS_STATUS: 8 BMS
+ SG_ Voltage : 0|16@1+ (0.01,0) [0|655] \"V\" Gateway
+";
+
+    fn dbc_file(source: &str, text: &str) -> FileTextInput {
+        FileTextInput {
+            source: source.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_loaded_dbc_is_kept_for_the_session_until_it_is_cleared() {
+        let backend = Backend::new();
+        assert_eq!(
+            backend.dbc_status().lines,
+            ["No DBC file is loaded for Monitor."]
+        );
+        let loaded = backend
+            .use_dbc(&dbc_file("bms.dbc", BMS_DBC))
+            .expect("loaded");
+        assert_eq!(
+            loaded.lines.last().expect("a line"),
+            "Monitor decodes frames with bms.dbc"
+        );
+        assert_eq!(
+            backend.dbc_status().lines,
+            ["Monitor decodes frames with bms.dbc"]
+        );
+        assert_eq!(
+            backend.stop_dbc().expect("cleared").lines,
+            ["No DBC file is loaded for Monitor."]
+        );
+    }
+
+    #[test]
+    fn a_refused_dbc_keeps_the_one_loaded_before() {
+        let backend = Backend::new();
+        backend
+            .use_dbc(&dbc_file("bms.dbc", BMS_DBC))
+            .expect("loaded");
+        let error = backend
+            .use_dbc(&dbc_file("bad.dbc", "BO_ x"))
+            .expect_err("refused");
+        assert_eq!(error.kind, ErrorKind::Usage, "{error:?}");
+        assert_eq!(
+            backend.dbc_status().lines,
+            ["Monitor decodes frames with bms.dbc"]
+        );
+    }
+
+    fn script_input(text: &str, evidence: &str) -> ScriptInput {
+        ScriptInput {
+            driver: "C:/drv/opendiag.dll".to_owned(),
+            device: "OpenDIAG".to_owned(),
+            evidence: evidence.to_owned(),
+            source: "t.yaml".to_owned(),
+            text: text.to_owned(),
+            record_folder: None,
+        }
+    }
+
+    #[test]
+    fn a_script_with_a_write_class_service_is_refused_before_any_adapter_is_opened() {
+        let backend = Backend::new();
+        let text = SCRIPT_TEXT.replace("0x22, 0x32", "0x2E, 0x32");
+        let error = backend
+            .plan_script(&script_input(&text, "bench"))
+            .expect_err("refused");
+        assert_eq!(error.kind, ErrorKind::Usage, "{error:?}");
+        assert!(error.text.contains("t.yaml"), "{error:?}");
+    }
+
+    #[test]
+    fn a_script_run_needs_its_evidence_before_any_adapter_is_opened() {
+        let backend = Backend::new();
+        let error = backend
+            .plan_script(&script_input(SCRIPT_TEXT, "car"))
+            .expect_err("refused");
+        assert_eq!(error.kind, ErrorKind::Usage, "{error:?}");
+        assert!(error.text.contains("bench or vehicle"), "{error:?}");
+    }
+
+    #[test]
+    fn the_review_of_a_script_sends_nothing_and_lists_its_requests() {
+        let backend = Backend::new();
+        let review = backend
+            .review_script(&FileTextInput {
+                source: "t.yaml".to_owned(),
+                text: SCRIPT_TEXT.to_owned(),
+            })
+            .expect("reviewed");
+        assert!(
+            review.lines[1].starts_with("s: request 22 32 75"),
+            "{review:?}"
+        );
+    }
     use crate::platform::AdapterOption;
     use opencardev_present::did_result_lines;
 
@@ -1604,7 +1840,7 @@ pub(crate) mod tests {
         assert_eq!(result.title, "CAN monitor");
         let calls = script.names();
         assert!(
-            calls[0].starts_with("plan Monitor(MonitorArgs"),
+            calls[0].starts_with("plan Monitor(MonitorRequest { args: MonitorArgs"),
             "{calls:?}"
         );
         assert!(calls[0].contains("port: Some(\"COM5\")"), "{calls:?}");

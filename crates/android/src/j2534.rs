@@ -37,7 +37,7 @@ use opencardev_monitor::{
 pub use opencardev_monitor::{MAX_READ_TIMEOUT_MS, Timing};
 use opencardev_present::{Locale, Message, checked_vin, functional_vin_lines};
 use opencardev_services::exchange::Timing as ExchangeTiming;
-use opencardev_transports::j2534::WireApi;
+use opencardev_transports::j2534::{J2534Transport, WireApi};
 use opencardev_transports::opendiag_fw::{self, IdentifiedTransport};
 use opencardev_transports::vin_read;
 
@@ -125,7 +125,7 @@ pub struct VinRequest {
 /// (`opencardev_j2534_wire::session`); every other request is answered at once. The fragment and
 /// wake frames of a request already sent keep the wait of that request. It also keeps the pipe's
 /// own failure, which the wire status of a closed link cannot carry (`StreamTransport::take_failure`).
-struct WaitingTransport<S> {
+pub(crate) struct WaitingTransport<S> {
     inner: StreamTransport<S>,
     timing: Timing,
     failure: Rc<RefCell<Option<CoreError>>>,
@@ -203,6 +203,29 @@ pub fn read_vin_lines(
     if request.id_width == CanIdWidth::Bits11 {
         check_read_arguments(request.request_id, request.response_id, 0)?;
     }
+    with_admitted(pipe, busy, timing, |admitted| {
+        read_vin_on_admitted(admitted, request, locale)
+    })
+}
+
+/// The adapter's J2534 transport after its identity gate: the only transport a caller of
+/// [`with_admitted`] ever gets.
+pub(crate) type Admitted = IdentifiedTransport<J2534Transport<PipeApi>>;
+
+/// The wire API over the pipe: the waiting transport that `WaitingTransport` provides.
+pub(crate) type PipeApi = WireApi<WaitingTransport<PipeStream>>;
+
+/// Runs `work` on the admitted transport of one J2534 session. The session flag is held for the
+/// whole call. The adapter is switched to J2534 and identified, and the identity gate runs before
+/// `work` is called, so `work` only ever gets an adapter that passed it. A pipe that failed is the
+/// cause of whatever the wire reported after it, so that cause is returned in place of the wire's
+/// status. The session closes when `work` returns, on success and on error.
+pub(crate) fn with_admitted<R>(
+    pipe: Arc<dyn BytePipe>,
+    busy: &AtomicBool,
+    timing: &Timing,
+    work: impl FnOnce(Admitted) -> Result<R, ScanError>,
+) -> Result<R, ScanError> {
     let _guard = SessionGuard::acquire(busy)?;
 
     let mut stream = PipeStream::new(pipe);
@@ -213,12 +236,23 @@ pub fn read_vin_lines(
         timing: *timing,
         failure: Rc::clone(&failure),
     });
-    let result = read_vin_on_wire(api, request, locale);
-    // A pipe that failed is the cause of whatever the wire reported after it.
+    let result = open_admitted(api).and_then(work);
     match failure.take() {
         Some(cause) if result.is_err() => Err(cause.into()),
         _ => result,
     }
+}
+
+/// Opens the adapter's J2534 session and runs the identity gate. A refused adapter is dropped
+/// before anything connects, which closes the device.
+fn open_admitted(api: PipeApi) -> Result<Admitted, ScanError> {
+    let (transport, identification) = opendiag_fw::open(api, "")?;
+    IdentifiedTransport::admit(transport, &identification).map_err(|refusal| {
+        FfiError::Unsupported {
+            capability: refusal.to_string(),
+        }
+        .into()
+    })
 }
 
 /// The functional VIN read over an adapter-framed channel, which is `Unsupported`: nothing is sent.
@@ -227,19 +261,12 @@ fn functional_lines(locale: Locale) -> Result<Vec<String>, ScanError> {
     Ok(functional_vin_lines(&results, locale)?)
 }
 
-/// Steps 2 to 6 of [`read_vin_lines`], over the wire `api`.
-fn read_vin_on_wire<T: WireTransport>(
-    api: WireApi<T>,
+/// Steps 4 to 6 of [`read_vin_lines`], over the admitted transport.
+fn read_vin_on_admitted(
+    admitted: Admitted,
     request: &VinRequest,
     locale: Locale,
 ) -> Result<Vec<String>, ScanError> {
-    let (transport, identification) = opendiag_fw::open(api, "")?;
-    // Refuses before anything connects. The refused transport is dropped, which closes the device.
-    let admitted = IdentifiedTransport::admit(transport, &identification).map_err(|refusal| {
-        FfiError::Unsupported {
-            capability: refusal.to_string(),
-        }
-    })?;
     let bus = Bus::IsoTp {
         bitrate_bps: DEFAULT_BITRATE_BPS,
         addressing: IsoTpAddressing {
@@ -549,6 +576,7 @@ mod tests {
             MonitorEvidence::Bench,
             MonitorLogFormat::Candump,
             "USB adapter".to_owned(),
+            None,
             listener.clone(),
         )
         .expect("capture");
@@ -592,6 +620,7 @@ mod tests {
             MonitorEvidence::NotStated,
             MonitorLogFormat::Csv,
             String::new(),
+            None,
             listener,
         );
         assert!(matches!(

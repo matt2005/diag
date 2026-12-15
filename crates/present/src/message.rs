@@ -438,6 +438,28 @@ pub enum Message<'a> {
         path: &'a str,
         detail: &'a str,
     },
+    ScriptRecordError {
+        path: &'a str,
+        detail: &'a str,
+    },
+    ScriptRecordSaved {
+        path: &'a str,
+    },
+    DbcInUse {
+        source: &'a str,
+    },
+    ScriptEvidence {
+        value: &'a str,
+    },
+    ScriptOneEcuOnly {
+        count: usize,
+    },
+    DbcNotLoaded,
+    DbcLoaded {
+        source: &'a str,
+        messages: usize,
+        signals: usize,
+    },
     ScriptHeader {
         name: &'a str,
         origin: &'a str,
@@ -579,6 +601,13 @@ impl Message<'_> {
             Self::LogLineRefused { .. } => "log.refused",
             Self::ScriptRefused { .. } => "script.refused",
             Self::ScriptFileError { .. } => "script.file",
+            Self::ScriptRecordError { .. } => "script.record_error",
+            Self::ScriptRecordSaved { .. } => "script.record_saved",
+            Self::DbcInUse { .. } => "dbc.in_use",
+            Self::ScriptEvidence { .. } => "script.evidence",
+            Self::ScriptOneEcuOnly { .. } => "script.one_ecu",
+            Self::DbcNotLoaded => "dbc.not_loaded",
+            Self::DbcLoaded { .. } => "dbc.loaded",
             Self::ScriptHeader { .. } => "script.header",
             Self::ScriptReviewStep { .. } => "script.review.step",
             Self::ScriptWorstCase { .. } => "script.review.worst",
@@ -697,6 +726,19 @@ impl Message<'_> {
             Self::ScriptFileError { path, detail } => {
                 format!("{id} path={path:?} detail={detail:?}")
             }
+            Self::ScriptRecordError { path, detail } => {
+                format!("{id} path={path:?} detail={detail:?}")
+            }
+            Self::ScriptRecordSaved { path } => format!("{id} path={path:?}"),
+            Self::DbcInUse { source } => format!("{id} source={source:?}"),
+            Self::ScriptEvidence { value } => format!("{id} value={value:?}"),
+            Self::ScriptOneEcuOnly { count } => format!("{id} count={count}"),
+            Self::DbcNotLoaded => id.to_owned(),
+            Self::DbcLoaded {
+                source,
+                messages,
+                signals,
+            } => format!("{id} source={source:?} messages={messages} signals={signals}"),
             Self::ScriptHeader {
                 name,
                 origin,
@@ -1028,6 +1070,33 @@ its own traffic on the bus."
                 "cannot read the script file {}: {}",
                 style.param(path),
                 style.param(detail)
+            ),
+            Self::ScriptRecordError { path, detail } => format!(
+                "cannot write the run record {}: {}",
+                style.param(path),
+                style.param(detail)
+            ),
+            Self::ScriptRecordSaved { path } => {
+                format!("run record saved to {}", style.param(path))
+            }
+            Self::DbcInUse { source } => {
+                format!("Monitor decodes frames with {}", style.param(source))
+            }
+            Self::DbcNotLoaded => "No DBC file is loaded for Monitor.".to_owned(),
+            Self::ScriptEvidence { value } => format!(
+                "takes bench or vehicle, not {}",
+                style.param(format!("`{value}`"))
+            ),
+            Self::ScriptOneEcuOnly { count } => format!(
+                "this script addresses {count} ECU(s). The phone runs a script on one ECU only."
+            ),
+            Self::DbcLoaded {
+                source,
+                messages,
+                signals,
+            } => format!(
+                "{} loaded: {messages} message(s), {signals} signal(s)",
+                style.param(source)
             ),
             Self::ScriptHeader {
                 name,
@@ -1550,6 +1619,22 @@ mod tests {
                 source: "bms.dbc",
                 count: 3,
             },
+            Message::DbcLoaded {
+                source: "bms.dbc",
+                messages: 2,
+                signals: 9,
+            },
+            Message::ScriptRecordError {
+                path: "script-run.txt",
+                detail: "access denied",
+            },
+            Message::ScriptRecordSaved {
+                path: "script-run.txt",
+            },
+            Message::DbcInUse { source: "bms.dbc" },
+            Message::DbcNotLoaded,
+            Message::ScriptEvidence { value: "car" },
+            Message::ScriptOneEcuOnly { count: 2 },
             Message::DbcSignal {
                 source: "bms.dbc",
                 message: "BMS_STATUS",
@@ -1640,6 +1725,13 @@ mod tests {
             | Message::LogLineRefused { .. }
             | Message::ScriptRefused { .. }
             | Message::ScriptFileError { .. }
+            | Message::ScriptRecordError { .. }
+            | Message::ScriptRecordSaved { .. }
+            | Message::DbcInUse { .. }
+            | Message::DbcNotLoaded
+            | Message::ScriptEvidence { .. }
+            | Message::ScriptOneEcuOnly { .. }
+            | Message::DbcLoaded { .. }
             | Message::ScriptHeader { .. }
             | Message::ScriptReviewStep { .. }
             | Message::ScriptWorstCase { .. }

@@ -59,7 +59,7 @@ pub fn monitor<S: ByteStream>(
     if !authorize_lines(&plan_lines(adapter, args), args.yes, confirm, out)? {
         return Err(Failure::Declined);
     }
-    run_with_database(
+    run_on_stream_with_database(
         stream,
         adapter,
         args,
@@ -105,7 +105,7 @@ pub fn run_on_stream<S: ByteStream>(
     keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<Summary, Failure> {
     let database = load_database(args)?;
-    run_with_database(
+    run_on_stream_with_database(
         stream,
         adapter,
         args,
@@ -116,8 +116,9 @@ pub fn run_on_stream<S: ByteStream>(
     )
 }
 
-/// The capture itself, with the database (if any) already read.
-fn run_with_database<S: ByteStream>(
+/// The same capture as [`run_on_stream`], with the database already read. The window reads the DBC
+/// text it was given and passes the parsed database here, so no file is read at run time.
+pub fn run_on_stream_with_database<S: ByteStream>(
     stream: S,
     adapter: &str,
     args: &MonitorArgs,

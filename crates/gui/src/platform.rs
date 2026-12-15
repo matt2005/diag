@@ -4,10 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use opencardev_commands::adapters::{self, Adapter, Elm327Port, PortRole, RegistryView};
+use opencardev_commands::dbc as dbc_file;
 use opencardev_commands::request::{
     BusArgs, DriverArgs, Elm327Args, MonitorArgs, ReadDidArgs, ReadVinArgs, ScanArgs, Target,
     VinRead,
 };
+use opencardev_commands::script::{self, run_args_for};
 use opencardev_commands::{
     DebugLog, Failure, elm327_read_did, monitor, open_elm327, open_elm327_stream,
     open_elm327_stream_named, open_transport, open_transport_identified, ops, output_locale,
@@ -147,6 +149,35 @@ pub struct ReadRequest {
     pub did: u16,
 }
 
+/// A DBC file the window holds for the session: its name and the text the user chose. Monitor
+/// decodes with it. The text is parsed again at each use, so a plan and its run read the same file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedDbc {
+    pub source: String,
+    pub text: String,
+}
+
+/// A listen-only capture as the backend holds it: the settings, and the DBC the screen decodes with
+/// when one is loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorRequest {
+    pub args: MonitorArgs,
+    pub dbc: Option<LoadedDbc>,
+}
+
+/// A diagnostic script run as the backend holds it between its plan and its run: the driver and
+/// device, the evidence, and the script's text as the user was shown it. The bytes are the plan's
+/// bytes, so the run executes exactly what the confirmation described.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptRequest {
+    pub driver: DriverArgs,
+    pub evidence: &'static str,
+    pub source: String,
+    pub bytes: Vec<u8>,
+    /// The folder the run record is written to, or none when no folder was given.
+    pub record_folder: Option<String>,
+}
+
 /// A VIN read as the backend holds it between its plan and its run: the adapter, the method and
 /// the ECU it names (none for the functional method), already validated. It holds no VIN: the VIN
 /// exists only in the reply of a run.
@@ -188,9 +219,11 @@ pub enum Request {
         port: Elm327Args,
         command: String,
     },
+    /// A checked diagnostic script over J2534, as confirmed. The plan is the confirmation.
+    Script(ScriptRequest),
     /// A listen-only CAN capture over ELM327, as confirmed. The GUI plan is the confirmation, so
     /// `yes` is set and the capture itself never asks.
-    Monitor(MonitorArgs),
+    Monitor(MonitorRequest),
 }
 
 impl Request {
@@ -206,6 +239,7 @@ impl Request {
             Self::Scan { .. } => "Scan".to_owned(),
             Self::Terminal { command, .. } => format!("Terminal: {command}"),
             Self::Monitor(_) => "CAN monitor".to_owned(),
+            Self::Script(request) => format!("Script: {}", request.source),
         }
     }
 }
@@ -397,13 +431,36 @@ impl Platform for RealPlatform {
                 Ok(plan_lines(&plan))
             }
             Request::Terminal { command, .. } => Ok(vec![describe_terminal_send(command)]),
-            Request::Monitor(args) => Ok(monitor::plan_lines(
-                args.port
-                    .port
-                    .as_deref()
-                    .unwrap_or("the OpenDIAG serial port"),
-                args,
-            )),
+            Request::Monitor(request) => {
+                let mut lines = monitor::plan_lines(
+                    request
+                        .args
+                        .port
+                        .port
+                        .as_deref()
+                        .unwrap_or("the OpenDIAG serial port"),
+                    &request.args,
+                );
+                if let Some(dbc) = &request.dbc {
+                    lines.push(
+                        Message::DbcInUse {
+                            source: &dbc.source,
+                        }
+                        .render(output_locale()),
+                    );
+                }
+                Ok(lines)
+            }
+            Request::Script(request) => {
+                let transport = open_transport(&request.driver)?;
+                let args = run_args_for(
+                    &request.source,
+                    &request.bytes,
+                    request.driver.clone(),
+                    request.evidence,
+                )?;
+                script::plan_text_lines(&transport, &request.source, &request.bytes, &args)
+            }
         }
     }
 
@@ -429,7 +486,8 @@ impl Platform for RealPlatform {
             Request::Terminal { port, command } => {
                 ops::terminal_on_stream(open_elm327_stream(port)?, command)
             }
-            Request::Monitor(args) => run_monitor(args, stop),
+            Request::Monitor(request) => run_monitor(request, stop),
+            Request::Script(request) => run_script(request),
         }
     }
 
@@ -460,13 +518,42 @@ impl DebugLogRun for RealDebugLog {
 /// A confirmed capture: the port is opened and identified as for every ELM327 operation, the
 /// capture runs through the shared command, and its screen lines are the result. The log file,
 /// when one is named, is written by the shared command too.
-fn run_monitor(args: &MonitorArgs, stop: &StopFlag) -> Result<Vec<String>, Failure> {
-    let (stream, adapter) = open_elm327_stream_named(&args.port)?;
+/// Runs a confirmed script and writes its record when a folder was given. A record that cannot be
+/// written is reported as the last line, after the trace, so the run's result is never lost with it.
+fn run_script(request: &ScriptRequest) -> Result<Vec<String>, Failure> {
+    let transport = open_transport(&request.driver)?;
+    let args = run_args_for(
+        &request.source,
+        &request.bytes,
+        request.driver.clone(),
+        request.evidence,
+    )?;
+    let mut lines = script::run_confirmed(transport, &request.source, &request.bytes, &args)?;
+    if let Some(folder) = request.record_folder.as_deref() {
+        match script::write_record(folder, &lines) {
+            Ok(path) => {
+                lines.push(Message::ScriptRecordSaved { path: &path }.render(output_locale()))
+            }
+            Err(failure) => lines.push(failure.to_string()),
+        }
+    }
+    Ok(lines)
+}
+
+fn run_monitor(request: &MonitorRequest, stop: &StopFlag) -> Result<Vec<String>, Failure> {
+    // The DBC is parsed before the adapter is opened, so a file the reader refuses opens nothing.
+    let database = request
+        .dbc
+        .as_ref()
+        .map(|dbc| dbc_file::parse_text(&dbc.source, &dbc.text))
+        .transpose()?;
+    let (stream, adapter) = open_elm327_stream_named(&request.args.port)?;
     let mut out: Vec<u8> = Vec::new();
-    monitor::run_on_stream(
+    monitor::run_on_stream_with_database(
         stream,
         &adapter,
-        args,
+        &request.args,
+        database.as_ref(),
         &monitor::Timing::default(),
         &mut out,
         &mut || !stop.is_set(),

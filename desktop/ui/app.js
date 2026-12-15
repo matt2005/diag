@@ -194,7 +194,7 @@ $("read-voltage").addEventListener("click", listing(STRINGS.voltageTitle, () => 
 // confirm and a plan id; a confirmation sends back only that id.
 function planning(command, args) {
   return () => whileBusy(async () => {
-    const plan = await invoke(command, args());
+    const plan = await invoke(command, await args());
     pendingPlan = plan.plan_id;
     $("confirm-lines").textContent = plan.lines.join("\n");
     $("confirm-expiry").textContent = plan.expires_line;
@@ -251,6 +251,69 @@ $("plan-monitor").addEventListener("click", planning("plan_monitor", () => ({
 $("plan-terminal").addEventListener("click", planning("plan_terminal", () => ({
   input: { port: port(), command: $("terminal-command").value },
 })));
+
+// The Utilities page. The window reads the chosen file and sends its name and text; the backend
+// checks them. A file that was not chosen is a usage error with its words from strings.js.
+async function chosenFile(id) {
+  const file = $(id).files[0];
+  if (!file) {
+    throw { kind: "usage", text: STRINGS.utilitiesNoFile };
+  }
+  return { source: file.name, text: await file.text() };
+}
+
+// The run record goes where the debug log goes, unless the user types another folder.
+$("script-record-folder").value = $("debug-folder").value;
+
+function showUtility(name) {
+  document.querySelectorAll("[data-utility]").forEach((part) => {
+    part.hidden = part.dataset.utility !== name;
+  });
+  document.querySelectorAll("[data-utility-tab]").forEach((tab) => {
+    tab.setAttribute("aria-pressed", String(tab.dataset.utilityTab === name));
+  });
+}
+document.querySelectorAll("[data-utility-tab]").forEach((tab) => tab.addEventListener("click", () => showUtility(tab.dataset.utilityTab)));
+showUtility("script");
+
+$("review-script").addEventListener("click", () => whileBusy(async () => {
+  const review = await invoke("review_script", { input: await chosenFile("script-file") });
+  showLines(STRINGS.scriptReviewTitle, review.lines);
+}));
+$("plan-script").addEventListener("click", planning("plan_script", async () => ({
+  input: {
+    driver: $("driver").value,
+    device: $("device").value,
+    evidence: $("script-evidence").value,
+    ...(await chosenFile("script-file")),
+    record_folder: $("script-record-folder").value,
+  },
+})));
+$("summarise-dbc").addEventListener("click", () => whileBusy(async () => {
+  const summary = await invoke("dbc_summary", { input: await chosenFile("dbc-file") });
+  showLines(STRINGS.dbcSummaryTitle, summary.lines);
+}));
+
+// The DBC file Monitor decodes with, for this session. Rust words the line; the window shows it on
+// the Utilities page and on the Monitor screen.
+async function refreshDbcStatus() {
+  const status = await invoke("dbc_status");
+  $("dbc-status").textContent = status.lines.join("
+");
+  $("monitor-dbc").textContent = status.lines.join("
+");
+}
+$("use-dbc").addEventListener("click", () => whileBusy(async () => {
+  const result = await invoke("use_dbc", { input: await chosenFile("dbc-file") });
+  showLines(STRINGS.dbcSummaryTitle, result.lines);
+  await refreshDbcStatus();
+}));
+$("stop-dbc").addEventListener("click", () => whileBusy(async () => {
+  const result = await invoke("stop_dbc");
+  showLines(STRINGS.dbcSummaryTitle, result.lines);
+  await refreshDbcStatus();
+}));
+refreshDbcStatus().catch(showError);
 
 async function finishPlan(confirmed) {
   const planId = pendingPlan;

@@ -18,9 +18,9 @@ mod platform;
 mod worker;
 
 pub use backend::{
-    Backend, DebugLogInput, DtcChoice, FindEcusInput, Lines, MonitorInput, PlanView,
+    Backend, DebugLogInput, DtcChoice, FileTextInput, FindEcusInput, Lines, MonitorInput, PlanView,
     ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult, ScanInput,
-    TerminalCheck, TerminalInput, TransportSpec, VinMethodChoice,
+    ScriptInput, TerminalCheck, TerminalInput, TransportSpec, VinMethodChoice,
 };
 pub use error::{ErrorKind, GuiError};
 pub use plans::{Clock, MAX_PENDING_PLANS, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
@@ -50,6 +50,12 @@ pub const COMMANDS: &[&str] = &[
     "plan_find_ecus",
     "plan_monitor",
     "plan_scan",
+    "review_script",
+    "dbc_summary",
+    "use_dbc",
+    "stop_dbc",
+    "dbc_status",
+    "plan_script",
     "terminal_refusal",
     "plan_terminal",
     "run_plan",
@@ -68,7 +74,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_list_is_exactly_the_eighteen_listed_commands() {
+    fn the_command_list_is_exactly_the_twenty_four_listed_commands() {
         assert_eq!(
             COMMANDS,
             [
@@ -82,6 +88,12 @@ mod tests {
                 "plan_find_ecus",
                 "plan_monitor",
                 "plan_scan",
+                "review_script",
+                "dbc_summary",
+                "use_dbc",
+                "stop_dbc",
+                "dbc_status",
+                "plan_script",
                 "terminal_refusal",
                 "plan_terminal",
                 "run_plan",

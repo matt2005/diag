@@ -17,6 +17,42 @@ use std::collections::BTreeMap;
 
 pub use parse::{ParseError, parse};
 
+/// The summary of a DBC file, worded in `locale`: its message and signal counts, then the count of
+/// statements not read when there are any. A file the reader refuses is the [`ParseError`]; the
+/// caller words it with [`ParseError::message`]. Shared by the window, the CLI and the phone.
+pub fn summary_lines(
+    source: &str,
+    text: &str,
+    locale: opencardev_present::Locale,
+) -> Result<Vec<String>, ParseError> {
+    use opencardev_present::Message;
+
+    let database = parse(source, text)?;
+    let messages = database.messages().count();
+    let signals = database
+        .messages()
+        .map(|message| message.signals.len())
+        .sum();
+    let mut lines = vec![
+        Message::DbcLoaded {
+            source,
+            messages,
+            signals,
+        }
+        .render(locale),
+    ];
+    if database.skipped() > 0 {
+        lines.push(
+            Message::DbcSkipped {
+                source,
+                count: database.skipped(),
+            }
+            .render(locale),
+        );
+    }
+    Ok(lines)
+}
+
 /// How a signal takes part in multiplexing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mux {

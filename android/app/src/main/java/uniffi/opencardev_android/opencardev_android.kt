@@ -835,6 +835,22 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_func_j2534_read_vin(
     ): Int
+    external fun uniffi_opencardev_android_checksum_func_dbc_in_use_line(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_dbc_load(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_dbc_not_loaded_line(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_dbc_summary(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_script_plan(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_script_record_line(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_script_review(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_script_run(
+    ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_write(
     ): Int
     external fun uniffi_opencardev_android_checksum_method_bytepipe_read(
@@ -852,6 +868,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_opencardev_android_checksum_method_monitorlistener_progress(
     ): Int
     external fun uniffi_opencardev_android_checksum_method_monitorlistener_keep_going(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_method_dbcdatabase_source(
     ): Int
     external fun ffi_opencardev_android_uniffi_contract_version(
     ): Int
@@ -913,7 +931,13 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_opencardev_android_fn_method_monitorlistener_keep_going(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_opencardev_android_fn_func_can_monitor(`pipe`: Long,`settings`: RustBufferMonitorSettings.ByValue,`evidence`: RustBufferMonitorEvidence.ByValue,`format`: RustBufferMonitorLogFormat.ByValue,`adapter`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_android_fn_clone_dbcdatabase(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_opencardev_android_fn_free_dbcdatabase(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_opencardev_android_fn_method_dbcdatabase_source(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_can_monitor(`pipe`: Long,`settings`: RustBufferMonitorSettings.ByValue,`evidence`: RustBufferMonitorEvidence.ByValue,`format`: RustBufferMonitorLogFormat.ByValue,`adapter`: RustBuffer.ByValue,`dbc`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_console_capture(`pipe`: Long,`adapter`: RustBuffer.ByValue,`evidence`: RustBufferMonitorEvidence.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -946,6 +970,22 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_func_j2534_read_messages(`pipe`: Long,`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_j2534_read_vin(`pipe`: Long,`method`: RustBufferVinMethod.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_dbc_in_use_line(`source`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_dbc_load(`file`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_opencardev_android_fn_func_dbc_not_loaded_line(`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_dbc_summary(`file`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_script_plan(`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_script_record_line(`path`: RustBuffer.ByValue,`failure`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_script_review(`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_script_run(`pipe`: Long,`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_opencardev_android_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1066,7 +1106,7 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if ((lib.uniffi_opencardev_android_checksum_func_can_monitor() and 0xFFFF) != 60726) {
+    if ((lib.uniffi_opencardev_android_checksum_func_can_monitor() and 0xFFFF) != 1120) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_console_capture() and 0xFFFF) != 59270) {
@@ -1117,6 +1157,30 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_vin() and 0xFFFF) != 5810) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_opencardev_android_checksum_func_dbc_in_use_line() and 0xFFFF) != 2923) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_dbc_load() and 0xFFFF) != 34362) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_dbc_not_loaded_line() and 0xFFFF) != 25467) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_dbc_summary() and 0xFFFF) != 29683) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_script_plan() and 0xFFFF) != 39766) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_script_record_line() and 0xFFFF) != 46919) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_script_review() and 0xFFFF) != 54292) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_script_run() and 0xFFFF) != 32165) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_android_checksum_method_bytepipe_write() and 0xFFFF) != 33506) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1142,6 +1206,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_method_monitorlistener_keep_going() and 0xFFFF) != 1159) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_method_dbcdatabase_source() and 0xFFFF) != 6325) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -2393,6 +2460,277 @@ public object FfiConverterTypeConsoleListener: FfiConverter<ConsoleListener, Lon
 
 
 /**
+ * A DBC file the reader accepted, parsed once and held for Monitor. Kotlin keeps it for the session
+ * and hands it to each capture, so a capture never reads the file again. `locale` is the language
+ * its refusal and decoded lines are worded in.
+ */
+public interface DbcDatabaseInterface {
+    
+    /**
+     * The name the file is shown by. Every decoded value names it.
+     */
+    fun `source`(): kotlin.String
+    
+    companion object
+}
+
+/**
+ * A DBC file the reader accepted, parsed once and held for Monitor. Kotlin keeps it for the session
+ * and hands it to each capture, so a capture never reads the file again. `locale` is the language
+ * its refusal and decoded lines are worded in.
+ */
+open class DbcDatabase: Disposable, AutoCloseable, DbcDatabaseInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_opencardev_android_fn_free_dbcdatabase(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_opencardev_android_fn_clone_dbcdatabase(handle, status)
+        }
+    }
+
+    
+    /**
+     * The name the file is shown by. Every decoded value names it.
+     */override fun `source`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_dbcdatabase_source(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDbcDatabase: FfiConverter<DbcDatabase, Long> {
+    override fun lower(value: DbcDatabase): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): DbcDatabase {
+        return DbcDatabase(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): DbcDatabase {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: DbcDatabase) = 8UL
+
+    override fun write(value: DbcDatabase, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
  * Where a capture's lines go. Kotlin implements it and keeps a bounded queue; Rust calls it from
  * the worker thread that runs the capture, so the methods must return quickly.
  */
@@ -2860,6 +3198,89 @@ public object FfiConverterTypeConsoleOutcome: FfiConverterRustBuffer<ConsoleOutc
 
 
 /**
+ * A DBC file as the phone's file picker gave it: the name it is shown by and its text.
+ */
+data class DbcFile (
+    var `source`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDbcFile: FfiConverterRustBuffer<DbcFile> {
+    override fun read(buf: ByteBuffer): DbcFile {
+        return DbcFile(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DbcFile) = (
+            FfiConverterString.allocationSize(value.`source`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: DbcFile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`source`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
+ * The summary of a DBC file. `loaded` is false when the reader refused the file, and `lines` then
+ * holds the refusal, which names the file and the line.
+ */
+data class DbcSummary (
+    var `loaded`: kotlin.Boolean
+    , 
+    var `lines`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDbcSummary: FfiConverterRustBuffer<DbcSummary> {
+    override fun read(buf: ByteBuffer): DbcSummary {
+        return DbcSummary(
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DbcSummary) = (
+            FfiConverterBoolean.allocationSize(value.`loaded`) +
+            FfiConverterSequenceString.allocationSize(value.`lines`)
+    )
+
+    override fun write(value: DbcSummary, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`loaded`, buf)
+            FfiConverterSequenceString.write(value.`lines`, buf)
+    }
+}
+
+
+
+/**
  * What a candidate ECU answered to its TesterPresent request, or why it could not be
  * checked.
  */
@@ -3199,6 +3620,49 @@ public object FfiConverterTypePidValueRecord: FfiConverterRustBuffer<PidValueRec
             FfiConverterUByte.write(value.`pid`, buf)
             FfiConverterString.write(value.`label`, buf)
             FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
+ * What a script export returns. `refused` is set when the script was not checked or not run, and
+ * `lines` then holds the one line that says why. Otherwise `lines` is the review, the plan or the
+ * report of the run.
+ */
+data class ScriptResult (
+    var `refused`: kotlin.Boolean
+    , 
+    var `lines`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeScriptResult: FfiConverterRustBuffer<ScriptResult> {
+    override fun read(buf: ByteBuffer): ScriptResult {
+        return ScriptResult(
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ScriptResult) = (
+            FfiConverterBoolean.allocationSize(value.`refused`) +
+            FfiConverterSequenceString.allocationSize(value.`lines`)
+    )
+
+    override fun write(value: ScriptResult, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`refused`, buf)
+            FfiConverterSequenceString.write(value.`lines`, buf)
     }
 }
 
@@ -3563,6 +4027,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeDbcDatabase: FfiConverterRustBuffer<DbcDatabase?> {
+    override fun read(buf: ByteBuffer): DbcDatabase? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDbcDatabase.read(buf)
+    }
+
+    override fun allocationSize(value: DbcDatabase?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDbcDatabase.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DbcDatabase?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDbcDatabase.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeFfiError: FfiConverterRustBuffer<FfiException?> {
     override fun read(buf: ByteBuffer): FfiException? {
         if (buf.get().toInt() == 0) {
@@ -3871,7 +4367,8 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
          * Listens on the OBD-II CAN bus through the adapter's J2534 mode, listen-only, and hands each
          * frame to `listener` as a screen line and a log line until a limit of `settings` is reached or
          * the listener stops it. The log lines start with the header (`adapter` names what Kotlin
-         * opened, `evidence` is what the user said the capture is) and end with the summary.
+         * opened, `evidence` is what the user said the capture is) and end with the summary. When `dbc`
+         * (from `dbc_load`) is given, each frame's signals are decoded with it.
          *
          * Read-only and listen-only: the adapter does not acknowledge frames, send error frames or
          * transmit, and only Capabilities, Open, Connect, pass filters, Read, Disconnect and Close are
@@ -3882,7 +4379,7 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
          * The adapter stays in J2534 mode after this returns. The caller must close the byte pipe; the
          * link then reverts to ELM327 (`opendiag-firmware/docs/manual.md`, "Switching modes").
          */
-    @Throws(ScanException::class) fun `canMonitor`(`pipe`: BytePipe, `settings`: MonitorSettings, `evidence`: MonitorEvidence, `format`: MonitorLogFormat, `adapter`: kotlin.String, `listener`: MonitorListener): MonitorOutcome {
+    @Throws(ScanException::class) fun `canMonitor`(`pipe`: BytePipe, `settings`: MonitorSettings, `evidence`: MonitorEvidence, `format`: MonitorLogFormat, `adapter`: kotlin.String, `dbc`: DbcDatabase?, `listener`: MonitorListener): MonitorOutcome {
             return FfiConverterTypeMonitorOutcome.lift(
     uniffiRustCallWithError(ScanException) { _status ->
     UniffiLib.uniffi_opencardev_android_fn_func_can_monitor(
@@ -3893,6 +4390,7 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterTypeMonitorEvidence.lower(`evidence`),
         FfiConverterTypeMonitorLogFormat.lower(`format`),
         FfiConverterString.lower(`adapter`),
+        FfiConverterOptionalTypeDbcDatabase.lower(`dbc`),
         FfiConverterTypeMonitorListener.lower(`listener`),_status)
 }
     )
@@ -4226,6 +4724,146 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterTypeVinMethod.lower(`method`),
         FfiConverterUInt.lower(`requestId`),
         FfiConverterUInt.lower(`responseId`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The line Monitor shows while a DBC file is in use: the file it decodes frames with.
+         */ fun `dbcInUseLine`(`source`: kotlin.String, `locale`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dbc_in_use_line(
+    
+        
+        FfiConverterString.lower(`source`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Parses a DBC file for Monitor. A refused file is an `InvalidArgument` error carrying the
+         * refusal, so no capture starts with a database it could not read.
+         */
+    @Throws(ScanException::class) fun `dbcLoad`(`file`: DbcFile, `locale`: kotlin.String): DbcDatabase {
+            return FfiConverterTypeDbcDatabase.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dbc_load(
+    
+        
+        FfiConverterTypeDbcFile.lower(`file`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The line Monitor shows while no DBC file is in use.
+         */ fun `dbcNotLoadedLine`(`locale`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dbc_not_loaded_line(
+    
+        
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Parses a DBC file and returns its summary: the message and signal counts, and the statements the
+         * reader did not read when there are any. Opens no adapter and sends nothing.
+         */ fun `dbcSummary`(`file`: DbcFile, `locale`: kotlin.String): DbcSummary {
+            return FfiConverterTypeDbcSummary.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dbc_summary(
+    
+        
+        FfiConverterTypeDbcFile.lower(`file`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The plan a run shows before it asks: the device the user chose, the bus the script names, every
+         * ECU its flow addresses and the action with the worst case. Connects nothing and sends nothing,
+         * so the phone can show it before the adapter is opened. The adapter's identity and capabilities
+         * are checked when the run opens its session, before anything is sent.
+         */ fun `scriptPlan`(`source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `locale`: kotlin.String): ScriptResult {
+            return FfiConverterTypeScriptResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_script_plan(
+    
+        
+        FfiConverterString.lower(`source`),
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`evidence`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The line that says where a run's record went, or why it could not be written: the catalogue's
+         * words for a saved record or a failed write. Kotlin writes the file and passes the failure, if any.
+         */ fun `scriptRecordLine`(`path`: kotlin.String, `failure`: kotlin.String?, `locale`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_script_record_line(
+    
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterOptionalString.lower(`failure`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Checks a script's bytes and returns its review: the lines the desktop's `script check` prints.
+         * Connects to nothing and sends nothing.
+         */ fun `scriptReview`(`source`: kotlin.String, `bytes`: kotlin.ByteArray, `locale`: kotlin.String): ScriptResult {
+            return FfiConverterTypeScriptResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_script_review(
+    
+        
+        FfiConverterString.lower(`source`),
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Runs a script over the adapter's J2534 session and returns the record line and the trace. The
+         * caller confirms the plan first. The adapter is switched to J2534 and identified, and the identity
+         * gate runs before anything is sent. The session closes when the run ends, and the caller closes
+         * the byte pipe, so the link reverts to ELM327.
+         */
+    @Throws(ScanException::class) fun `scriptRun`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `locale`: kotlin.String): ScriptResult {
+            return FfiConverterTypeScriptResult.lift(
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_script_run(
+    
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterString.lower(`source`),
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`evidence`),
         FfiConverterString.lower(`locale`),_status)
 }
     )

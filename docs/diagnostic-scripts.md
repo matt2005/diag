@@ -140,6 +140,43 @@ is sent:
 - A condition that reads `b[n]` after a step with no positive reply stops the run. Test
   `last.reply` first.
 
+## Desktop window: Utilities page
+
+The desktop window has a **Utilities** screen. Its **Script** tab reviews a `.yaml` file and runs it
+through the same steps as the CLI: the window reads the file you choose, sends its text to the
+backend, shows the review, then the plan, and runs only the text it showed you after you confirm.
+The device is the J2534 adapter chosen on the Adapter screen. The bus is the script's own; the window
+does not ask for one.
+
+- **Review script** shows the review and sends nothing.
+- **Review run** shows the plan. **Confirm** runs it; **Cancel** connects nothing.
+- **Evidence** is required, as on the command line.
+- **Record folder** is where the run record is written, as `script-run-<time>.txt`. It starts as the
+  debug log's folder. An empty folder keeps no record. If the record cannot be written, the failure
+  is the last line of the result, after the trace.
+
+Its **DBC file** tab reads a `.dbc` file and shows its message and signal counts and any statements
+the reader did not read. It sends nothing. **Use in Monitor** makes Monitor decode frames with that
+file for this session. Monitor shows which file it decodes with, or that none is loaded. **Stop using
+it in Monitor** clears it. A DBC file is not kept after the window closes.
+
+## Android: Utilities page
+
+The phone has a fifth tab, **Utilities**, with the same two tabs. The phone's rules differ from the
+desktop's in these ways:
+
+- A script runs over the adapter's J2534 session, on one ECU only. A logical channel takes one
+  receive ID, so a script that addresses more than one ECU is refused before the adapter is switched.
+  The desktop's raw CAN session has no such limit.
+- The plan is shown before the adapter is opened. The identity check and the capability check run
+  when the run opens its session, before anything is sent, so a refused adapter sends nothing.
+- The run record is written to the app's storage beside the monitor logs, as `script-run-<time>.txt`.
+- The DBC file is used by Monitor for the session, as on the desktop, and Monitor shows which file it
+  decodes with.
+
+Every line on the page is worded in Rust, the same words as the desktop and the CLI, except the
+labels and buttons.
+
 ## Not verified
 
 - No script has run on an adapter or a car. The runner is tested with simulated replies, and the
@@ -147,3 +184,5 @@ is sent:
 - The community DPF requests in the example are candidates. Their bytes, equations and reply IDs
   are not confirmed for any vehicle, and a decoded value is never a fact about the car on its own.
 - The GM enhanced read (`0xAA`) is not verified on any ECU.
+- The phone's Utilities page has not run on a phone or with an adapter. Its pseudo-locale check
+  (`en-XA`, every Rust line accented and in brackets) is still to do on a device.

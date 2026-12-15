@@ -26,6 +26,7 @@
     <button class="nav-item" type="button" data-nav="read" data-text="navRead"></button>
     <button class="nav-item" type="button" data-nav="monitor" data-text="navMonitor"></button>
     <button class="nav-item" type="button" data-nav="terminal" data-text="navTerminal"></button>
+    <button class="nav-item" type="button" data-nav="utilities" data-text="navUtilities"></button>
   </nav>
 
   <main class="content">
@@ -186,6 +187,7 @@
           <button id="plan-monitor" type="button" data-needs="elm327" data-text="monitorReviewButton"></button>
         </div>
         <p class="why" data-reason-for="plan-monitor" data-text="needsElm327Reason" hidden></p>
+        <p id="monitor-dbc" class="hint"></p>
       </section>
     </div>
 
@@ -202,6 +204,47 @@
         <p class="why" data-reason-for="plan-terminal" data-text="needsElm327Reason" hidden></p>
         <div id="terminal-refusal" class="refusal"></div>
         <p id="terminal-notice" class="hint"></p>
+      </section>
+    </div>
+    <div class="page" data-page="utilities" hidden>
+      <p class="sub" data-text="utilitiesScreenSub"></p>
+      <div class="row">
+        <button id="utility-tab-script" type="button" data-utility-tab="script" data-text="utilitiesScriptTab"></button>
+        <button id="utility-tab-dbc" type="button" data-utility-tab="dbc" data-text="utilitiesDbcTab"></button>
+      </div>
+
+      <section data-utility="script">
+        <h2 data-text="utilitiesScriptHeading"></h2>
+        <p class="hint" data-text="utilitiesScriptHint"></p>
+        <div class="row">
+          <label><span data-text="utilitiesFileLabel"></span> <input id="script-file" type="file" accept=".yaml,.yml"></label>
+          <label><span data-text="utilitiesScriptEvidenceLabel"></span>
+            <select id="script-evidence">
+              <option value="" data-text="evidenceNotStated"></option>
+              <option value="bench" data-text="evidenceBench"></option>
+              <option value="vehicle" data-text="evidenceVehicle"></option>
+            </select>
+          </label>
+          <label><span data-text="utilitiesRecordFolderLabel"></span> <input id="script-record-folder" type="text" size="30" spellcheck="false"></label>
+        </div>
+        <p class="hint" data-text="utilitiesRecordHint"></p>
+        <div class="row">
+          <button id="review-script" type="button" data-text="utilitiesScriptReviewButton"></button>
+          <button id="plan-script" type="button" data-needs="j2534" data-text="utilitiesScriptPlanButton"></button>
+        </div>
+        <p class="why" data-reason-for="plan-script" data-text="scanNeedsJ2534" hidden></p>
+      </section>
+
+      <section data-utility="dbc" hidden>
+        <h2 data-text="utilitiesDbcHeading"></h2>
+        <p class="hint" data-text="utilitiesDbcHint"></p>
+        <div class="row">
+          <label><span data-text="utilitiesFileLabel"></span> <input id="dbc-file" type="file" accept=".dbc"></label>
+          <button id="summarise-dbc" type="button" data-text="utilitiesDbcButton"></button>
+          <button id="use-dbc" type="button" data-text="utilitiesDbcUseButton"></button>
+          <button id="stop-dbc" type="button" data-text="utilitiesDbcClearButton"></button>
+        </div>
+        <p id="dbc-status" class="hint"></p>
       </section>
     </div>
   </main>

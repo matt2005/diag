@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
- * The four navigation icons, drawn here as 24 by 24 paths so the app needs no icon library (the
+ * The five navigation icons, drawn here as 24 by 24 paths so the app needs no icon library (the
  * extended Material icon set is several megabytes). They are filled shapes tinted by the
  * navigation bar, so they follow the theme.
  */
@@ -47,6 +47,14 @@ object NavIcons {
         icon(
             "terminal",
             "M4,6.4L5.4,5L12,11.6L5.4,18.2L4,16.8L9.2,11.6zM13,17h8v2h-8z",
+        )
+    }
+
+    /** A toolbox: the script and DBC tools. */
+    val Utilities: ImageVector by lazy {
+        icon(
+            "utilities",
+            "M9,3h6v3H9zM3,7h18v13H3z",
         )
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.opendiag.app
 
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +32,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import uniffi.opencardev_android.BytePipe
+import uniffi.opencardev_android.scriptPlan
 import uniffi.opencardev_ffi.DtcKind
 import uniffi.opencardev_ffi.EcuIdPair
 import uniffi.opencardev_ffi.MonitorEvidence
@@ -56,6 +58,8 @@ class MainActivity : ComponentActivity() {
     private var readVinState by mutableStateOf<ReadVinUiState>(ReadVinUiState.Idle)
     private var j2534State by mutableStateOf<J2534UiState>(J2534UiState.Idle)
     private var monitorState by mutableStateOf<MonitorUiState>(MonitorUiState.Idle)
+
+    private var utilities by mutableStateOf(UtilitiesUiState())
     private var monitorSession: MonitorSession? = null
     private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
     private var dtcState by mutableStateOf<DtcUiState>(DtcUiState.Idle)
@@ -111,6 +115,18 @@ class MainActivity : ComponentActivity() {
                                         state = monitorState,
                                         enabled = !busy.isBusy,
                                         onStart = ::runMonitorCapture,
+                                        dbcLine = dbcStatusLine(utilities.dbcInUse, appLocaleTag()),
+                                    )
+                                    Screen.UTILITIES -> UtilitiesScreen(
+                                        state = utilities,
+                                        enabled = !busy.isBusy,
+                                        onPickScript = ::pickScript,
+                                        onPlanScript = ::planScript,
+                                        onRunScript = ::runScript,
+                                        onDismissPlan = { utilities = utilities.copy(scriptPlan = null) },
+                                        onPickDbc = ::pickDbc,
+                                        onUseDbc = ::useDbc,
+                                        onStopDbc = ::stopDbc,
                                     )
                                     Screen.TERMINAL -> TerminalSection(
                                         state = terminalState,
@@ -315,6 +331,9 @@ class MainActivity : ComponentActivity() {
         evidence: MonitorEvidence,
         format: MonitorLogFormat,
     ) {
+        // The DBC database chosen on the Utilities page when the capture starts. Changing it later does
+        // not change a capture that is already running.
+        val dbc = utilities.dbcInUse
         val session = MonitorSession(newLogFile(format), publish = { snapshot ->
             mainHandler.post {
                 val current = monitorState
@@ -334,7 +353,7 @@ class MainActivity : ComponentActivity() {
                 monitorSession = null
                 monitorState = MonitorUiState.NotRun(usbReason(it))
             },
-            work = { pipe -> runMonitor(pipe, settings, evidence, format, session) },
+            work = { pipe -> runMonitor(pipe, settings, evidence, format, session, dbc) },
         ) { result ->
             monitorSession = null
             monitorState = result.getOrElse { MonitorUiState.NotRun(usbReason(it)) }
@@ -353,10 +372,83 @@ class MainActivity : ComponentActivity() {
      * (from Rust). Two captures in one second would clash, and the second is refused rather than
      * overwriting the first (`MonitorSession.open`).
      */
-    private fun newLogFile(format: MonitorLogFormat): java.io.File {
+    private fun newLogFile(format: MonitorLogFormat): java.io.File =
+        newAppFile("monitor", monitorLogExtension(format))
+
+    /** A new file in the app's own storage, named by [prefix], the start time and [extension]. */
+    private fun newAppFile(prefix: String, extension: String): java.io.File {
         val directory = getExternalFilesDir(null) ?: filesDir
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        return java.io.File(directory, "monitor-$stamp.${monitorLogExtension(format)}")
+        return java.io.File(directory, "$prefix-$stamp.$extension")
+    }
+
+    /** Chooses a script file from the Storage Access Framework and checks it; nothing is sent. */
+    private fun pickScript(uri: Uri) {
+        val locale = appLocaleTag()
+        worker.submit({ loadScriptFile(contentResolver, uri, locale) }) { result ->
+            utilities = result.fold(
+                onSuccess = { utilities.copy(script = it, scriptOutcome = ScriptOutcome.Idle, scriptPlan = null, scriptNotice = null) },
+                onFailure = { utilities.copy(script = null, scriptPlan = null, scriptNotice = getString(R.string.utilities_file_unreadable)) },
+            )
+        }
+    }
+
+    /** Asks Rust for the plan of the chosen script, for the confirmation dialog. Nothing is sent. */
+    private fun planScript(evidence: ScriptEvidence) {
+        val file = utilities.script ?: return
+        val device = getString(R.string.utilities_device_usb)
+        worker.submit({ scriptPlan(file.name, file.bytes, device, evidence.value, appLocaleTag()) }) { result ->
+            utilities = utilities.copy(scriptPlan = result.getOrNull())
+        }
+    }
+
+    /**
+     * TRANSMITS. Runs the plan the user confirmed over the adapter, through the Rust `script_run`. It
+     * sends only the requests the script lists, and a script with a write-class service is refused
+     * before the adapter is switched. Leaving the `use` block in runOnAdapter closes the pipe, which
+     * returns the adapter to ELM327 mode. Bench-only until a vehicle run is authorised.
+     */
+    private fun runScript(evidence: ScriptEvidence) {
+        val file = utilities.script ?: return
+        val device = getString(R.string.utilities_device_usb)
+        val record = newAppFile("script-run", "txt")
+        runOnAdapter(
+            what = AdapterUse.SCRIPT,
+            markRunning = {
+                utilities = utilities.copy(scriptPlan = null, scriptOutcome = ScriptOutcome.Running)
+                true
+            },
+            notRun = { utilities = utilities.copy(scriptOutcome = ScriptOutcome.NotRun(usbReason(it))) },
+            work = { pipe -> runScriptOverAdapter(pipe, file, device, evidence, record, appLocaleTag()) },
+        ) { result ->
+            utilities = utilities.copy(scriptOutcome = result.getOrElse { ScriptOutcome.NotRun(usbReason(it)) })
+        }
+    }
+
+    /** Reads a DBC file and asks Rust for its summary. Nothing is decoded until the user uses it. */
+    private fun pickDbc(uri: Uri) {
+        val locale = appLocaleTag()
+        worker.submit({ loadDbcFile(contentResolver, uri, locale) }) { result ->
+            utilities = result.fold(
+                onSuccess = { (file, summary) -> utilities.copy(dbcChosen = file, dbcSummary = summary, dbcNotice = null) },
+                onFailure = { utilities.copy(dbcChosen = null, dbcSummary = null, dbcNotice = getString(R.string.utilities_file_unreadable)) },
+            )
+        }
+    }
+
+    /** Uses the chosen DBC file in Monitor for this session. A file Rust refused cannot be used. */
+    private fun useDbc() {
+        val chosen = utilities.dbcChosen ?: return
+        if (utilities.dbcSummary?.loaded != true) return
+        val locale = appLocaleTag()
+        worker.submit({ loadDbcDatabase(chosen, locale) }) { result ->
+            val (database, notice) = result.getOrElse { null to usbReason(it) }
+            utilities = utilities.copy(dbcInUse = database ?: utilities.dbcInUse, dbcNotice = notice)
+        }
+    }
+
+    private fun stopDbc() {
+        utilities = utilities.copy(dbcInUse = null)
     }
 
     /**

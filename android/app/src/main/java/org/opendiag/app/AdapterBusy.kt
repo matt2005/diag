@@ -43,4 +43,5 @@ object AdapterUse {
     const val FIND_ECUS = "Find ECUs"
     const val TROUBLE_CODES = "Trouble codes"
     const val TERMINAL = "Terminal"
+    const val SCRIPT = "Script"
 }

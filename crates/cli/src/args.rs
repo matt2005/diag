@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use opencardev_commands::request::{Elm327ReadDidArgs, Elm327ReadVinArgs, ReadVinArgs, VinRead};
-use opencardev_commands::script::ScriptRunArgs;
+use opencardev_commands::script::{ScriptRunArgs, parse_evidence};
 use opencardev_commands::{
     BusArgs, DriverArgs, Elm327Args, Failure, MonitorArgs, MonitorForm, ReadDidArgs, ScanArgs,
     Target, output_locale,
@@ -430,13 +430,8 @@ fn no_options(rest: &[String]) -> Result<(), Failure> {
 
 /// `--evidence` for `script run`: stated on every run, never guessed. Only `bench` or `vehicle`.
 fn script_evidence(options: &Options) -> Result<&'static str, Failure> {
-    match options.required("--evidence")? {
-        "bench" => Ok("bench"),
-        "vehicle" => Ok("vehicle"),
-        other => Err(usage(format!(
-            "--evidence takes bench or vehicle, not `{other}`"
-        ))),
-    }
+    parse_evidence(options.required("--evidence")?, output_locale())
+        .map_err(|text| usage(format!("--evidence {text}")))
 }
 
 fn driver_args(options: &Options) -> Result<DriverArgs, Failure> {

@@ -8,6 +8,7 @@
 
 pub mod adapters;
 pub mod confirm;
+pub mod dbc;
 pub mod debug_log;
 pub mod error;
 pub mod locale;

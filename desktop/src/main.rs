@@ -5,9 +5,9 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use opencardev_gui::{
-    Backend, DebugLogInput, FindEcusInput, GuiError, Lines, Listing, MonitorInput, PlanView,
-    ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult, ScanInput,
-    TerminalCheck, TerminalInput, TransportSpec,
+    Backend, DebugLogInput, FileTextInput, FindEcusInput, GuiError, Lines, Listing, MonitorInput,
+    PlanView, ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult,
+    ScanInput, ScriptInput, TerminalCheck, TerminalInput, TransportSpec,
 };
 use tauri::State;
 
@@ -89,6 +89,48 @@ async fn plan_scan(backend: State<'_, Backend>, input: ScanInput) -> Result<Plan
     backend.plan_scan(&input)
 }
 
+/// Checks a script's text and returns its review. Sends nothing.
+#[tauri::command(rename_all = "snake_case")]
+async fn review_script(
+    backend: State<'_, Backend>,
+    input: FileTextInput,
+) -> Result<Lines, GuiError> {
+    backend.review_script(&input)
+}
+
+/// Summarises a DBC file's text. Opens no adapter.
+#[tauri::command(rename_all = "snake_case")]
+async fn dbc_summary(backend: State<'_, Backend>, input: FileTextInput) -> Result<Lines, GuiError> {
+    backend.dbc_summary(&input)
+}
+
+/// Loads a DBC file for Monitor for this session. Opens no adapter.
+#[tauri::command(rename_all = "snake_case")]
+async fn use_dbc(backend: State<'_, Backend>, input: FileTextInput) -> Result<Lines, GuiError> {
+    backend.use_dbc(&input)
+}
+
+/// Stops Monitor decoding with the loaded DBC file.
+#[tauri::command(rename_all = "snake_case")]
+async fn stop_dbc(backend: State<'_, Backend>) -> Result<Lines, GuiError> {
+    backend.stop_dbc()
+}
+
+/// Says which DBC file Monitor decodes with, or that none is loaded.
+#[tauri::command(rename_all = "snake_case")]
+async fn dbc_status(backend: State<'_, Backend>) -> Result<Lines, GuiError> {
+    Ok(backend.dbc_status())
+}
+
+/// Plans a script run. It runs only through `run_plan`, after the user confirms the plan.
+#[tauri::command(rename_all = "snake_case")]
+async fn plan_script(
+    backend: State<'_, Backend>,
+    input: ScriptInput,
+) -> Result<PlanView, GuiError> {
+    backend.plan_script(&input)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn terminal_refusal(
     backend: State<'_, Backend>,
@@ -157,6 +199,12 @@ fn main() {
             plan_find_ecus,
             plan_monitor,
             plan_scan,
+            review_script,
+            dbc_summary,
+            use_dbc,
+            stop_dbc,
+            dbc_status,
+            plan_script,
             terminal_refusal,
             plan_terminal,
             run_plan,

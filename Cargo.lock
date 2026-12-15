@@ -329,12 +329,14 @@ name = "opencardev-android"
 version = "0.0.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-dbc",
  "opencardev-elm327",
  "opencardev-ffi",
  "opencardev-j2534-wire",
  "opencardev-link",
  "opencardev-monitor",
  "opencardev-present",
+ "opencardev-script",
  "opencardev-services",
  "opencardev-transports",
  "uniffi",

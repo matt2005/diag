@@ -8,11 +8,13 @@
 //! been confirmed. Write-class services are refused when a file is read, so they are never sent.
 
 pub mod expr;
+mod frontend;
 mod model;
 mod parse;
 mod review;
 mod run;
 
+pub use frontend::{load, parse_evidence, plan_of, report};
 pub use model::{
     ALLOWED_SERVICES, DEFAULT_MAX_NESTING, DEFAULT_MAX_REQUESTS, Decode, Formula, HARD_CAP_NESTING,
     HARD_CAP_REQUESTS, Node, SCHEMA, Script, ScriptError, Step, file_hash,

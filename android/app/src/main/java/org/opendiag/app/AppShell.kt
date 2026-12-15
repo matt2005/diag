@@ -21,7 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 /**
- * The four places the app is split into. Each holds the sections for one job, so a screen is short
+ * The five places the app is split into. Each holds the sections for one job, so a screen is short
  * enough to see at once. The names are labels only; what each section sends is unchanged.
  */
 enum class Screen(@StringRes val labelRes: Int, val icon: ImageVector) {
@@ -29,6 +29,7 @@ enum class Screen(@StringRes val labelRes: Int, val icon: ImageVector) {
     READ(R.string.nav_read, NavIcons.Read),
     MONITOR(R.string.nav_monitor, NavIcons.Monitor),
     TERMINAL(R.string.nav_terminal, NavIcons.Terminal),
+    UTILITIES(R.string.nav_utilities, NavIcons.Utilities),
 }
 
 /**
