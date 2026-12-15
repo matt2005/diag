@@ -79,4 +79,45 @@ class UtilitiesTest {
         assertTrue(plan.refused)
         assertEquals("takes bench or vehicle, not `car`", plan.lines.single())
     }
+
+    @Test
+    fun theDemoDbcInExamplesLoadsWithItsSummary() {
+        val summary = dbcSummary(DbcFile("demo-engine.dbc", resourceText("demo-engine.dbc")), "en-US")
+        assertTrue(summary.loaded)
+        assertEquals("demo-engine.dbc loaded: 3 message(s), 5 signal(s)", summary.lines[0])
+        assertEquals(
+            "2 statement(s) in demo-engine.dbc are not read, so they are not decoded",
+            summary.lines[1],
+        )
+    }
+
+    @Test
+    fun theDemoScriptInExamplesPassesTheReview() {
+        val review = scriptReview(
+            "demo-identifier-read.yaml",
+            resourceBytes("demo-identifier-read.yaml"),
+            "en-US",
+        )
+        assertFalse(review.refused)
+        assertEquals("at most 4 request(s) in one run; the run stops at 6", review.lines.last())
+    }
+
+    @Test
+    fun theDemoScriptInExamplesPlansOneEcuOverJ2534() {
+        val plan = scriptPlan(
+            "demo-identifier-read.yaml",
+            resourceBytes("demo-identifier-read.yaml"),
+            "Pixel 8 Pro",
+            "bench",
+            "en-US",
+        )
+        assertFalse(plan.refused)
+        assertTrue(plan.lines.any { it.contains("0x7E0") })
+    }
+
+    private fun resourceBytes(name: String): ByteArray =
+        checkNotNull(javaClass.getResourceAsStream("/$name")) { "$name is not on the test classpath" }
+            .use { it.readBytes() }
+
+    private fun resourceText(name: String): String = resourceBytes(name).toString(Charsets.UTF_8)
 }

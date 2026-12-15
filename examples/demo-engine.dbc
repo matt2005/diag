@@ -1,0 +1,32 @@
+VERSION "demo"
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	BO_TX_BU_
+	CM_BO_
+	VAL_TABLE_
+
+BS_:
+
+BU_: ENGINE DASH
+
+BO_ 256 DEMO_ENGINE_SPEED: 8 ENGINE
+ SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16383.75] "rpm" DASH
+ SG_ EngineRunning : 16|1@1+ (1,0) [0|1] "" DASH
+
+BO_ 512 DEMO_COOLANT: 8 ENGINE
+ SG_ CoolantTemp : 0|8@1+ (1,-40) [-40|215] "degC" DASH
+ SG_ CoolantFault : 8|2@1+ (1,0) [0|3] "" DASH
+
+BO_ 768 DEMO_FUEL: 8 ENGINE
+ SG_ FuelLevel : 0|8@1+ (0.4,0) [0|100] "%" DASH
+
+CM_ SG_ 256 EngineSpeed "Demo signal: engine speed in rpm. Not a measured value from any car.";
+CM_ SG_ 512 CoolantTemp "Demo signal: coolant temperature. Not a measured value from any car.";
+
+VAL_ 512 CoolantFault 0 "OK" 1 "SENSOR_OPEN" 2 "SENSOR_SHORT" 3 "UNKNOWN" ;
+VAL_ 256 EngineRunning 0 "STOPPED" 1 "RUNNING" ;

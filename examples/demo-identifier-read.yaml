@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-only
+schema: opendiag-script/1
+name: demo-identifier-read
+licence: GPL-3.0-only
+source: "demo file for testing the review, the plan and the record; it describes no vehicle"
+bus: can-500000
+limits:
+  max_requests: 6         # the most requests one run may send
+  max_repeat_nesting: 1
+vars:
+  sw: null                # set by the first read, then used by the rest of the flow
+  seen: null
+flow:
+  - step: read-software-id
+    request_id: 0x7E0
+    reply_id: 0x7E8
+    request: [0x22, 0xF1, 0x95]
+    status: unverified
+    decode:
+      - name: first_byte
+        equation: "b[3]"
+    save: { sw: "b[3]" }
+    evidence: "demo: standard UDS identifier F195; not confirmed on any ECU"
+  - if: "last.negative or last.timeout"
+    then:
+      - stop: "software identifier not read; the run ends here"
+    else:
+      - step: read-vin
+        request_id: 0x7E0
+        reply_id: 0x7E8
+        request: [0x22, 0xF1, 0x90]
+        status: unverified
+        decode:
+          - name: vin_first_byte
+            equation: "b[3]"
+        evidence: "demo: standard UDS identifier F190; not confirmed on any ECU"
+  - set: seen
+    to: "1"
+  - repeat: tester_present_wait
+    body:
+      - step: tester-present
+        request_id: 0x7E0
+        reply_id: 0x7E8
+        request: [0x3E, 0x00]
+        status: unverified
+        evidence: "demo: standard TesterPresent"
+    until: "last.reply"
+    max: 2

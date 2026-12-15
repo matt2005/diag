@@ -66,6 +66,14 @@ android {
         compose = true
     }
 
+    sourceSets {
+        // The demo script and DBC in the repository's examples folder are test fixtures, so the
+        // unit tests read the same files the desktop and Rust tests read.
+        getByName("test") {
+            resources.srcDir("../../examples")
+        }
+    }
+
     testOptions {
         unitTests.all { test ->
             test.dependsOn(buildHostCore)

@@ -72,4 +72,23 @@ mod tests {
             "takes bench or vehicle, not `car`"
         );
     }
+
+    #[test]
+    fn the_demo_script_in_examples_passes_the_checks_and_has_one_ecu() {
+        let bytes = include_bytes!("../../../examples/demo-identifier-read.yaml");
+        let (script, _hash) = load("demo-identifier-read.yaml", bytes, Locale::EnglishUs)
+            .expect("the demo script passes the checks");
+        let review = crate::check_lines(&script, Locale::EnglishUs);
+        assert_eq!(
+            review.first().map(String::as_str),
+            Some(
+                "script demo-identifier-read (GPL-3.0-only), from demo file for testing the review, the plan and the record; it describes no vehicle"
+            )
+        );
+        assert_eq!(
+            review.last().map(String::as_str),
+            Some("at most 4 request(s) in one run; the run stops at 6")
+        );
+        assert_eq!(plan_of(&script, "Pixel", Locale::EnglishUs).ecus.len(), 1);
+    }
 }

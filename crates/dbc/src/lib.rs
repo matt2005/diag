@@ -298,4 +298,23 @@ mod tests {
         assert_eq!(decoded(0.1 + 0.2).value_text(), "0.3");
         assert_eq!(decoded(1.0 / 3.0).value_text(), "0.333333");
     }
+
+    #[test]
+    fn the_demo_dbc_in_examples_loads_and_skips_its_two_comments() {
+        let text = include_str!("../../../examples/demo-engine.dbc");
+        let lines = summary_lines(
+            "demo-engine.dbc",
+            text,
+            opencardev_present::Locale::EnglishUs,
+        )
+        .expect("the demo DBC loads");
+        assert_eq!(
+            lines[0],
+            "demo-engine.dbc loaded: 3 message(s), 5 signal(s)"
+        );
+        assert_eq!(
+            lines[1],
+            "2 statement(s) in demo-engine.dbc are not read, so they are not decoded"
+        );
+    }
 }
