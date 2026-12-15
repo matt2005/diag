@@ -339,6 +339,8 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
+    use super::super::constants::TX_FLAG_ISO15765_FRAME_PAD;
+
     use opencardev_core::{Bus, CanIdWidth, CoreError, IsoTpAddressing, Transport};
     use opencardev_j2534_wire::frame::{FLAG_RESPONSE, Frame};
     use opencardev_link::AdapterIsoTpLink;
@@ -444,9 +446,9 @@ mod tests {
         0x52, 0x10, 0x08, 0x02, 0x10, 0x01, 0x22, 0x04, 0, 0, 0, 0, 0x2A, 0x04, 0, 0, 0, 0,
     ];
     /// Logical channel over physical 2: local 0x7E8, remote 0x7E0.
-    const LOGICAL_CONNECT_7E8_7E0: [u8; 20] = [
-        0x9A, 0x01, 0x11, 0x08, 0x02, 0x10, 0x80, 0x04, 0x32, 0x04, 0, 0, 0x07, 0xE8, 0x3A, 0x04,
-        0, 0, 0x07, 0xE0,
+    const LOGICAL_CONNECT_7E8_7E0: [u8; 22] = [
+        0x9A, 0x01, 0x13, 0x08, 0x02, 0x10, 0x80, 0x04, 0x28, 0x40, 0x32, 0x04, 0, 0, 0x07, 0xE8,
+        0x3A, 0x04, 0, 0, 0x07, 0xE0,
     ];
     const DISCONNECT_2: [u8; 4] = [0x2A, 0x02, 0x08, 0x02];
     const LOGICAL_DISCONNECT_3: [u8; 5] = [0xA2, 0x01, 0x02, 0x08, 0x03];
@@ -456,9 +458,9 @@ mod tests {
         0x09, 0x02,
     ];
     /// Service 0x22, DID F190, to 0x7E0, on channel 3.
-    const QUEUE_READ_DID_3: [u8; 19] = [
-        0x82, 0x01, 0x10, 0x08, 0x03, 0x12, 0x0C, 0x08, 0x80, 0x04, 0x3A, 0x07, 0, 0, 0x07, 0xE0,
-        0x22, 0xF1, 0x90,
+    const QUEUE_READ_DID_3: [u8; 21] = [
+        0x82, 0x01, 0x12, 0x08, 0x03, 0x12, 0x0E, 0x08, 0x80, 0x04, 0x20, 0x40, 0x3A, 0x07, 0, 0,
+        0x07, 0xE0, 0x22, 0xF1, 0x90,
     ];
     const READ_NOW_3: [u8; 4] = [0x32, 0x02, 0x08, 0x03];
     const READ_100MS_3: [u8; 6] = [0x32, 0x04, 0x08, 0x03, 0x10, 0x64];
@@ -540,7 +542,7 @@ mod tests {
     fn descriptor() -> Iso15765Descriptor {
         Iso15765Descriptor {
             local_tx_flags: 0,
-            remote_tx_flags: 0,
+            remote_tx_flags: TX_FLAG_ISO15765_FRAME_PAD,
             local_address: [0, 0, 0x07, 0xE8, 0],
             remote_address: [0, 0, 0x07, 0xE0, 0],
         }
@@ -619,6 +621,7 @@ mod tests {
         // ISO 15765 protocol ID, which the wire carries unchanged.
         let did = RawMessage {
             protocol_id: PROTOCOL_ISO15765_LOGICAL,
+            tx_flags: TX_FLAG_ISO15765_FRAME_PAD,
             data: vec![0, 0, 0x07, 0xE0, 0x22, 0xF1, 0x90],
             ..RawMessage::default()
         };

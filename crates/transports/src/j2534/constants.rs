@@ -113,9 +113,12 @@ pub const FLAG_CHECKSUM_DISABLED: u32 = 0x0000_0200;
 pub const FLAG_CAN_29BIT_ID: u32 = 0x0000_0100;
 pub const FLAG_K_LINE_ONLY: u32 = 0x0000_1000;
 
-/// TxFlags (Table 73) and RxStatus (Table 72) bits. The ISO 15765 padding bit is
-/// a TxFlag we do not set; the RxStatus padding-error bit is reported on `Frame`.
+/// TxFlags (Table 73) and RxStatus (Table 72) bits. The RxStatus padding-error bit
+/// is reported on `Frame`.
 pub const TX_FLAG_ISO15765_ADDR_TYPE: u32 = 0x0000_0080;
+/// ISO 15765 frame padding: the adapter pads each frame it sends to 8 bytes. Only
+/// the remote side of a logical channel may set it (the firmware refuses it locally).
+pub const TX_FLAG_ISO15765_FRAME_PAD: u32 = 0x0000_0040;
 pub const RX_STATUS_TX_MSG_TYPE: u32 = 0x0000_0001;
 pub const RX_STATUS_START_OF_MESSAGE: u32 = 0x0000_0002;
 pub const RX_STATUS_BREAK: u32 = 0x0000_0004;

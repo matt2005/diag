@@ -265,7 +265,7 @@ impl<A: Api> J2534Transport<A> {
                 let flags = iso_tp_flags(&addressing);
                 let descriptor = Iso15765Descriptor {
                     local_tx_flags: flags,
-                    remote_tx_flags: flags,
+                    remote_tx_flags: iso_tp_remote_flags(&addressing),
                     local_address: address_bytes(addressing.receive_id, extended.map(|e| e.0)),
                     remote_address: address_bytes(addressing.transmit_id, extended.map(|e| e.1)),
                 };
@@ -430,11 +430,11 @@ impl<A: Api> Transport for J2534Transport<A> {
     fn send(&mut self, bytes: &[u8]) -> Result<(), CoreError> {
         let connection = self.connection()?;
         let channel = connection.logical.unwrap_or(connection.physical);
-        // Each message must carry the same width and address-type bits as the
+        // Each message must carry the same width, address-type and padding bits as the
         // descriptor's remote flags, or the firmware refuses it (main/j2534.c:351-352).
         let tx_flags = match connection.bus {
             Bus::RawCan { id_width, .. } => id_flags(id_width),
-            Bus::IsoTp { addressing, .. } => iso_tp_flags(&addressing),
+            Bus::IsoTp { addressing, .. } => iso_tp_remote_flags(&addressing),
             _ => 0,
         };
         let message = RawMessage {
@@ -560,6 +560,13 @@ fn iso_tp_flags(addressing: &IsoTpAddressing) -> u32 {
         0
     };
     id_flags(addressing.id_width) | addr_type
+}
+
+/// The remote TxFlags of an ISO 15765 channel: [`iso_tp_flags`] plus frame padding.
+/// The descriptor and every message written on the channel use these bits, since
+/// the firmware compares a multi-frame message's flags with the channel's remote flags.
+fn iso_tp_remote_flags(addressing: &IsoTpAddressing) -> u32 {
+    iso_tp_flags(addressing) | TX_FLAG_ISO15765_FRAME_PAD
 }
 
 /// CAN filter and channel flags for an ID width. Both are the same bit.
@@ -818,7 +825,7 @@ mod tests {
                 flags: 0,
                 descriptor: Iso15765Descriptor {
                     local_tx_flags: 0,
-                    remote_tx_flags: 0,
+                    remote_tx_flags: TX_FLAG_ISO15765_FRAME_PAD,
                     local_address: [0, 0, 0x07, 0xE8, 0],
                     remote_address: [0, 0, 0x07, 0xE0, 0],
                 },
@@ -854,7 +861,10 @@ mod tests {
         };
         let width_and_addr_type = FLAG_CAN_29BIT_ID | TX_FLAG_ISO15765_ADDR_TYPE;
         assert_eq!(descriptor.local_tx_flags, width_and_addr_type);
-        assert_eq!(descriptor.remote_tx_flags, width_and_addr_type);
+        assert_eq!(
+            descriptor.remote_tx_flags,
+            width_and_addr_type | TX_FLAG_ISO15765_FRAME_PAD
+        );
         assert_eq!(descriptor.local_address, [0x18, 0xDA, 0xF1, 0x10, 0xF1]);
         assert_eq!(descriptor.remote_address, [0x18, 0xDA, 0x10, 0xF1, 0x10]);
     }
@@ -971,7 +981,10 @@ mod tests {
         let Call::Queue { messages, .. } = transport.api.calls.last().expect("queue") else {
             panic!("expected queue");
         };
-        assert_eq!(messages[0].tx_flags, FLAG_CAN_29BIT_ID);
+        assert_eq!(
+            messages[0].tx_flags,
+            FLAG_CAN_29BIT_ID | TX_FLAG_ISO15765_FRAME_PAD
+        );
         assert_eq!(messages[0].tx_flags, descriptor.remote_tx_flags);
     }
 
@@ -1002,7 +1015,7 @@ mod tests {
         };
         assert_eq!(
             messages[0].tx_flags,
-            FLAG_CAN_29BIT_ID | TX_FLAG_ISO15765_ADDR_TYPE
+            FLAG_CAN_29BIT_ID | TX_FLAG_ISO15765_ADDR_TYPE | TX_FLAG_ISO15765_FRAME_PAD
         );
     }
 
@@ -1279,6 +1292,7 @@ mod tests {
                 channel: 2,
                 messages: vec![RawMessage {
                     protocol_id: PROTOCOL_ISO15765_LOGICAL,
+                    tx_flags: TX_FLAG_ISO15765_FRAME_PAD,
                     data: vec![0x00, 0x00, 0x07, 0xE0, 0x3E, 0x00],
                     ..RawMessage::default()
                 }],
