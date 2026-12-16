@@ -32,6 +32,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import uniffi.opencardev_android.BytePipe
+import uniffi.opencardev_android.DashboardRun
+import uniffi.opencardev_android.dashboardPlan
+import uniffi.opencardev_android.dashboardRecordLine
 import uniffi.opencardev_android.scriptPlan
 import uniffi.opencardev_ffi.DtcKind
 import uniffi.opencardev_ffi.EcuIdPair
@@ -45,6 +48,9 @@ import uniffi.opencardev_ffi.coreVersion
 
 // Every call into Rust runs on the scan worker thread, never the main thread (OD-A7).
 // Two scan sources: the simulated, hand-written ELM327 text, and a USB adapter (read-only).
+/** How often the Dashboard reads a running dashboard's state. */
+private const val DASHBOARD_POLL_MS = 500L
+
 class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = ScanWorker { mainHandler.post(it) }
@@ -60,6 +66,24 @@ class MainActivity : ComponentActivity() {
     private var monitorState by mutableStateOf<MonitorUiState>(MonitorUiState.Idle)
 
     private var utilities by mutableStateOf(UtilitiesUiState())
+
+    /** The Dashboard page's state: the chosen file, the plan, the latest tiles and the last outcome. */
+    private var dashboard by mutableStateOf(DashboardUiState())
+
+    /** The Rust run and its requests. One per activity: the run goes on [worker], and the reads and Stop go on [dashboardControls]. */
+    private val dashboardRun = DashboardRun()
+
+    /** Reads the run's state and sends Stop and Record. Separate from [worker], which is busy for the whole run. */
+    private val dashboardControls = ScanWorker { mainHandler.post(it) }
+
+    /** Reads the run's state about twice a second while it goes on, and once more when it ends. */
+    private val pollDashboard = object : Runnable {
+        override fun run() {
+            if (dashboard.outcome != ScriptOutcome.Running) return
+            readDashboard()
+            mainHandler.postDelayed(this, DASHBOARD_POLL_MS)
+        }
+    }
     private var monitorSession: MonitorSession? = null
     private var findEcusState by mutableStateOf<FindEcusUiState>(FindEcusUiState.Idle)
     private var dtcState by mutableStateOf<DtcUiState>(DtcUiState.Idle)
@@ -109,6 +133,17 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(SCREEN_GAP),
                             ) {
                                 when (screen) {
+                                    Screen.DASHBOARD -> DashboardScreen(
+                                        state = dashboard,
+                                        enabled = !busy.isBusy,
+                                        onPick = ::pickDashboard,
+                                        onPlan = ::planDashboard,
+                                        onRun = ::runDashboard,
+                                        onDismissPlan = { dashboard = dashboard.copy(plan = null) },
+                                        onStop = ::stopDashboard,
+                                        onRecord = ::recordDashboard,
+                                        onMultiEcuGate = { dashboard = dashboard.copy(multiEcuGate = it) },
+                                    )
                                     Screen.ADAPTER -> AdapterScreen()
                                     Screen.READ -> ReadScreen()
                                     Screen.MONITOR -> MonitorSection(
@@ -423,6 +458,97 @@ class MainActivity : ComponentActivity() {
         ) { result ->
             utilities = utilities.copy(scriptOutcome = result.getOrElse { ScriptOutcome.NotRun(usbReason(it)) })
         }
+    }
+
+    /** Reads a dashboard file and asks Rust for its check. Nothing is sent. */
+    private fun pickDashboard(uri: Uri) {
+        val locale = appLocaleTag()
+        worker.submit({ loadDashboardFile(contentResolver, uri, locale) }) { result ->
+            dashboard = result.fold(
+                onSuccess = { dashboard.copy(file = it, fileNotice = null, plan = null) },
+                onFailure = { dashboard.copy(file = null, plan = null, fileNotice = getString(R.string.utilities_file_unreadable)) },
+            )
+        }
+    }
+
+    /** Asks Rust for the plan of the chosen dashboard file, for the confirmation dialog. Nothing is sent. */
+    private fun planDashboard(evidence: ScriptEvidence) {
+        val file = dashboard.file ?: return
+        val device = getString(R.string.utilities_device_usb)
+        val gate = dashboard.multiEcuGate
+        worker.submit({ dashboardPlan(file.name, file.bytes, device, evidence.value, gate, appLocaleTag()) }) { result ->
+            dashboard = dashboard.copy(plan = result.getOrNull())
+        }
+    }
+
+    /**
+     * TRANSMITS. Runs the plan the user confirmed over the adapter, through the Rust `dashboard_run`,
+     * and reads the tiles while it goes on. The run sends only the reads the file lists, each one
+     * read-only, and the adapter is switched to J2534 and back when the run ends. The run holds
+     * [worker] until it ends, so Stop and the reads go through [dashboardControls]. Same bench-only
+     * rule as the scan until a vehicle run is authorised.
+     */
+    private fun runDashboard(evidence: ScriptEvidence) {
+        val file = dashboard.file ?: return
+        val device = getString(R.string.utilities_device_usb)
+        val locale = appLocaleTag()
+        val gate = dashboard.multiEcuGate
+        runOnAdapter(
+            what = AdapterUse.DASHBOARD,
+            markRunning = {
+                dashboard = dashboard.copy(plan = null, notice = null, outcome = ScriptOutcome.Running)
+                mainHandler.post(pollDashboard)
+                true
+            },
+            notRun = { dashboard = dashboard.copy(outcome = ScriptOutcome.NotRun(usbReason(it))) },
+            work = { pipe -> dashboardRun.run(pipe, file.name, file.bytes, device, evidence.value, gate, locale) },
+        ) { result ->
+            dashboard = dashboard.copy(
+                outcome = result.fold(
+                    onSuccess = { ScriptOutcome.Done(it.lines) },
+                    onFailure = { ScriptOutcome.NotRun(usbReason(it)) },
+                ),
+            )
+            readDashboard()
+        }
+    }
+
+    /** Asks the running dashboard to stop. It stops before its next read, so no read is left half sent. */
+    private fun stopDashboard() {
+        dashboardControls.submit({ dashboardRun.stop() }) {}
+    }
+
+    /** Asks for a ten-second recording of the running dashboard. A refusal is shown as the notice. */
+    private fun recordDashboard() {
+        val locale = appLocaleTag()
+        dashboardControls.submit({ dashboardRun.record(locale) }) { result ->
+            result.onSuccess { refusal ->
+                if (refusal != null) dashboard = dashboard.copy(notice = refusal)
+            }
+        }
+    }
+
+    /** Reads the run's state, and writes any recording that ended, on [dashboardControls]. */
+    private fun readDashboard() {
+        val locale = appLocaleTag()
+        dashboardControls.submit({
+            val snapshot = dashboardRun.snapshot()
+            val saved = dashboardRun.takeRecordings().map { lines -> saveDashboardRecord(lines, locale) }
+            snapshot to saved
+        }) { result ->
+            result.onSuccess { (snapshot, saved) ->
+                dashboard = dashboard.copy(
+                    snapshot = snapshot,
+                    notice = if (saved.isEmpty()) dashboard.notice else saved.joinToString("\n"),
+                )
+            }
+        }
+    }
+
+    /** Writes one recording to a new file in the app's storage. Returns Rust's line for where it went or why not. */
+    private fun saveDashboardRecord(lines: List<String>, locale: String): String {
+        val record = newAppFile("dashboard-record", "csv")
+        return dashboardRecordLine(record.path, writeRecordFile(lines, record), locale)
     }
 
     /** Reads a DBC file and asks Rust for its summary. Nothing is decoded until the user uses it. */

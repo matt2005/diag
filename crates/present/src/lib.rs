@@ -31,7 +31,10 @@ pub use input::{
 pub use message::{
     AdapterLine, DbcProblem, FailureMessage, Locale, Message, VinOutcome, VinRequestKind,
 };
-pub use message::{EvalProblem, ExpressionProblem, ScriptProblem, format_number};
+pub use message::{
+    DashboardProblem, DashboardStop, EvalProblem, ExpressionProblem, ScriptProblem, TileState,
+    format_number,
+};
 pub use pids::{
     EcuCard, PidFailureView, PidReading, PidValueView, decode_pid, decoded_pid_numbers,
     describe_usb_scan, ecu_cards, scan_card_lines, supported_pid_numbers,

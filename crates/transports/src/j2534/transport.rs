@@ -74,7 +74,12 @@ pub struct J2534Transport<A: Api> {
     api: A,
     device: u32,
     capabilities: Capabilities,
-    connection: Option<Connection>,
+    /// The open channels. The first is the one `connect` opened, on a physical channel; each later one
+    /// is an ISO 15765 channel on that same physical channel (`connect_channel`). Every channel shares
+    /// the physical channel, so it is released once.
+    connections: Vec<Connection>,
+    /// The index of the channel `send` and `receive` use.
+    selected: usize,
     clock: Clock,
     /// Ask the adapter to echo our transmissions on the next connect.
     echo: bool,
@@ -99,7 +104,8 @@ impl<A: Api> J2534Transport<A> {
             api,
             device,
             capabilities: Capabilities::most_restrictive(),
-            connection: None,
+            connections: Vec::new(),
+            selected: 0,
             clock: Clock::default(),
             echo: false,
         })
@@ -130,7 +136,7 @@ impl<A: Api> J2534Transport<A> {
     /// The refusal [`Self::declare`] gives while a bus is connected, without the
     /// change, so the identity path can refuse before it reads anything.
     pub(crate) fn refuse_declare_while_connected(&self) -> Result<(), CoreError> {
-        if self.connection.is_some() {
+        if !self.connections.is_empty() {
             return Err(CoreError::Unsupported {
                 capability: "a capability change while a bus is connected",
             });
@@ -261,29 +267,9 @@ impl<A: Api> J2534Transport<A> {
                 )?;
                 // Local is the ID the adapter receives on, and remote is the ID it
                 // transmits to (SAE §7.3.7.5). The firmware maps them the same way.
-                let extended = addressing.extended.map(|e| (e.receive, e.transmit));
-                let flags = iso_tp_flags(&addressing);
-                let descriptor = Iso15765Descriptor {
-                    local_tx_flags: flags,
-                    remote_tx_flags: iso_tp_remote_flags(&addressing),
-                    local_address: address_bytes(addressing.receive_id, extended.map(|e| e.0)),
-                    remote_address: address_bytes(addressing.transmit_id, extended.map(|e| e.1)),
-                };
-                match self
-                    .api
-                    .logical_connect(physical, PROTOCOL_ISO15765_LOGICAL, 0, &descriptor)
-                {
-                    Ok(logical) => Ok(Connection {
-                        bus: *bus,
-                        physical,
-                        logical: Some(logical),
-                    }),
-                    Err(code) => {
-                        let error = self.fail(code);
-                        let _ = self.api.disconnect(physical);
-                        Err(error)
-                    }
-                }
+                self.logical_on(physical, bus).inspect_err(|_| {
+                    let _ = self.api.disconnect(physical);
+                })
             }
             Bus::J1850Vpw => {
                 let physical = self.open_physical_passing_all(
@@ -353,8 +339,42 @@ impl<A: Api> J2534Transport<A> {
         }
     }
 
+    /// The ISO 15765 channel for `bus` on `physical`. A failure leaves `physical` open, because a
+    /// caller that shares it with other channels must not release it here.
+    fn logical_on(&mut self, physical: u32, bus: &Bus) -> Result<Connection, CoreError> {
+        let Bus::IsoTp { addressing, .. } = *bus else {
+            return Err(CoreError::InvalidArgument {
+                what: "bus is not an ISO 15765 bus",
+            });
+        };
+        // Local is the ID the adapter receives on, and remote is the ID it
+        // transmits to (SAE §7.3.7.5). The firmware maps them the same way.
+        let extended = addressing.extended.map(|e| (e.receive, e.transmit));
+        let flags = iso_tp_flags(&addressing);
+        let descriptor = Iso15765Descriptor {
+            local_tx_flags: flags,
+            remote_tx_flags: iso_tp_remote_flags(&addressing),
+            local_address: address_bytes(addressing.receive_id, extended.map(|e| e.0)),
+            remote_address: address_bytes(addressing.transmit_id, extended.map(|e| e.1)),
+        };
+        match self
+            .api
+            .logical_connect(physical, PROTOCOL_ISO15765_LOGICAL, 0, &descriptor)
+        {
+            Ok(logical) => Ok(Connection {
+                bus: *bus,
+                physical,
+                logical: Some(logical),
+            }),
+            Err(code) => Err(self.fail(code)),
+        }
+    }
+
     fn connection(&self) -> Result<Connection, CoreError> {
-        self.connection.ok_or(CoreError::SessionClosed)
+        self.connections
+            .get(self.selected)
+            .copied()
+            .ok_or(CoreError::SessionClosed)
     }
 
     /// Maps a failed API call and, when the device has gone, forgets the channel.
@@ -362,7 +382,7 @@ impl<A: Api> J2534Transport<A> {
     fn fail(&mut self, code: Status) -> CoreError {
         let error = adapter_error(&mut self.api, code);
         if let CoreError::Transport { .. } = error {
-            self.connection = None;
+            self.connections.clear();
         }
         error
     }
@@ -385,7 +405,7 @@ impl<A: Api> Transport for J2534Transport<A> {
     }
 
     fn connect(&mut self, bus: &Bus) -> Result<(), CoreError> {
-        if self.connection.is_some() {
+        if !self.connections.is_empty() {
             return Err(CoreError::Unsupported {
                 capability: "a second channel on one transport",
             });
@@ -411,7 +431,39 @@ impl<A: Api> Transport for J2534Transport<A> {
             let _ = self.api.disconnect(connection.physical);
             return Err(error);
         }
-        self.connection = Some(connection);
+        self.connections.push(connection);
+        Ok(())
+    }
+
+    fn connect_channel(&mut self, bus: &Bus) -> Result<usize, CoreError> {
+        let first = *self.connections.first().ok_or(CoreError::SessionClosed)?;
+        // A later channel rides the physical channel `connect` opened, so its bus must be that bus:
+        // the same ISO 15765 bit rate and identifier width, or the physical channel cannot carry it.
+        let same_physical_bus = matches!(bus, Bus::IsoTp { .. })
+            && bus.bitrate_bps() == first.bus.bitrate_bps()
+            && matches!(
+                (bus, &first.bus),
+                (Bus::IsoTp { addressing: a, .. }, Bus::IsoTp { addressing: b, .. })
+                    if a.id_width == b.id_width
+            );
+        if !same_physical_bus {
+            return Err(CoreError::Unsupported {
+                capability: "a second channel on another physical bus",
+            });
+        }
+        self.capabilities.check(bus)?;
+        let connection = self.logical_on(first.physical, bus)?;
+        self.connections.push(connection);
+        Ok(self.connections.len() - 1)
+    }
+
+    fn select_channel(&mut self, index: usize) -> Result<(), CoreError> {
+        if index >= self.connections.len() {
+            return Err(CoreError::InvalidArgument {
+                what: "no open channel at that index",
+            });
+        }
+        self.selected = index;
         Ok(())
     }
 
@@ -419,11 +471,15 @@ impl<A: Api> Transport for J2534Transport<A> {
         // Teardown continues past errors so the adapter is always released. This
         // runs from `Drop`, where there is nowhere to report them. Disconnecting
         // the physical channel also resets its filters (§7.3.6).
-        if let Some(connection) = self.connection.take() {
+        let connections = std::mem::take(&mut self.connections);
+        self.selected = 0;
+        for connection in &connections {
             if let Some(logical) = connection.logical {
                 let _ = self.api.logical_disconnect(logical);
             }
-            let _ = self.api.disconnect(connection.physical);
+        }
+        if let Some(first) = connections.first() {
+            let _ = self.api.disconnect(first.physical);
         }
     }
 
@@ -1553,6 +1609,128 @@ mod tests {
         transport.disconnect();
         let tail = &transport.api.calls[transport.api.calls.len() - 2..];
         assert_eq!(tail, [Call::LogicalDisconnect(2), Call::Disconnect(1)]);
+    }
+
+    /// SIMULATED: fake API. A second ISO 15765 channel rides the physical channel the first one opened,
+    /// and a send goes out on the channel `select_channel` chose.
+    #[test]
+    fn a_second_iso_tp_channel_shares_the_physical_channel_and_takes_its_own_sends() {
+        let mut transport = open(FakeApi::default());
+        transport
+            .connect(&iso_tp_11(0x7E8, 0x7E0))
+            .expect("connect");
+
+        assert_eq!(transport.connect_channel(&iso_tp_11(0x7E9, 0x7E1)), Ok(1));
+        let physicals: Vec<u32> = transport
+            .api
+            .calls
+            .iter()
+            .filter_map(|call| match call {
+                Call::LogicalConnect { physical, .. } => Some(*physical),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(physicals, vec![1, 1]);
+
+        transport.select_channel(1).expect("select the second");
+        transport.send(&[0x3E, 0x00]).expect("send");
+        assert!(matches!(
+            transport.api.calls.last(),
+            Some(Call::Queue { channel: 3, .. })
+        ));
+    }
+
+    /// SIMULATED: fake API. Disconnect releases each logical channel, then the physical channel once.
+    #[test]
+    fn disconnect_releases_every_logical_channel_then_the_shared_physical_once() {
+        let mut transport = open(FakeApi::default());
+        transport
+            .connect(&iso_tp_11(0x7E8, 0x7E0))
+            .expect("connect");
+        transport
+            .connect_channel(&iso_tp_11(0x7E9, 0x7E1))
+            .expect("second channel");
+
+        transport.disconnect();
+        let tail = &transport.api.calls[transport.api.calls.len() - 3..];
+        assert_eq!(
+            tail,
+            [
+                Call::LogicalDisconnect(2),
+                Call::LogicalDisconnect(3),
+                Call::Disconnect(1),
+            ]
+        );
+        assert_eq!(
+            transport
+                .api
+                .calls
+                .iter()
+                .filter(|call| matches!(call, Call::Disconnect(_)))
+                .count(),
+            1
+        );
+    }
+
+    /// SIMULATED: a second channel must share the first one's bus. Another bit rate is refused
+    /// before any API call.
+    #[test]
+    fn a_second_channel_on_another_bit_rate_is_refused_before_any_api_call() {
+        let mut transport = open(FakeApi::default());
+        transport
+            .connect(&iso_tp_11(0x7E8, 0x7E0))
+            .expect("connect");
+        let calls = transport.api.calls.len();
+        let other = Bus::IsoTp {
+            bitrate_bps: 250_000,
+            addressing: IsoTpAddressing {
+                id_width: CanIdWidth::Bits11,
+                receive_id: 0x7E9,
+                transmit_id: 0x7E1,
+                extended: None,
+            },
+        };
+
+        assert_eq!(
+            transport.connect_channel(&other),
+            Err(CoreError::Unsupported {
+                capability: "a second channel on another physical bus",
+            })
+        );
+        assert_eq!(transport.api.calls.len(), calls);
+    }
+
+    /// SIMULATED: a second channel is refused before there is a first one, and a channel index that is
+    /// not open is refused.
+    #[test]
+    fn a_second_channel_needs_a_first_and_only_open_channels_can_be_selected() {
+        let mut transport = open(FakeApi::default());
+        assert_eq!(
+            transport.connect_channel(&iso_tp_11(0x7E9, 0x7E1)),
+            Err(CoreError::SessionClosed)
+        );
+
+        transport
+            .connect(&iso_tp_11(0x7E8, 0x7E0))
+            .expect("connect");
+        assert!(transport.select_channel(0).is_ok());
+        assert!(transport.select_channel(1).is_err());
+    }
+
+    /// SIMULATED: a refused second channel leaves the first one open and usable, and the physical
+    /// channel is not released by the refusal.
+    #[test]
+    fn a_refused_second_channel_leaves_the_first_open() {
+        let mut transport = open(FakeApi::default());
+        transport
+            .connect(&iso_tp_11(0x7E8, 0x7E0))
+            .expect("connect");
+        transport.api.fail_logical_connect = Some(ERR_INVALID_CHANNEL_DESCRIPTOR);
+        transport.api.description = "bad descriptor".to_string();
+
+        assert!(transport.connect_channel(&iso_tp_11(0x7E9, 0x7E1)).is_err());
+        assert!(!transport.api.calls.contains(&Call::Disconnect(1)));
+        assert!(transport.send(&[0x3E]).is_ok());
     }
 
     /// SIMULATED: in-memory fake API. The public `open` takes no capability set and

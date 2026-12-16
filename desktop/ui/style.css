@@ -31,6 +31,15 @@ pre { padding: 8px; border: 1px solid #8884; white-space: pre-wrap; min-height: 
 #status.usage, #status.unsupported, #status.operation { color: #b91c1c; }
 dialog { max-width: 640px; }
 
+/* The dashboard's tiles. A tile's border says its state: a dashed one has no fresh value, and an
+   amber one is outside its range, past its warning limit, or was not decoded. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.tile { border: 1px solid #8884; border-radius: 8px; padding: 10px 12px; }
+.tile-line { margin: 0; font-size: 1.1em; font-weight: 600; }
+.tile-evidence { margin: 6px 0 0; font-size: 0.85em; opacity: 0.8; }
+.tile[data-state="stale"], .tile[data-state="timeout"], .tile[data-state="no_reply"], .tile[data-state="waiting"] { border-style: dashed; }
+.tile[data-state="out_of_range"], .tile[data-state="warning"], .tile[data-state="negative"], .tile[data-state="bad_reply"] { border-color: #b45309; }
+
 /* A window narrower than the three columns stacks the output under the screen. */
 @media (max-width: 900px) {
   .app { grid-template-columns: 150px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }

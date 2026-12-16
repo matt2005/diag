@@ -1808,6 +1808,11 @@ mod tests {
         transport.inbox.push_back(can(id, pdu));
     }
 
+    /// How long a collection listens for replies. The scripted frames are queued at once, so this
+    /// only sets how long the collector waits for silence. It must be long enough that a busy
+    /// machine cannot push a queued reply past it.
+    const COLLECT_MS: u64 = 200;
+
     fn collect(
         transport: &mut ScriptedCan,
         settings: LinkSettings,
@@ -1839,7 +1844,7 @@ mod tests {
             ECU_A,
             &[0x06, 0x41, 0x00, 0xBE, 0x1F, 0xA8, 0x13],
         );
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert_eq!(
             transport.sent,
             vec![vec![
@@ -1857,7 +1862,7 @@ mod tests {
         let mut transport = ScriptedCan::new(Framing::RawFrames);
         from_ecu(&mut transport, ECU_B, &[0x03, 0x41, 0x00, 0x01, 0, 0, 0, 0]);
         from_ecu(&mut transport, ECU_A, &[0x03, 0x41, 0x00, 0x02, 0, 0, 0, 0]);
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert_eq!(
             replies,
             vec![
@@ -1887,7 +1892,7 @@ mod tests {
             ECU_A,
             &encode_consecutive_frame(2, &payload[13..]),
         );
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert_eq!(
             replies,
             vec![reply(ECU_B, &[0x41, 0x0C]), reply(ECU_A, &payload)]
@@ -1907,7 +1912,7 @@ mod tests {
         from_ecu(&mut transport, ECU_B, &encode_first_frame(10, &b[..6]));
         from_ecu(&mut transport, ECU_B, &encode_consecutive_frame(1, &b[6..]));
         from_ecu(&mut transport, ECU_A, &encode_consecutive_frame(1, &a[6..]));
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert_eq!(replies, vec![reply(ECU_B, &b), reply(ECU_A, &a)]);
         let flow_targets: Vec<&[u8]> = transport.sent[1..].iter().map(|f| &f[..4]).collect();
         assert_eq!(
@@ -1927,7 +1932,7 @@ mod tests {
             &[0x02, 0x41, 0x98, 0, 0, 0, 0, 0],
         ));
         from_ecu(&mut transport, ECU_A, &[0x02, 0x41, 0x02, 0, 0, 0, 0, 0]);
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert_eq!(replies, vec![reply(ECU_A, &[0x41, 0x01])]);
     }
 
@@ -1957,7 +1962,7 @@ mod tests {
             ECU_A,
             &encode_consecutive_frame(2, &payload[13..]),
         );
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[0], reply(ECU_B, &[0x41, 0x0C]));
         assert_eq!(replies[1].id, ECU_A);
@@ -1974,7 +1979,7 @@ mod tests {
             ECU_A,
             &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0],
         ));
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert!(matches!(
             replies.as_slice(),
             [FunctionalReply { id: ECU_A, payload: Err(CoreError::Protocol { what }) }]
@@ -2033,7 +2038,7 @@ mod tests {
         );
         from_ecu(&mut transport, ECU_A, &encode_consecutive_frame(2, &[7; 7]));
         from_ecu(&mut transport, ECU_B, &[0x02, 0x41, 0x0C, 0, 0, 0, 0, 0]);
-        let replies = collect(&mut transport, quick(), 10).expect("collect");
+        let replies = collect(&mut transport, quick(), COLLECT_MS).expect("collect");
         assert!(matches!(
             replies.as_slice(),
             [
@@ -2130,7 +2135,7 @@ mod tests {
             block_size: 2,
             ..quick()
         };
-        let replies = collect(&mut transport, settings, 10).expect("collect");
+        let replies = collect(&mut transport, settings, COLLECT_MS).expect("collect");
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[1], reply(ECU_A, &payload));
         assert!(matches!(

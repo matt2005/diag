@@ -14,7 +14,9 @@ publish.workspace = true
 [dependencies]
 opencardev-commands = { path = "../commands" }
 opencardev-core = { path = "../core" }
+opencardev-dashboard = { path = "../dashboard" }
 opencardev-present = { path = "../present" }
+opencardev-script = { path = "../script" }
 opencardev-services = { path = "../services" }
 serde = { version = "1", features = ["derive"] }
 

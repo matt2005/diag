@@ -24,6 +24,7 @@ opencardev-transports = { path = "../transports", default-features = false, feat
 opencardev-monitor = { path = "../monitor" }
 opencardev-dbc = { path = "../dbc" }
 opencardev-script = { path = "../script" }
+opencardev-dashboard = { path = "../dashboard" }
 uniffi = "0.32.0"
 
 [dev-dependencies]

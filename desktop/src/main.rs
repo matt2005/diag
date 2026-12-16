@@ -5,9 +5,9 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use opencardev_gui::{
-    Backend, DebugLogInput, FileTextInput, FindEcusInput, GuiError, Lines, Listing, MonitorInput,
-    PlanView, ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult,
-    ScanInput, ScriptInput, TerminalCheck, TerminalInput, TransportSpec,
+    Backend, DashboardInput, DashboardView, DebugLogInput, FileTextInput, FindEcusInput, GuiError,
+    Lines, Listing, MonitorInput, PlanView, ReadCurrentDataInput, ReadDidInput, ReadDtcsInput,
+    ReadVinInput, RunResult, ScanInput, ScriptInput, TerminalCheck, TerminalInput, TransportSpec,
 };
 use tauri::State;
 
@@ -122,6 +122,27 @@ async fn dbc_status(backend: State<'_, Backend>) -> Result<Lines, GuiError> {
     Ok(backend.dbc_status())
 }
 
+/// Checks a dashboard file and describes its run. Opens nothing; the run goes only through `run_plan`.
+#[tauri::command(rename_all = "snake_case")]
+async fn plan_dashboard(
+    backend: State<'_, Backend>,
+    input: DashboardInput,
+) -> Result<PlanView, GuiError> {
+    backend.plan_dashboard(&input)
+}
+
+/// The state of the dashboard run, which the window polls while the run goes on.
+#[tauri::command(rename_all = "snake_case")]
+fn dashboard_status(backend: State<'_, Backend>) -> DashboardView {
+    backend.dashboard_status()
+}
+
+/// Asks the running dashboard to record the next 10 seconds.
+#[tauri::command(rename_all = "snake_case")]
+fn dashboard_record(backend: State<'_, Backend>) -> Result<(), GuiError> {
+    backend.dashboard_record()
+}
+
 /// Plans a script run. It runs only through `run_plan`, after the user confirms the plan.
 #[tauri::command(rename_all = "snake_case")]
 async fn plan_script(
@@ -205,6 +226,9 @@ fn main() {
             stop_dbc,
             dbc_status,
             plan_script,
+            plan_dashboard,
+            dashboard_status,
+            dashboard_record,
             terminal_refusal,
             plan_terminal,
             run_plan,

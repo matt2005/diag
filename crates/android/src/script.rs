@@ -36,14 +36,14 @@ pub struct ScriptResult {
 }
 
 impl ScriptResult {
-    fn refusal(line: String) -> Self {
+    pub(crate) fn refusal(line: String) -> Self {
         Self {
             refused: true,
             lines: vec![line],
         }
     }
 
-    fn accepted(lines: Vec<String>) -> Self {
+    pub(crate) fn accepted(lines: Vec<String>) -> Self {
         Self {
             refused: false,
             lines,
@@ -130,10 +130,7 @@ pub fn script_run(
         |admitted| {
             let mut session = Session::open(admitted.transport, bus)?;
             let transport = session.transport_mut()?;
-            let mut exchange = OneEcu {
-                link: AdapterIsoTpLink::new(transport, &bus)?,
-                addressing: address,
-            };
+            let mut exchange = Channels::new(transport, vec![(address, bus)])?;
             let trace = opencardev_script::run(&script, &mut exchange);
             Ok(report(&script, &device, evidence, &hash, &trace, locale))
         },
@@ -166,25 +163,51 @@ fn one_ecu(script: &Script, locale: Locale) -> Result<Addressing, String> {
     }
 }
 
-/// The exchange over the one adapter-framed link the session opened. Every request is on that ECU's
-/// identifiers, which [`one_ecu`] checked before the session opened.
-struct OneEcu<'t, T: Transport> {
-    link: AdapterIsoTpLink<'t, T>,
-    addressing: Addressing,
+/// The exchange over the channels one session opened. Channel `i` is the one ECU `i` was given when
+/// the session opened, so a request goes out on the channel of the ECU it addresses, and the ECU keeps
+/// its own receive identifier. A request on an ECU the session did not open is refused before anything
+/// is sent.
+pub(crate) struct Channels<'t, T: Transport> {
+    transport: &'t mut T,
+    channels: Vec<(Addressing, Bus)>,
 }
 
-impl<T: Transport> Exchange for OneEcu<'_, T> {
+impl<'t, T: Transport> Channels<'t, T> {
+    /// Checks each channel's bus is adapter-framed, so a transport that does not frame it is refused
+    /// before the first request rather than on it.
+    pub(crate) fn new(
+        transport: &'t mut T,
+        channels: Vec<(Addressing, Bus)>,
+    ) -> Result<Self, CoreError> {
+        for (_, bus) in &channels {
+            AdapterIsoTpLink::new(&mut *transport, bus)?;
+        }
+        Ok(Self {
+            transport,
+            channels,
+        })
+    }
+}
+
+impl<T: Transport> Exchange for Channels<'_, T> {
     fn exchange(
         &mut self,
         addressing: Addressing,
         request: &[u8],
         timing: ExchangeTiming,
     ) -> Result<Vec<u8>, CoreError> {
-        if addressing != self.addressing {
+        let Some(index) = self
+            .channels
+            .iter()
+            .position(|(channel, _)| *channel == addressing)
+        else {
             return Err(CoreError::InvalidArgument {
                 what: "script addresses an ECU the session did not open",
             });
-        }
-        send_request(&mut self.link, request, timing)
+        };
+        let (_, bus) = self.channels[index];
+        self.transport.select_channel(index)?;
+        let mut link = AdapterIsoTpLink::new(&mut *self.transport, &bus)?;
+        send_request(&mut link, request, timing)
     }
 }

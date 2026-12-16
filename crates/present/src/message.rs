@@ -296,6 +296,90 @@ pub enum EvalProblem {
     },
 }
 
+/// Why a live dashboard file is refused. Each reason is a rule of `opendiag-dashboard/1`. Names in
+/// it are the file's own words and are shown as they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DashboardProblem {
+    /// The YAML is not valid, or a key or value is not allowed. `detail` is the parser's words.
+    Yaml { detail: String },
+    /// `schema` names another format or version.
+    UnknownSchema { found: String },
+    /// A required text key is empty.
+    Missing { what: String },
+    /// A number is outside its range, from `min` to `cap`.
+    OutOfRange {
+        what: String,
+        value: i64,
+        min: i64,
+        cap: i64,
+    },
+    /// A name is not a plain name (letters, digits and underscores, starting with a letter or `_`).
+    BadName { name: String },
+    /// A tile name is used more than once.
+    DuplicateName { name: String },
+    /// `transport` names a transport this version does not run (version 1 runs over J2534 only).
+    BadTransport { text: String },
+    /// No tiles are listed.
+    NoTiles,
+    /// A tile names both a PID and a DID, so it is not clear which read it is.
+    SourceAmbiguous { name: String },
+    /// A tile names neither a PID nor a DID, or a DID without its ECU and reply identifiers.
+    SourceIncomplete { name: String },
+    /// A CAN identifier is above 0x7FF. Only 11-bit identifiers are supported.
+    BadIdentifier { id: u32 },
+    /// A tile's request and reply identifiers are the same.
+    SameIdentifiers { id: u32 },
+    /// The request service is not one a dashboard may send (mode 01 or 0x22).
+    ServiceNotAllowed { service: u8 },
+    /// The request service changes the ECU or its state. Refused before anything is sent.
+    WriteClassService { service: u8 },
+    /// `status` is neither `unverified` nor `confirmed`.
+    BadStatus { status: String },
+    /// A tile has no `evidence` text.
+    MissingEvidence { name: String },
+    /// A tile's range has its minimum above its maximum.
+    BadRange { name: String },
+    /// One cycle would send more requests than `max_requests_per_cycle` allows.
+    TooManyRequests { requests: usize, cap: usize },
+    /// A tile's equation names something a dashboard does not have: a variable.
+    UndeclaredVariable { name: String },
+    /// An equation is not valid. `text` is the equation as it is written.
+    Expression {
+        text: String,
+        problem: ExpressionProblem,
+    },
+}
+
+/// The state of one tile after a reply, as the screen words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileState {
+    /// The reply decoded to a value inside the tile's range.
+    Value,
+    /// The value is outside the tile's range. It is shown, not clipped.
+    OutOfRange,
+    /// The value is past the tile's `warn_above` or below its `warn_below`.
+    Warning,
+    /// The ECU answered with a negative response.
+    Negative,
+    /// The ECU did not answer in time.
+    Timeout,
+    /// A timeout after an earlier value: the last value is shown, marked stale.
+    Stale,
+    /// No reply has been received for this tile yet.
+    NoReply,
+    /// A positive reply arrived, but the equation could not read it (for example, it is shorter
+    /// than the equation's byte index).
+    BadReply,
+}
+
+/// Why a dashboard run stopped. The link error, when there is one, is a `CoreError` the frontend
+/// words with `describe` on its own line, so this enum carries no text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DashboardStop {
+    User,
+    LinkFailed,
+}
+
 /// One message and its parameters. Borrowed text is the adapter's or the core's own words,
 /// which are never translated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -427,6 +511,85 @@ pub enum Message<'a> {
         format: &'a str,
         line: usize,
     },
+    // Live dashboards: a YAML file of tiles, each read on a timer over J2534.
+    /// The dashboard file is refused. `line` is 0 when the parser has no line for the problem.
+    DashboardRefused {
+        source: &'a str,
+        line: usize,
+        problem: &'a DashboardProblem,
+    },
+    /// One tile as the screen shows it: its name, its value and unit (empty when there is none),
+    /// and its state.
+    DashboardTile {
+        name: &'a str,
+        value: &'a str,
+        unit: &'a str,
+        state: TileState,
+    },
+    /// How many tiles read unverified identifiers. Their values are marked in the record.
+    DashboardPlanUnverified {
+        count: usize,
+    },
+    /// The file addresses `count` ECUs while the multi-ECU gate is off.
+    DashboardMultiEcuGated {
+        count: usize,
+    },
+    /// The cycle: its time, the requests in one cycle, and the most requests a second.
+    DashboardCycle {
+        cycle_ms: u64,
+        requests: usize,
+        per_second: u64,
+    },
+    /// A cycle took longer than its time, so the next one started at once.
+    DashboardCycleOverrun {
+        cycle: u64,
+        took_ms: u64,
+        cycle_ms: u64,
+    },
+    /// The run stopped.
+    DashboardStopped {
+        stop: DashboardStop,
+    },
+    /// The 10-second record started. The run keeps going.
+    DashboardRecordStarted {
+        seconds: u64,
+    },
+    /// The 10-second record ended with `values` tile values.
+    DashboardRecordEnded {
+        values: usize,
+    },
+    /// The heading of a dashboard run's result.
+    DashboardTitle {
+        source: &'a str,
+    },
+    /// A tile that has not had a reply yet.
+    DashboardWaiting {
+        name: &'a str,
+    },
+    /// A tile's evidence: unverified tiles say so first.
+    DashboardEvidence {
+        unverified: bool,
+        evidence: &'a str,
+    },
+    /// The run's counts at its end.
+    DashboardSummary {
+        cycles: u64,
+        requests: u64,
+        overruns: u64,
+    },
+    /// A recording was written to `path`.
+    DashboardRecordSaved {
+        path: &'a str,
+    },
+    /// A recording could not be written to `path`; `reason` is the operating system's words.
+    DashboardRecordFailed {
+        path: &'a str,
+        reason: &'a str,
+    },
+    /// Record was pressed with no record folder chosen.
+    DashboardRecordNeedsFolder,
+    /// Record was pressed when no dashboard run is going on.
+    DashboardNotRunning,
     // Diagnostic scripts: a reviewed, bounded flow of requests. A run is read-only.
     /// The script file is refused. `line` is 0 when the parser has no line for the problem.
     ScriptRefused {
@@ -453,6 +616,10 @@ pub enum Message<'a> {
     },
     ScriptOneEcuOnly {
         count: usize,
+    },
+    DashboardChannelLimit {
+        count: usize,
+        limit: usize,
     },
     DbcNotLoaded,
     DbcLoaded {
@@ -599,6 +766,23 @@ impl Message<'_> {
             Self::DbcSignal { .. } => "dbc.signal",
             Self::DbcFileError { .. } => "dbc.file",
             Self::LogLineRefused { .. } => "log.refused",
+            Self::DashboardRefused { .. } => "dashboard.refused",
+            Self::DashboardCycleOverrun { .. } => "dashboard.overrun",
+            Self::DashboardStopped { .. } => "dashboard.stopped",
+            Self::DashboardRecordStarted { .. } => "dashboard.record_started",
+            Self::DashboardRecordEnded { .. } => "dashboard.record_ended",
+            Self::DashboardTitle { .. } => "dashboard.title",
+            Self::DashboardWaiting { .. } => "dashboard.waiting",
+            Self::DashboardEvidence { .. } => "dashboard.evidence",
+            Self::DashboardSummary { .. } => "dashboard.summary",
+            Self::DashboardRecordSaved { .. } => "dashboard.record_saved",
+            Self::DashboardRecordFailed { .. } => "dashboard.record_failed",
+            Self::DashboardRecordNeedsFolder => "dashboard.record_needs_folder",
+            Self::DashboardNotRunning => "dashboard.not_running",
+            Self::DashboardTile { .. } => "dashboard.tile",
+            Self::DashboardPlanUnverified { .. } => "dashboard.plan_unverified",
+            Self::DashboardMultiEcuGated { .. } => "dashboard.multi_ecu_gated",
+            Self::DashboardCycle { .. } => "dashboard.cycle",
             Self::ScriptRefused { .. } => "script.refused",
             Self::ScriptFileError { .. } => "script.file",
             Self::ScriptRecordError { .. } => "script.record_error",
@@ -606,6 +790,7 @@ impl Message<'_> {
             Self::DbcInUse { .. } => "dbc.in_use",
             Self::ScriptEvidence { .. } => "script.evidence",
             Self::ScriptOneEcuOnly { .. } => "script.one_ecu",
+            Self::DashboardChannelLimit { .. } => "dashboard.channel_limit",
             Self::DbcNotLoaded => "dbc.not_loaded",
             Self::DbcLoaded { .. } => "dbc.loaded",
             Self::ScriptHeader { .. } => "script.header",
@@ -731,8 +916,54 @@ impl Message<'_> {
             }
             Self::ScriptRecordSaved { path } => format!("{id} path={path:?}"),
             Self::DbcInUse { source } => format!("{id} source={source:?}"),
+            Self::DashboardRefused {
+                source,
+                line,
+                problem,
+            } => format!("{id} source={source:?} line={line} problem={problem:?}"),
+            Self::DashboardTile {
+                name,
+                value,
+                unit,
+                state,
+            } => format!("{id} name={name:?} value={value:?} unit={unit:?} state={state:?}"),
+            Self::DashboardCycleOverrun {
+                cycle,
+                took_ms,
+                cycle_ms,
+            } => format!("{id} cycle={cycle} took_ms={took_ms} cycle_ms={cycle_ms}"),
+            Self::DashboardStopped { stop } => format!("{id} stop={stop:?}"),
+            Self::DashboardRecordStarted { seconds } => format!("{id} seconds={seconds}"),
+            Self::DashboardRecordEnded { values } => format!("{id} values={values}"),
+            Self::DashboardTitle { source } => format!("{id} source={source}"),
+            Self::DashboardWaiting { name } => format!("{id} name={name}"),
+            Self::DashboardEvidence {
+                unverified,
+                evidence,
+            } => format!("{id} unverified={unverified} evidence={evidence}"),
+            Self::DashboardSummary {
+                cycles,
+                requests,
+                overruns,
+            } => format!("{id} cycles={cycles} requests={requests} overruns={overruns}"),
+            Self::DashboardRecordSaved { path } => format!("{id} path={path}"),
+            Self::DashboardRecordFailed { path, reason } => {
+                format!("{id} path={path} reason={reason}")
+            }
+            Self::DashboardRecordNeedsFolder | Self::DashboardNotRunning => id.clone(),
+            Self::DashboardPlanUnverified { count } | Self::DashboardMultiEcuGated { count } => {
+                format!("{id} count={count}")
+            }
+            Self::DashboardCycle {
+                cycle_ms,
+                requests,
+                per_second,
+            } => format!("{id} cycle_ms={cycle_ms} requests={requests} per_second={per_second}"),
             Self::ScriptEvidence { value } => format!("{id} value={value:?}"),
             Self::ScriptOneEcuOnly { count } => format!("{id} count={count}"),
+            Self::DashboardChannelLimit { count, limit } => {
+                format!("{id} count={count} limit={limit}")
+            }
             Self::DbcNotLoaded => id.to_owned(),
             Self::DbcLoaded {
                 source,
@@ -1083,12 +1314,134 @@ its own traffic on the bus."
                 format!("Monitor decodes frames with {}", style.param(source))
             }
             Self::DbcNotLoaded => "No DBC file is loaded for Monitor.".to_owned(),
+            Self::DashboardRefused {
+                source,
+                line,
+                problem,
+            } => {
+                let problem = dashboard_problem_en(problem, style);
+                if line == 0 {
+                    format!(
+                        "dashboard file {} is refused: {problem}",
+                        style.param(source)
+                    )
+                } else {
+                    format!(
+                        "dashboard file {} is refused at line {}: {problem}",
+                        style.param(source),
+                        style.param(line)
+                    )
+                }
+            }
+            Self::DashboardTile { name, value, unit, state } => {
+                // A unit belongs to a value: a tile with no value shows no unit.
+                let reading = if value.is_empty() {
+                    String::new()
+                } else {
+                    [value, unit]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                match (state, reading.is_empty()) {
+                    (TileState::Value, true) => style.param(name).to_string(),
+                    (TileState::Value, false) => {
+                        format!("{}: {}", style.param(name), style.param(&reading))
+                    }
+                    (_, true) => format!("{}: {}", style.param(name), tile_state_en(state)),
+                    (_, false) => format!(
+                        "{}: {} ({})",
+                        style.param(name),
+                        style.param(&reading),
+                        tile_state_en(state)
+                    ),
+                }
+            }
+            Self::DashboardCycleOverrun {
+                cycle,
+                took_ms,
+                cycle_ms,
+            } => format!(
+                "cycle {} took {} ms, longer than its {} ms; the next cycle starts at once",
+                style.param(cycle),
+                style.param(took_ms),
+                style.param(cycle_ms)
+            ),
+            Self::DashboardStopped { stop } => match stop {
+                DashboardStop::User => "stopped by the user".to_owned(),
+                DashboardStop::LinkFailed => "stopped because the link failed".to_owned(),
+            },
+            Self::DashboardRecordStarted { seconds } => format!(
+                "recording the tile values for {} s",
+                style.param(seconds)
+            ),
+            Self::DashboardRecordEnded { values } => {
+                format!("recording ended with {} value(s)", style.param(values))
+            }
+            Self::DashboardTitle { source } => format!("Dashboard: {}", style.param(source)),
+            Self::DashboardWaiting { name } => {
+                format!("{}: waiting for the first reply", style.param(name))
+            }
+            Self::DashboardEvidence {
+                unverified,
+                evidence,
+            } => {
+                if unverified {
+                    format!("unverified: {}", style.param(evidence))
+                } else {
+                    format!("evidence: {}", style.param(evidence))
+                }
+            }
+            Self::DashboardSummary {
+                cycles,
+                requests,
+                overruns,
+            } => format!(
+                "{} cycle(s), {} request(s), {} overrun(s)",
+                style.param(cycles),
+                style.param(requests),
+                style.param(overruns)
+            ),
+            Self::DashboardRecordSaved { path } => {
+                format!("recording saved to {}", style.param(path))
+            }
+            Self::DashboardRecordFailed { path, reason } => format!(
+                "the recording could not be written to {}: {}",
+                style.param(path),
+                style.param(reason)
+            ),
+            Self::DashboardRecordNeedsFolder => {
+                "choose a record folder before recording".to_owned()
+            }
+            Self::DashboardNotRunning => "no dashboard is running".to_owned(),
+            Self::DashboardPlanUnverified { count } => format!(
+                "{} tile(s) read unverified identifiers; their values are marked in the record",
+                style.param(count)
+            ),
+            Self::DashboardMultiEcuGated { count } => format!(
+                "this file addresses {} ECU(s). The multi-ECU gate is off, so the file is refused",
+                style.param(count)
+            ),
+            Self::DashboardCycle {
+                cycle_ms,
+                requests,
+                per_second,
+            } => format!(
+                "cycle {} ms, {} request(s) per cycle, at most {} per second",
+                style.param(cycle_ms),
+                style.param(requests),
+                style.param(per_second)
+            ),
             Self::ScriptEvidence { value } => format!(
                 "takes bench or vehicle, not {}",
                 style.param(format!("`{value}`"))
             ),
             Self::ScriptOneEcuOnly { count } => format!(
                 "this script addresses {count} ECU(s). The phone runs a script on one ECU only."
+            ),
+            Self::DashboardChannelLimit { count, limit } => format!(
+                "this dashboard reads {count} ECUs. The phone opens at most {limit} channels at once."
             ),
             Self::DbcLoaded {
                 source,
@@ -1292,6 +1645,121 @@ pub fn format_number(value: f64) -> String {
     }
     let fixed = format!("{value:.6}");
     fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn dashboard_problem_en(problem: &DashboardProblem, style: Style) -> String {
+    match problem {
+        DashboardProblem::Yaml { detail } => format!(
+            "the file is not valid, or has a key or value the format does not allow: {}",
+            style.param(detail)
+        ),
+        DashboardProblem::UnknownSchema { found } => {
+            format!("schema {} is not opendiag-dashboard/1", style.param(found))
+        }
+        DashboardProblem::Missing { what } => format!("{} is empty", style.param(what)),
+        DashboardProblem::OutOfRange {
+            what,
+            value,
+            min,
+            cap,
+        } => format!(
+            "{} is {}; it must be from {} to {}",
+            style.param(what),
+            style.param(value),
+            style.param(min),
+            style.param(cap)
+        ),
+        DashboardProblem::BadName { name } => format!(
+            "{} is not a tile name (letters, digits, hyphens and underscores, starting with a letter)",
+            style.param(name)
+        ),
+        DashboardProblem::DuplicateName { name } => {
+            format!("the name {} is used more than once", style.param(name))
+        }
+        DashboardProblem::BadTransport { text } => format!(
+            "transport {} is not supported; this version runs over j2534 only",
+            style.param(text)
+        ),
+        DashboardProblem::NoTiles => "the file has no tiles".to_owned(),
+        DashboardProblem::SourceAmbiguous { name } => {
+            format!("tile {} names both a PID and a DID", style.param(name))
+        }
+        DashboardProblem::SourceIncomplete { name } => format!(
+            "tile {} needs a PID, or a DID with its ecu and reply identifiers",
+            style.param(name)
+        ),
+        DashboardProblem::BadIdentifier { id } => format!(
+            "identifier {} is above 0x7FF; only 11-bit identifiers are supported",
+            style.param(format!("0x{id:03X}"))
+        ),
+        DashboardProblem::SameIdentifiers { id } => format!(
+            "the request and reply identifiers are both {}",
+            style.param(format!("0x{id:03X}"))
+        ),
+        DashboardProblem::ServiceNotAllowed { service } => format!(
+            "service {} is not a dashboard read; a tile uses mode 01 or ReadDataByIdentifier (0x22)",
+            style.param(format!("0x{service:02X}"))
+        ),
+        DashboardProblem::WriteClassService { service } => format!(
+            "service {} changes the ECU or its state, so it is refused and never sent",
+            style.param(format!("0x{service:02X}"))
+        ),
+        DashboardProblem::BadStatus { status } => format!(
+            "status {} is neither unverified nor confirmed",
+            style.param(status)
+        ),
+        DashboardProblem::MissingEvidence { name } => {
+            format!("tile {} has no evidence text", style.param(name))
+        }
+        DashboardProblem::BadRange { name } => format!(
+            "tile {} has a range whose minimum is above its maximum",
+            style.param(name)
+        ),
+        DashboardProblem::TooManyRequests { requests, cap } => format!(
+            "one cycle would send {} requests; the file allows {}",
+            style.param(requests),
+            style.param(cap)
+        ),
+        DashboardProblem::UndeclaredVariable { name } => format!(
+            "{} is not a value a dashboard equation can use; equations take numbers and b[n]",
+            style.param(name)
+        ),
+        DashboardProblem::Expression { text, problem } => format!(
+            "expression {}: {}",
+            style.param(text),
+            expression_problem_en(problem, style)
+        ),
+    }
+}
+
+/// The words the screen uses for a tile's state.
+impl TileState {
+    /// The stable id for this state, written to a recording. It is never shown to a user.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Value => "value",
+            Self::OutOfRange => "out_of_range",
+            Self::Warning => "warning",
+            Self::Negative => "negative",
+            Self::Timeout => "timeout",
+            Self::Stale => "stale",
+            Self::NoReply => "no_reply",
+            Self::BadReply => "bad_reply",
+        }
+    }
+}
+
+fn tile_state_en(state: TileState) -> &'static str {
+    match state {
+        TileState::Value => "value",
+        TileState::OutOfRange => "out of range",
+        TileState::Warning => "warning",
+        TileState::Negative => "negative response",
+        TileState::Timeout => "timeout",
+        TileState::Stale => "stale",
+        TileState::NoReply => "no reply",
+        TileState::BadReply => "reply not decoded",
+    }
 }
 
 fn script_problem_en(problem: &ScriptProblem, style: Style) -> String {
@@ -1731,6 +2199,7 @@ mod tests {
             | Message::DbcNotLoaded
             | Message::ScriptEvidence { .. }
             | Message::ScriptOneEcuOnly { .. }
+            | Message::DashboardChannelLimit { .. }
             | Message::DbcLoaded { .. }
             | Message::ScriptHeader { .. }
             | Message::ScriptReviewStep { .. }
@@ -1752,7 +2221,24 @@ mod tests {
             | Message::ScriptLinkFailed { .. }
             | Message::ScriptRunRecord { .. }
             | Message::ScriptPlanAction { .. }
-            | Message::ScriptBusMismatch { .. } => {}
+            | Message::ScriptBusMismatch { .. }
+            | Message::DashboardRefused { .. }
+            | Message::DashboardTile { .. }
+            | Message::DashboardPlanUnverified { .. }
+            | Message::DashboardMultiEcuGated { .. }
+            | Message::DashboardCycle { .. }
+            | Message::DashboardCycleOverrun { .. }
+            | Message::DashboardStopped { .. }
+            | Message::DashboardRecordStarted { .. }
+            | Message::DashboardRecordEnded { .. }
+            | Message::DashboardTitle { .. }
+            | Message::DashboardWaiting { .. }
+            | Message::DashboardEvidence { .. }
+            | Message::DashboardSummary { .. }
+            | Message::DashboardRecordSaved { .. }
+            | Message::DashboardRecordFailed { .. }
+            | Message::DashboardRecordNeedsFolder
+            | Message::DashboardNotRunning => {}
         }
     }
 

@@ -26,6 +26,7 @@
     <button class="nav-item" type="button" data-nav="read" data-text="navRead"></button>
     <button class="nav-item" type="button" data-nav="monitor" data-text="navMonitor"></button>
     <button class="nav-item" type="button" data-nav="terminal" data-text="navTerminal"></button>
+    <button class="nav-item" type="button" data-nav="dashboard" data-text="navDashboard"></button>
     <button class="nav-item" type="button" data-nav="utilities" data-text="navUtilities"></button>
   </nav>
 
@@ -206,6 +207,42 @@
         <p id="terminal-notice" class="hint"></p>
       </section>
     </div>
+    <div class="page" data-page="dashboard" hidden>
+      <p class="sub" data-text="dashboardHint"></p>
+
+      <section>
+        <h2 data-text="dashboardHeading"></h2>
+        <div class="row">
+          <label><span data-text="utilitiesScriptEvidenceLabel"></span>
+            <select id="dashboard-evidence">
+              <option value="" data-text="evidenceNotStated"></option>
+              <option value="bench" data-text="evidenceBench"></option>
+              <option value="vehicle" data-text="evidenceVehicle"></option>
+            </select>
+          </label>
+          <label><span data-text="utilitiesFileLabel"></span> <input id="dashboard-file" type="file" accept=".yaml,.yml"></label>
+        </div>
+        <div class="row">
+          <label><span data-text="utilitiesRecordFolderLabel"></span> <input id="dashboard-record-folder" type="text" size="30" spellcheck="false"></label>
+        </div>
+        <div class="row">
+          <label><input id="dashboard-multi-ecu" type="checkbox"> <span data-text="dashboardMultiEcuLabel"></span></label>
+        </div>
+        <p class="hint" data-text="dashboardMultiEcuHint"></p>
+        <div class="row">
+          <button id="plan-dashboard" type="button" data-needs="j2534" data-text="dashboardReviewButton"></button>
+          <button id="dashboard-record" type="button" data-live data-text="dashboardRecordButton" disabled></button>
+        </div>
+      </section>
+
+      <section>
+        <p id="dashboard-summary" class="hint"></p>
+        <p id="dashboard-recording" class="hint"></p>
+        <p id="dashboard-idle" class="hint" data-text="dashboardIdleTiles"></p>
+        <div id="dashboard-tiles" class="tiles"></div>
+      </section>
+    </div>
+
     <div class="page" data-page="utilities" hidden>
       <p class="sub" data-text="utilitiesScreenSub"></p>
       <div class="row">

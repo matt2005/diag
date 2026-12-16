@@ -214,10 +214,10 @@ fn plan<T: Transport>(
     Ok(plan_of(script, &args.driver.device, output_locale()))
 }
 
-/// The exchange a script runs over. Each request gets its own ISO-TP link, addressed to its own
-/// identifiers, on the session that is already open.
-struct SessionExchange<'a, T: Transport> {
-    transport: &'a mut T,
+/// The exchange a script runs over, and a dashboard too. Each request gets its own ISO-TP link,
+/// addressed to its own identifiers, on the session that is already open.
+pub(crate) struct SessionExchange<'a, T: Transport> {
+    pub(crate) transport: &'a mut T,
 }
 
 impl<T: Transport> Exchange for SessionExchange<'_, T> {

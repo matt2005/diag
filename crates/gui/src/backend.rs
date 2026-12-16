@@ -14,6 +14,9 @@ use opencardev_present::{
 use opencardev_services::obd::DtcList;
 use serde::{Deserialize, Serialize};
 
+use crate::dashboard::{
+    DashboardHub, DashboardInput, DashboardRequest, DashboardView, run_session,
+};
 use crate::error::{ErrorKind, GuiError};
 use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 use crate::platform::{
@@ -221,6 +224,8 @@ pub struct Backend<P: Platform = RealPlatform, C: Clock = SystemClock> {
     /// The DBC file Monitor decodes with, for this session only. Nothing is kept after the window
     /// closes; a plan made while it is set carries its own copy of the text.
     loaded_dbc: Mutex<Option<LoadedDbc>>,
+    /// The state of the dashboard run in progress, which the screen polls.
+    dashboard: Arc<DashboardHub>,
 }
 
 impl Backend<RealPlatform, SystemClock> {
@@ -313,6 +318,7 @@ impl<P: Platform, C: Clock> Backend<P, C> {
             stop: StopFlag::default(),
             debug_log: Mutex::new(None),
             loaded_dbc: Mutex::new(None),
+            dashboard: Arc::new(DashboardHub::default()),
         }
     }
 
@@ -557,6 +563,37 @@ impl<P: Platform, C: Clock> Backend<P, C> {
         }))
     }
 
+    /// Checks a dashboard file and describes its run. The file's rules, the evidence and the
+    /// multi-ECU gate are checked before any adapter is opened, and the run goes only through
+    /// `run_plan`, with the file the user was shown.
+    pub fn plan_dashboard(&self, input: &DashboardInput) -> Result<PlanView, GuiError> {
+        let driver = driver_args(&input.driver, &input.device)?;
+        let evidence = parse_evidence(&input.evidence, output_locale())
+            .map_err(|text| GuiError::new(ErrorKind::Usage, format!("evidence {text}")))?;
+        self.plan(Request::Dashboard(DashboardRequest {
+            driver,
+            evidence,
+            source: input.source.clone(),
+            bytes: input.text.clone().into_bytes(),
+            record_folder: input
+                .record_folder
+                .clone()
+                .filter(|folder| !folder.trim().is_empty()),
+            multi_ecu_gate: input.multi_ecu_gate,
+        }))
+    }
+
+    /// The state of the dashboard run, for the screen to poll. Opens nothing.
+    pub fn dashboard_status(&self) -> DashboardView {
+        self.dashboard.snapshot()
+    }
+
+    /// Asks the running dashboard to record the next 10 seconds. Refused when no run is going on
+    /// or when the run has no record folder.
+    pub fn dashboard_record(&self) -> Result<(), GuiError> {
+        self.dashboard.ask_record(output_locale())
+    }
+
     /// Validates a capture and describes it. The plan says the adapter will only listen, names the
     /// limits and the log file, and carries the bench-only notice. Opens no adapter.
     pub fn plan_monitor(&self, input: &MonitorInput) -> Result<PlanView, GuiError> {
@@ -669,6 +706,13 @@ impl<P: Platform, C: Clock> Backend<P, C> {
         let stop = self.stop.clone();
         // A stop asked for before this run started belongs to an earlier one.
         stop.clear();
+        if let Request::Dashboard(dashboard) = request {
+            let hub = Arc::clone(&self.dashboard);
+            let lines = self.worker.run(move || {
+                run_session(platform.as_ref(), &dashboard, &stop, &hub).map_err(stale_if_refused)
+            })?;
+            return Ok(RunResult { title, lines });
+        }
         let lines = self
             .worker
             .run(move || platform.run(&request, &stop).map_err(stale_if_refused))?;
@@ -908,9 +952,43 @@ BO_ 1024 BMS_STATUS: 8 BMS
                     &format!("plan_read_vin {:?} {:?}", request.adapter, request.read),
                     &["Action: read the VIN"],
                 ),
+                Request::Dashboard(request) => crate::dashboard::plan_lines(request),
                 other => self.answer(&format!("plan {other:?}"), &["Action: planned"]),
             }
         }
+
+        fn run_dashboard(
+            &self,
+            _request: &DashboardRequest,
+            control: &mut dyn opencardev_dashboard::Control,
+            on_event: &mut dyn FnMut(&opencardev_dashboard::Event),
+        ) -> Result<opencardev_dashboard::Trace, Failure> {
+            use opencardev_dashboard::{Event, Sample, Trace};
+            // One recording of one tile, then the run ends on its own, as a stop would end it.
+            on_event(&Event::RecordStarted);
+            on_event(&Event::Sample(Sample {
+                cycle: 0,
+                index: 0,
+                elapsed_ms: 100,
+                name: "engine-speed".to_owned(),
+                label: "Engine speed".to_owned(),
+                unit: "rpm".to_owned(),
+                value: Some(1726.0),
+                state: opencardev_present::TileState::Value,
+            }));
+            on_event(&Event::RecordEnded { values: 1 });
+            let _ = control.stop_requested();
+            self.calls.lock().unwrap().push("run_dashboard".to_owned());
+            Ok(Trace {
+                cycles: 1,
+                requests: 1,
+                overruns: 0,
+                end: opencardev_present::DashboardStop::User,
+                link_error: None,
+                recordings: Vec::new(),
+            })
+        }
+
         fn run(&self, request: &Request, _stop: &StopFlag) -> Result<Vec<String>, Failure> {
             let (call, lines) = match request {
                 Request::ReadDid(request) => (
@@ -1530,6 +1608,15 @@ BO_ 1024 BMS_STATUS: 8 BMS
             release: Mutex<mpsc::Receiver<()>>,
         }
         impl Platform for Blocking {
+            fn run_dashboard(
+                &self,
+                _request: &DashboardRequest,
+                _control: &mut dyn opencardev_dashboard::Control,
+                _on_event: &mut dyn FnMut(&opencardev_dashboard::Event),
+            ) -> Result<opencardev_dashboard::Trace, Failure> {
+                unreachable!("this test platform runs no dashboard")
+            }
+
             fn list_j2534(&self) -> Result<Listing, Failure> {
                 Ok(Listing::default())
             }
@@ -1902,6 +1989,15 @@ BO_ 1024 BMS_STATUS: 8 BMS
     }
 
     impl Platform for Waiting {
+        fn run_dashboard(
+            &self,
+            _request: &DashboardRequest,
+            _control: &mut dyn opencardev_dashboard::Control,
+            _on_event: &mut dyn FnMut(&opencardev_dashboard::Event),
+        ) -> Result<opencardev_dashboard::Trace, Failure> {
+            unreachable!("this test platform runs no dashboard")
+        }
+
         fn list_j2534(&self) -> Result<Listing, Failure> {
             unreachable!()
         }

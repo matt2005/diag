@@ -1,0 +1,17 @@
+[package]
+name = "opencardev-dashboard"
+description = "Live dashboards: a YAML file of tiles, each read on a timer over J2534 (opendiag-dashboard/1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opencardev-core = { path = "../core" }
+opencardev-elm327 = { path = "../elm327" }
+opencardev-present = { path = "../present" }
+opencardev-script = { path = "../script" }
+opencardev-services = { path = "../services" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_yaml_ng = "0.10.0"

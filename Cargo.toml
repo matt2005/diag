@@ -17,6 +17,7 @@ members = [
     "crates/monitor",
     "crates/dbc",
     "crates/script",
+    "crates/dashboard",
 ]
 
 [workspace.package]

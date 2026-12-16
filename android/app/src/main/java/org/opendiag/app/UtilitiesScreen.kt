@@ -130,17 +130,21 @@ fun runScriptOverAdapter(
         }
     }
 
-/** Writes the run's lines to a new record file and returns Rust's line for where it went or why not. */
-private fun recordLine(lines: List<String>, record: File, locale: String): String {
-    val failure = try {
-        if (!record.createNewFile()) throw IOException("${record.name} already exists")
-        record.writeText(lines.joinToString("\n", postfix = "\n"))
-        null
-    } catch (e: IOException) {
-        e.message ?: e.javaClass.simpleName
-    }
-    return scriptRecordLine(record.path, failure, locale)
+/**
+ * Writes [lines] to a new [record] file. Returns why it could not be written, or null when it was.
+ * It never overwrites: a file that already exists is a failure, so no earlier record is lost.
+ */
+fun writeRecordFile(lines: List<String>, record: File): String? = try {
+    if (!record.createNewFile()) throw IOException("${record.name} already exists")
+    record.writeText(lines.joinToString("\n", postfix = "\n"))
+    null
+} catch (e: IOException) {
+    e.message ?: e.javaClass.simpleName
 }
+
+/** Writes the run's lines to a new record file and returns Rust's line for where it went or why not. */
+private fun recordLine(lines: List<String>, record: File, locale: String): String =
+    scriptRecordLine(record.path, writeRecordFile(lines, record), locale)
 
 /** The Monitor line that says which DBC file it decodes with, or that none is loaded. */
 fun dbcStatusLine(inUse: DbcDatabase?, locale: String): String =
@@ -195,6 +199,8 @@ fun UtilitiesScreen(
         if (chosen != null) {
             ScriptPlanDialog(
                 plan = plan,
+                titleRes = R.string.utilities_plan_title,
+                runRes = R.string.utilities_run_button,
                 onRun = {
                     onDismissPlan()
                     onRunScript(chosen)
@@ -283,15 +289,22 @@ private fun DbcSection(
  * The confirmation before a script run. Rust worded every line. A refused script has no Run button:
  * its one line says why nothing will be sent.
  */
+/** The confirmation a run shows before anything is sent. Used by the script and the dashboard alike. */
 @Composable
-private fun ScriptPlanDialog(plan: ScriptResult, onRun: () -> Unit, onDismiss: () -> Unit) {
+internal fun ScriptPlanDialog(
+    plan: ScriptResult,
+    @StringRes titleRes: Int,
+    @StringRes runRes: Int,
+    onRun: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.utilities_plan_title)) },
+        title = { Text(stringResource(titleRes)) },
         text = { Text(plan.lines.joinToString("\n")) },
         confirmButton = {
             if (!plan.refused) {
-                TextButton(onClick = onRun) { Text(stringResource(R.string.utilities_run_button)) }
+                TextButton(onClick = onRun) { Text(stringResource(runRes)) }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },

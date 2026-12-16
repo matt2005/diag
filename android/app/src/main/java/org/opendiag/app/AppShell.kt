@@ -21,10 +21,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 /**
- * The five places the app is split into. Each holds the sections for one job, so a screen is short
- * enough to see at once. The names are labels only; what each section sends is unchanged.
+ * The six places the app is split into. Each holds the sections for one job, so a screen is short
+ * enough to see at once. The names are labels only; what each section sends is unchanged. The
+ * Dashboard is the first tab; the app still opens on Adapter.
  */
 enum class Screen(@StringRes val labelRes: Int, val icon: ImageVector) {
+    DASHBOARD(R.string.nav_dashboard, NavIcons.Dashboard),
     ADAPTER(R.string.nav_adapter, NavIcons.Adapter),
     READ(R.string.nav_read, NavIcons.Read),
     MONITOR(R.string.nav_monitor, NavIcons.Monitor),

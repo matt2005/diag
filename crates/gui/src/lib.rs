@@ -12,6 +12,7 @@
 //! the sources free of the names a write path would need.
 
 mod backend;
+mod dashboard;
 mod error;
 mod plans;
 mod platform;
@@ -22,6 +23,7 @@ pub use backend::{
     ReadCurrentDataInput, ReadDidInput, ReadDtcsInput, ReadVinInput, RunResult, ScanInput,
     ScriptInput, TerminalCheck, TerminalInput, TransportSpec, VinMethodChoice,
 };
+pub use dashboard::{DashboardInput, DashboardView, TileView};
 pub use error::{ErrorKind, GuiError};
 pub use plans::{Clock, MAX_PENDING_PLANS, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
 pub use platform::{
@@ -56,6 +58,9 @@ pub const COMMANDS: &[&str] = &[
     "stop_dbc",
     "dbc_status",
     "plan_script",
+    "plan_dashboard",
+    "dashboard_status",
+    "dashboard_record",
     "terminal_refusal",
     "plan_terminal",
     "run_plan",
@@ -74,7 +79,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_list_is_exactly_the_twenty_four_listed_commands() {
+    fn the_command_list_is_exactly_the_listed_commands() {
         assert_eq!(
             COMMANDS,
             [
@@ -94,6 +99,9 @@ mod tests {
                 "stop_dbc",
                 "dbc_status",
                 "plan_script",
+                "plan_dashboard",
+                "dashboard_status",
+                "dashboard_record",
                 "terminal_refusal",
                 "plan_terminal",
                 "run_plan",
@@ -123,7 +131,9 @@ mod tests {
     }
 
     /// The backend crate may call only the shared logic crates and serde. A new dependency, for
-    /// example the transports or a raw link, is a decision for the plan, not a convenience.
+    /// example the transports or a raw link, is a decision for the plan, not a convenience. The
+    /// dashboard and script crates are shared logic with no transport of their own: the dashboard
+    /// plan (phase 3) added the first, and `file_hash` for the recording header needs the second.
     #[test]
     fn the_crate_depends_only_on_the_shared_logic_crates_and_serde() {
         let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
@@ -145,7 +155,9 @@ mod tests {
             [
                 "opencardev-commands",
                 "opencardev-core",
+                "opencardev-dashboard",
                 "opencardev-present",
+                "opencardev-script",
                 "opencardev-services",
                 "serde"
             ]

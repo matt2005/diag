@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-only
+schema: opendiag-dashboard/1
+name: engine-basics-demo
+licence: GPL-3.0-only
+source: "demo file; three standard OBD PIDs with the formulas from the standard; no car capture"
+transport: j2534
+poll:
+  cycle_ms: 500
+  max_requests_per_cycle: 8
+tiles:
+  - name: engine-speed
+    label: "Engine speed"
+    source: { pid: 0x0C }
+    equation: "(256 * b[2] + b[3]) / 4"
+    unit: rpm
+    range: [0, 8000]
+    warn_above: 6500
+    status: confirmed
+    evidence: "OBD standard PID 0x0C; formula from the standard"
+  - name: vehicle-speed
+    label: "Speed"
+    source: { pid: 0x0D }
+    equation: "b[2]"
+    unit: km/h
+    range: [0, 250]
+    status: confirmed
+    evidence: "OBD standard PID 0x0D"
+  - name: coolant
+    label: "Coolant"
+    source: { pid: 0x05 }
+    equation: "b[2] - 40"
+    unit: degC
+    range: [-40, 215]
+    warn_above: 110
+    status: confirmed
+    evidence: "OBD standard PID 0x05"

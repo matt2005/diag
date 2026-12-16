@@ -32,8 +32,10 @@ invoke("set_language", { tag: navigator.language });
 
 const $ = (id) => document.getElementById(id);
 // The rail buttons switch screens and stay usable during a run, so they are not in this list.
-const buttons = [...document.querySelectorAll("button:not([data-nav])")];
+// The live button (Record on the dashboard) is outside this list: it works while a run goes on.
+const buttons = [...document.querySelectorAll("button:not([data-nav]):not([data-live])")];
 let pendingPlan = null;
+let pendingDashboard = false;
 let busy = false;
 let terminalRefused = true;
 
@@ -54,7 +56,8 @@ function port() {
 function unavailable(button) {
   const needs = button.dataset.needs;
   return (needs !== undefined && needs !== transport().transport) ||
-    (button.id === "plan-terminal" && terminalRefused);
+    (button.id === "plan-terminal" && terminalRefused) ||
+    (button.id === "plan-dashboard" && $("dashboard-evidence").value === "");
 }
 
 function updateButtons() {
@@ -196,6 +199,7 @@ function planning(command, args) {
   return () => whileBusy(async () => {
     const plan = await invoke(command, await args());
     pendingPlan = plan.plan_id;
+    pendingDashboard = command === "plan_dashboard";
     $("confirm-lines").textContent = plan.lines.join("\n");
     $("confirm-expiry").textContent = plan.expires_line;
     setStatus("", "");
@@ -289,6 +293,60 @@ $("plan-script").addEventListener("click", planning("plan_script", async () => (
     record_folder: $("script-record-folder").value,
   },
 })));
+// The dashboard is a plan like the others. Its run lasts until Stop, so the window polls the
+// backend's state every half second for the tiles, and once more when the run ends.
+const DASHBOARD_POLL_MS = 500;
+let dashboardTimer = null;
+
+$("dashboard-record-folder").value = $("debug-folder").value;
+$("dashboard-evidence").addEventListener("change", updateButtons);
+$("plan-dashboard").addEventListener("click", planning("plan_dashboard", async () => ({
+  input: {
+    driver: $("driver").value,
+    device: $("device").value,
+    evidence: $("dashboard-evidence").value,
+    ...(await chosenFile("dashboard-file")),
+    record_folder: $("dashboard-record-folder").value,
+    multi_ecu_gate: $("dashboard-multi-ecu").checked,
+  },
+})));
+$("dashboard-record").addEventListener("click", async () => {
+  try {
+    await invoke("dashboard_record");
+  } catch (error) {
+    showError(error);
+  }
+});
+
+function renderDashboard(view) {
+  $("dashboard-summary").textContent = view.summary;
+  $("dashboard-recording").textContent = view.recording ?? "";
+  $("dashboard-record").disabled = !view.running;
+  $("dashboard-idle").hidden = view.tiles.length > 0;
+  // A tile's look comes from its state id; its words come from the backend.
+  $("dashboard-tiles").replaceChildren(...view.tiles.map((tile) => {
+    const card = document.createElement("div");
+    card.className = "tile";
+    card.dataset.state = tile.state;
+    const line = document.createElement("p");
+    line.className = "tile-line";
+    line.textContent = tile.line;
+    const evidence = document.createElement("p");
+    evidence.className = "tile-evidence";
+    evidence.textContent = tile.evidence;
+    card.append(line, evidence);
+    return card;
+  }));
+}
+
+async function pollDashboard() {
+  try {
+    renderDashboard(await invoke("dashboard_status"));
+  } catch (error) {
+    showError(error);
+  }
+}
+
 $("summarise-dbc").addEventListener("click", () => whileBusy(async () => {
   const summary = await invoke("dbc_summary", { input: await chosenFile("dbc-file") });
   showLines(STRINGS.dbcSummaryTitle, summary.lines);
@@ -327,10 +385,23 @@ async function finishPlan(confirmed) {
     setStatus("", "");
     return;
   }
+  const dashboard = pendingDashboard;
+  pendingDashboard = false;
   await whileBusy(async () => {
-    const result = await invoke("run_plan", { plan_id: planId });
-    showLines(result.title, result.lines);
-    setStatus("", "");
+    if (dashboard) {
+      dashboardTimer = setInterval(pollDashboard, DASHBOARD_POLL_MS);
+    }
+    try {
+      const result = await invoke("run_plan", { plan_id: planId });
+      showLines(result.title, result.lines);
+      setStatus("", "");
+    } finally {
+      if (dashboard) {
+        clearInterval(dashboardTimer);
+        dashboardTimer = null;
+        await pollDashboard();
+      }
+    }
   });
 }
 

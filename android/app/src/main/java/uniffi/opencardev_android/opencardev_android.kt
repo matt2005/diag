@@ -835,6 +835,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_func_j2534_read_vin(
     ): Int
+    external fun uniffi_opencardev_android_checksum_func_dashboard_plan(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_dashboard_record_line(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_func_dashboard_review(
+    ): Int
     external fun uniffi_opencardev_android_checksum_func_dbc_in_use_line(
     ): Int
     external fun uniffi_opencardev_android_checksum_func_dbc_load(
@@ -869,7 +875,19 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_opencardev_android_checksum_method_monitorlistener_keep_going(
     ): Int
+    external fun uniffi_opencardev_android_checksum_method_dashboardrun_record(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_method_dashboardrun_run(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_method_dashboardrun_snapshot(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_method_dashboardrun_stop(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_method_dashboardrun_take_recordings(
+    ): Int
     external fun uniffi_opencardev_android_checksum_method_dbcdatabase_source(
+    ): Int
+    external fun uniffi_opencardev_android_checksum_constructor_dashboardrun_new(
     ): Int
     external fun ffi_opencardev_android_uniffi_contract_version(
     ): Int
@@ -931,6 +949,22 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_opencardev_android_fn_method_monitorlistener_keep_going(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_opencardev_android_fn_clone_dashboardrun(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_opencardev_android_fn_free_dashboardrun(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_opencardev_android_fn_constructor_dashboardrun_new(uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_opencardev_android_fn_method_dashboardrun_record(`ptr`: Long,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_method_dashboardrun_run(`ptr`: Long,`pipe`: Long,`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`multiEcuGate`: Byte,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_method_dashboardrun_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_method_dashboardrun_stop(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_opencardev_android_fn_method_dashboardrun_take_recordings(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_clone_dbcdatabase(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_opencardev_android_fn_free_dbcdatabase(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -970,6 +1004,12 @@ internal object UniffiLib {
     external fun uniffi_opencardev_android_fn_func_j2534_read_messages(`pipe`: Long,`requestId`: Int,`responseId`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_j2534_read_vin(`pipe`: Long,`method`: RustBufferVinMethod.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_dashboard_plan(`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`multiEcuGate`: Byte,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_dashboard_record_line(`path`: RustBuffer.ByValue,`failure`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_opencardev_android_fn_func_dashboard_review(`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_dbc_in_use_line(`source`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1157,6 +1197,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_vin() and 0xFFFF) != 5810) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_opencardev_android_checksum_func_dashboard_plan() and 0xFFFF) != 39051) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_dashboard_record_line() and 0xFFFF) != 11823) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_func_dashboard_review() and 0xFFFF) != 14989) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_android_checksum_func_dbc_in_use_line() and 0xFFFF) != 2923) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1208,7 +1257,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_method_monitorlistener_keep_going() and 0xFFFF) != 1159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_record() and 0xFFFF) != 12350) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_run() and 0xFFFF) != 42402) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_snapshot() and 0xFFFF) != 6308) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_stop() and 0xFFFF) != 10410) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_take_recordings() and 0xFFFF) != 35417) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_opencardev_android_checksum_method_dbcdatabase_source() and 0xFFFF) != 6325) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_opencardev_android_checksum_constructor_dashboardrun_new() and 0xFFFF) != 45504) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -2460,6 +2527,387 @@ public object FfiConverterTypeConsoleListener: FfiConverter<ConsoleListener, Lon
 
 
 /**
+ * One dashboard run, held by Kotlin for the screen's session. The run itself goes on the scan
+ * worker and blocks until it ends; the other methods only read or set state, so the screen calls
+ * them while the run goes on.
+ */
+public interface DashboardRunInterface {
+    
+    /**
+     * Asks for a ten-second recording. Refused, with the catalogue's line, unless a run is going on.
+     */
+    fun `record`(`locale`: kotlin.String): kotlin.String?
+    
+    /**
+     * Runs the file over the adapter until it is stopped, and returns the run's result lines. The
+     * caller confirms the plan first. The adapter is switched to J2534 and identified before anything
+     * is sent. The first ECU's channel is the session's; each other ECU gets a channel on the same
+     * physical channel. The session closes when the run ends, and the caller closes the byte pipe, so
+     * the link reverts to ELM327.
+     */
+    fun `run`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult
+    
+    /**
+     * The state the screen shows now.
+     */
+    fun `snapshot`(): DashboardSnapshot
+    
+    /**
+     * Asks the run to stop. It stops before its next request, so no request is left half sent.
+     */
+    fun `stop`()
+    
+    /**
+     * The recordings that ended since the last call, each as the lines of its file. Kotlin writes
+     * each one.
+     */
+    fun `takeRecordings`(): List<List<kotlin.String>>
+    
+    companion object
+}
+
+/**
+ * One dashboard run, held by Kotlin for the screen's session. The run itself goes on the scan
+ * worker and blocks until it ends; the other methods only read or set state, so the screen calls
+ * them while the run goes on.
+ */
+open class DashboardRun: Disposable, AutoCloseable, DashboardRunInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    constructor() :
+        this(UniffiWithHandle, 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_constructor_dashboardrun_new(
+    
+        _status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_opencardev_android_fn_free_dashboardrun(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_opencardev_android_fn_clone_dashboardrun(handle, status)
+        }
+    }
+
+    
+    /**
+     * Asks for a ten-second recording. Refused, with the catalogue's line, unless a run is going on.
+     */override fun `record`(`locale`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_dashboardrun_record(
+        it,
+        
+        FfiConverterString.lower(`locale`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Runs the file over the adapter until it is stopped, and returns the run's result lines. The
+     * caller confirms the plan first. The adapter is switched to J2534 and identified before anything
+     * is sent. The first ECU's channel is the session's; each other ECU gets a channel on the same
+     * physical channel. The session closes when the run ends, and the caller closes the byte pipe, so
+     * the link reverts to ELM327.
+     */
+    @Throws(ScanException::class)override fun `run`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult {
+            return FfiConverterTypeScriptResult.lift(
+    callWithHandle {
+    uniffiRustCallWithError(ScanException) { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_dashboardrun_run(
+        it,
+        
+        FfiConverterTypeBytePipe.lower(`pipe`),
+        FfiConverterString.lower(`source`),
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`evidence`),
+        FfiConverterBoolean.lower(`multiEcuGate`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The state the screen shows now.
+     */override fun `snapshot`(): DashboardSnapshot {
+            return FfiConverterTypeDashboardSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_dashboardrun_snapshot(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Asks the run to stop. It stops before its next request, so no request is left half sent.
+     */override fun `stop`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_dashboardrun_stop(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The recordings that ended since the last call, each as the lines of its file. Kotlin writes
+     * each one.
+     */override fun `takeRecordings`(): List<List<kotlin.String>> {
+            return FfiConverterSequenceSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_method_dashboardrun_take_recordings(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDashboardRun: FfiConverter<DashboardRun, Long> {
+    override fun lower(value: DashboardRun): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): DashboardRun {
+        return DashboardRun(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): DashboardRun {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: DashboardRun) = 8UL
+
+    override fun write(value: DashboardRun, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
  * A DBC file the reader accepted, parsed once and held for Monitor. Kotlin keeps it for the session
  * and hands it to each capture, so a capture never reads the file again. `locale` is the language
  * its refusal and decoded lines are worded in.
@@ -3192,6 +3640,124 @@ public object FfiConverterTypeConsoleOutcome: FfiConverterRustBuffer<ConsoleOutc
             FfiConverterULong.write(value.`dropped`, buf)
             FfiConverterBoolean.write(value.`portLost`, buf)
             FfiConverterString.write(value.`summary`, buf)
+    }
+}
+
+
+
+/**
+ * The run's state at one moment: the counts, the line above the tiles, the tiles in the file's
+ * order, and the recording's line while one is open.
+ */
+data class DashboardSnapshot (
+    var `running`: kotlin.Boolean
+    , 
+    var `cycles`: kotlin.ULong
+    , 
+    var `requests`: kotlin.ULong
+    , 
+    var `overruns`: kotlin.ULong
+    , 
+    var `summary`: kotlin.String
+    , 
+    var `tiles`: List<DashboardTile>
+    , 
+    var `recording`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDashboardSnapshot: FfiConverterRustBuffer<DashboardSnapshot> {
+    override fun read(buf: ByteBuffer): DashboardSnapshot {
+        return DashboardSnapshot(
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeDashboardTile.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DashboardSnapshot) = (
+            FfiConverterBoolean.allocationSize(value.`running`) +
+            FfiConverterULong.allocationSize(value.`cycles`) +
+            FfiConverterULong.allocationSize(value.`requests`) +
+            FfiConverterULong.allocationSize(value.`overruns`) +
+            FfiConverterString.allocationSize(value.`summary`) +
+            FfiConverterSequenceTypeDashboardTile.allocationSize(value.`tiles`) +
+            FfiConverterOptionalString.allocationSize(value.`recording`)
+    )
+
+    override fun write(value: DashboardSnapshot, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`running`, buf)
+            FfiConverterULong.write(value.`cycles`, buf)
+            FfiConverterULong.write(value.`requests`, buf)
+            FfiConverterULong.write(value.`overruns`, buf)
+            FfiConverterString.write(value.`summary`, buf)
+            FfiConverterSequenceTypeDashboardTile.write(value.`tiles`, buf)
+            FfiConverterOptionalString.write(value.`recording`, buf)
+    }
+}
+
+
+
+/**
+ * One tile as the screen shows it. `state` is the state id that picks its look.
+ */
+data class DashboardTile (
+    var `name`: kotlin.String
+    , 
+    var `line`: kotlin.String
+    , 
+    var `state`: kotlin.String
+    , 
+    var `evidence`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDashboardTile: FfiConverterRustBuffer<DashboardTile> {
+    override fun read(buf: ByteBuffer): DashboardTile {
+        return DashboardTile(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DashboardTile) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`line`) +
+            FfiConverterString.allocationSize(value.`state`) +
+            FfiConverterString.allocationSize(value.`evidence`)
+    )
+
+    override fun write(value: DashboardTile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`line`, buf)
+            FfiConverterString.write(value.`state`, buf)
+            FfiConverterString.write(value.`evidence`, buf)
     }
 }
 
@@ -4119,6 +4685,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeDashboardTile: FfiConverterRustBuffer<List<DashboardTile>> {
+    override fun read(buf: ByteBuffer): List<DashboardTile> {
+        val len = buf.getInt()
+        return List<DashboardTile>(len) {
+            FfiConverterTypeDashboardTile.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DashboardTile>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDashboardTile.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DashboardTile>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDashboardTile.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeEcuAnswer: FfiConverterRustBuffer<List<EcuAnswer>> {
     override fun read(buf: ByteBuffer): List<EcuAnswer> {
         val len = buf.getInt()
@@ -4333,6 +4927,34 @@ public object FfiConverterSequenceTypeEcuReading: FfiConverterRustBuffer<List<Ec
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeEcuReading.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceSequenceString: FfiConverterRustBuffer<List<List<kotlin.String>>> {
+    override fun read(buf: ByteBuffer): List<List<kotlin.String>> {
+        val len = buf.getInt()
+        return List<List<kotlin.String>>(len) {
+            FfiConverterSequenceString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<List<kotlin.String>>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterSequenceString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<List<kotlin.String>>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterSequenceString.write(it, buf)
         }
     }
 }
@@ -4724,6 +5346,61 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterTypeVinMethod.lower(`method`),
         FfiConverterUInt.lower(`requestId`),
         FfiConverterUInt.lower(`responseId`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The plan the user confirms before a run: the device, the bus, the ECUs, the evidence and the cycle
+         * plan. Connects nothing and sends nothing; the adapter's identity is checked when the run opens its
+         * session, before anything is sent.
+         */ fun `dashboardPlan`(`source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult {
+            return FfiConverterTypeScriptResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dashboard_plan(
+    
+        
+        FfiConverterString.lower(`source`),
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`evidence`),
+        FfiConverterBoolean.lower(`multiEcuGate`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The line that says where a recording went, or why it could not be written. Kotlin writes the
+         * file and passes the failure, if any; the words are the catalogue's.
+         */ fun `dashboardRecordLine`(`path`: kotlin.String, `failure`: kotlin.String?, `locale`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dashboard_record_line(
+    
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterOptionalString.lower(`failure`),
+        FfiConverterString.lower(`locale`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The lines a file's review shows when it is chosen: the cycle plan, or the line that says why the
+         * file is refused. Connects to nothing and sends nothing.
+         */ fun `dashboardReview`(`source`: kotlin.String, `bytes`: kotlin.ByteArray, `locale`: kotlin.String): ScriptResult {
+            return FfiConverterTypeScriptResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_opencardev_android_fn_func_dashboard_review(
+    
+        
+        FfiConverterString.lower(`source`),
+        FfiConverterByteArray.lower(`bytes`),
         FfiConverterString.lower(`locale`),_status)
 }
     )

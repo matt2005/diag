@@ -293,4 +293,20 @@ pub trait Transport {
             capability: "fast init",
         })
     }
+
+    /// Adds a second channel on the bus that `connect` opened, for a transport that holds several at
+    /// once (an adapter with more than one ISO 15765 channel). Returns the index that
+    /// [`Self::select_channel`] takes. A transport that holds one channel refuses it.
+    fn connect_channel(&mut self, _bus: &Bus) -> Result<usize, CoreError> {
+        Err(CoreError::Unsupported {
+            capability: "a second channel on one transport",
+        })
+    }
+
+    /// Makes the channel at `index` the one that `send` and `receive` use.
+    fn select_channel(&mut self, _index: usize) -> Result<(), CoreError> {
+        Err(CoreError::Unsupported {
+            capability: "choosing a channel on one transport",
+        })
+    }
 }

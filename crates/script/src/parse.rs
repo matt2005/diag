@@ -138,7 +138,7 @@ struct RawTiming {
 /// A number as written: a YAML number, or text such as `"0x7E0"`.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Number {
+pub enum Number {
     Int(u64),
     Text(String),
 }

@@ -19,6 +19,6 @@ pub use model::{
     ALLOWED_SERVICES, DEFAULT_MAX_NESTING, DEFAULT_MAX_REQUESTS, Decode, Formula, HARD_CAP_NESTING,
     HARD_CAP_REQUESTS, Node, SCHEMA, Script, ScriptError, Step, file_hash,
 };
-pub use parse::parse;
+pub use parse::{Number, parse};
 pub use review::{addresses, check_lines, plan_action, record_line, refusal_line, trace_lines};
 pub use run::{Addressing, End, Event, Exchange, Trace, run};

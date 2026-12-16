@@ -7,6 +7,7 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod dashboard;
 pub mod dbc;
 pub mod elm327;
 pub mod j2534;

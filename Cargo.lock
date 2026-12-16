@@ -329,6 +329,7 @@ name = "opencardev-android"
 version = "0.0.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-dashboard",
  "opencardev-dbc",
  "opencardev-elm327",
  "opencardev-ffi",
@@ -360,6 +361,7 @@ name = "opencardev-commands"
 version = "0.0.0"
 dependencies = [
  "opencardev-core",
+ "opencardev-dashboard",
  "opencardev-dbc",
  "opencardev-elm327",
  "opencardev-link",
@@ -373,6 +375,19 @@ dependencies = [
 [[package]]
 name = "opencardev-core"
 version = "0.0.0"
+
+[[package]]
+name = "opencardev-dashboard"
+version = "0.0.0"
+dependencies = [
+ "opencardev-core",
+ "opencardev-elm327",
+ "opencardev-present",
+ "opencardev-script",
+ "opencardev-services",
+ "serde",
+ "serde_yaml_ng",
+]
 
 [[package]]
 name = "opencardev-dbc"
@@ -408,7 +423,9 @@ version = "0.0.0"
 dependencies = [
  "opencardev-commands",
  "opencardev-core",
+ "opencardev-dashboard",
  "opencardev-present",
+ "opencardev-script",
  "opencardev-services",
  "serde",
  "serde_json",

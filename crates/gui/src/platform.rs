@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use opencardev_commands::adapters::{self, Adapter, Elm327Port, PortRole, RegistryView};
+use opencardev_commands::dashboard as dashboard_run;
 use opencardev_commands::dbc as dbc_file;
 use opencardev_commands::request::{
     BusArgs, DriverArgs, Elm327Args, MonitorArgs, ReadDidArgs, ReadVinArgs, ScanArgs, Target,
@@ -15,6 +16,7 @@ use opencardev_commands::{
     open_elm327_stream_named, open_transport, open_transport_identified, ops, output_locale,
 };
 use opencardev_core::CanIdWidth;
+use opencardev_dashboard::{Control, Event, Trace};
 use opencardev_present::{
     EcuIdPair, Message, describe_dtc_read, describe_find_ecus, describe_read_did,
     describe_read_vin, describe_terminal_send, describe_usb_scan, did_result_lines, did_title,
@@ -25,6 +27,7 @@ use opencardev_services::obd::{DtcList, EcuVin};
 use serde::Serialize;
 
 use crate::backend::TransportSpec;
+use crate::dashboard::{self, DashboardRequest, dashboard_of};
 
 /// One adapter the user can pick. Choosing it fills the form with `transport`; the webview
 /// copies it and decides nothing.
@@ -224,6 +227,9 @@ pub enum Request {
     /// A listen-only CAN capture over ELM327, as confirmed. The GUI plan is the confirmation, so
     /// `yes` is set and the capture itself never asks.
     Monitor(MonitorRequest),
+    /// A live dashboard over J2534, as confirmed. It runs through `Platform::run_dashboard`, which
+    /// the backend calls with its state, and never through `run`.
+    Dashboard(DashboardRequest),
 }
 
 impl Request {
@@ -240,6 +246,10 @@ impl Request {
             Self::Terminal { command, .. } => format!("Terminal: {command}"),
             Self::Monitor(_) => "CAN monitor".to_owned(),
             Self::Script(request) => format!("Script: {}", request.source),
+            Self::Dashboard(request) => Message::DashboardTitle {
+                source: &request.source,
+            }
+            .render(output_locale()),
         }
     }
 }
@@ -325,6 +335,14 @@ pub trait Platform: Send + Sync + 'static {
     /// Runs `request` and returns its result lines. Opens the adapter again and repeats every
     /// check, so a plan made earlier never runs on an adapter that has changed.
     fn run(&self, request: &Request, stop: &StopFlag) -> Result<Vec<String>, Failure>;
+    /// Runs a confirmed dashboard over the adapter until `control` stops it or a link error ends
+    /// it. `on_event` hears each sample, overrun and recording as the run produces them.
+    fn run_dashboard(
+        &self,
+        request: &DashboardRequest,
+        control: &mut dyn Control,
+        on_event: &mut dyn FnMut(&Event),
+    ) -> Result<Trace, Failure>;
     /// Starts recording the adapter's console to a new file in `folder`, from `port` or the one
     /// console port the platform lists. The only writes are the trace switches, so this is not a
     /// request that needs a plan or a confirmation, and it runs beside any other operation.
@@ -461,6 +479,7 @@ impl Platform for RealPlatform {
                 )?;
                 script::plan_text_lines(&transport, &request.source, &request.bytes, &args)
             }
+            Request::Dashboard(request) => dashboard::plan_lines(request),
         }
     }
 
@@ -488,7 +507,27 @@ impl Platform for RealPlatform {
             }
             Request::Monitor(request) => run_monitor(request, stop),
             Request::Script(request) => run_script(request),
+            // The backend routes a dashboard to `run_dashboard` with its state; it never gets here.
+            Request::Dashboard(_) => unreachable!("a dashboard runs through run_dashboard"),
         }
+    }
+
+    fn run_dashboard(
+        &self,
+        request: &DashboardRequest,
+        control: &mut dyn Control,
+        on_event: &mut dyn FnMut(&Event),
+    ) -> Result<Trace, Failure> {
+        let dashboard = dashboard_of(request)?;
+        let transport = open_transport(&request.driver)?;
+        dashboard_run::run_confirmed(
+            transport,
+            BUS,
+            &dashboard,
+            request.multi_ecu_gate,
+            control,
+            on_event,
+        )
     }
 
     fn debug_log_start(

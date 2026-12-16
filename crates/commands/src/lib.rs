@@ -8,6 +8,7 @@
 
 pub mod adapters;
 pub mod confirm;
+pub mod dashboard;
 pub mod dbc;
 pub mod debug_log;
 pub mod error;
