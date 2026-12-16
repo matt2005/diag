@@ -4,7 +4,7 @@
 //! The adapter is not trusted to refuse for us. [`check_transmit`] accepts one
 //! shape only: a read-only diagnostic request on an ISO 15765 channel. Service
 //! `0x22` goes to a physical request ID only, so a DID read is never broadcast.
-//! OBD mode 09 goes to a physical request ID or the functional OBD ID.
+//! OBD modes 01 and 09 go to a physical request ID or the functional OBD ID.
 //! Everything else, which includes every write, clear, reset, session and security
 //! service, is refused with a
 //! [`TransmitRefusal`]. [`crate::protobuf::Request::encode`] and
@@ -17,6 +17,7 @@
 //! | service | payload                    | meaning                                 |
 //! |---------|----------------------------|-----------------------------------------|
 //! | `0x22`  | 3 bytes: service, DID (2)  | ReadDataByIdentifier, physical only     |
+//! | `0x01`  | 2 bytes: service, PID (1)  | OBD mode 01, current data, physical or functional |
 //! | `0x09`  | 2 bytes: service, PID (1)  | OBD mode 09, physical or functional     |
 //!
 //! | IDs     | 11-bit                     | 29-bit (`CAN_29BIT_ID` set)          |
@@ -42,6 +43,8 @@ pub const TX_CAN_29BIT_ID: u32 = 0x100;
 
 /// ReadDataByIdentifier (ISO 14229-1).
 pub const SERVICE_READ_DATA_BY_IDENTIFIER: u8 = 0x22;
+/// OBD mode 01, request current powertrain data (SAE J1979).
+pub const SERVICE_OBD_CURRENT_DATA: u8 = 0x01;
 /// OBD mode 09, request vehicle information (SAE J1979).
 pub const SERVICE_OBD_VEHICLE_INFO: u8 = 0x09;
 
@@ -63,7 +66,7 @@ pub enum TransmitRefusal {
     /// The CAN ID is not a physical request ID or the functional OBD ID, or is
     /// of the wrong width for the `CAN_29BIT_ID` flag.
     Id,
-    /// The first payload byte is not `0x22` or `0x09`, or there is no payload.
+    /// The first payload byte is not `0x22`, `0x01` or `0x09`, or there is no payload.
     Service,
     /// Service `0x22` to a functional ID. A DID read must be physical.
     ReadNotPhysical,
@@ -82,7 +85,7 @@ impl TransmitRefusal {
                 "The CAN ID is not a physical request ID or the functional OBD ID."
             }
             TransmitRefusal::Service => {
-                "Only read requests (service 0x22 or OBD mode 0x09) may be sent."
+                "Only read requests (service 0x22, or OBD mode 0x01 or 0x09) may be sent."
             }
             TransmitRefusal::ReadNotPhysical => {
                 "A data identifier read (service 0x22) must be sent to a physical request ID, not the functional OBD ID."
@@ -125,8 +128,8 @@ fn classify_id(id: u32, extended: bool) -> Option<Addressing> {
     }
 }
 
-/// Accepts `message` only if it is one of the two read-only requests, to an
-/// allowed ID. Nothing is encoded or sent by this call.
+/// Accepts `message` only if it is one of the read-only requests, to an allowed ID.
+/// Nothing is encoded or sent by this call.
 pub fn check_transmit(message: &Message) -> Result<(), TransmitRefusal> {
     if message.protocol != PROTOCOL_ISO15765 {
         return Err(TransmitRefusal::Protocol);
@@ -147,7 +150,7 @@ pub fn check_transmit(message: &Message) -> Result<(), TransmitRefusal> {
             return Err(TransmitRefusal::ReadNotPhysical);
         }
         Some(&SERVICE_READ_DATA_BY_IDENTIFIER) => 3,
-        Some(&SERVICE_OBD_VEHICLE_INFO) => 2,
+        Some(&SERVICE_OBD_CURRENT_DATA | &SERVICE_OBD_VEHICLE_INFO) => 2,
         _ => return Err(TransmitRefusal::Service),
     };
     if payload.len() != expected {
@@ -180,13 +183,16 @@ mod tests {
                     Ok(())
                 );
                 assert_eq!(check_transmit(&message(flags, id, &[0x09, 0x02])), Ok(()));
+                assert_eq!(check_transmit(&message(flags, id, &[0x01, 0x0C])), Ok(()));
             }
         }
         for flags in [0, TX_FRAME_PAD] {
-            assert_eq!(
-                check_transmit(&message(flags, FUNCTIONAL_ID_11, &[0x09, 0x02])),
-                Ok(())
-            );
+            for payload in [&[0x09, 0x02][..], &[0x01, 0x0C]] {
+                assert_eq!(
+                    check_transmit(&message(flags, FUNCTIONAL_ID_11, payload)),
+                    Ok(())
+                );
+            }
         }
         for target in [0x00u32, 0x10, 0x7E, 0xFF] {
             let id = 0x18DA_0000 | target << 8 | 0xF1;
@@ -196,12 +202,15 @@ mod tests {
                 Ok(())
             );
             assert_eq!(check_transmit(&message(flags, id, &[0x09, 0x02])), Ok(()));
+            assert_eq!(check_transmit(&message(flags, id, &[0x01, 0x0C])), Ok(()));
         }
         let flags = TX_CAN_29BIT_ID;
-        assert_eq!(
-            check_transmit(&message(flags, FUNCTIONAL_ID_29, &[0x09, 0x02])),
-            Ok(())
-        );
+        for payload in [&[0x09, 0x02][..], &[0x01, 0x0C]] {
+            assert_eq!(
+                check_transmit(&message(flags, FUNCTIONAL_ID_29, payload)),
+                Ok(())
+            );
+        }
     }
 
     #[test]
@@ -288,7 +297,7 @@ mod tests {
         // Every first byte but the two read services, on an allowed ID, with a
         // payload of each length from 1 to 8.
         for service in 0..=255u8 {
-            if service == 0x22 || service == 0x09 {
+            if matches!(service, 0x22 | 0x01 | 0x09) {
                 continue;
             }
             for len in 1..=8usize {
@@ -322,17 +331,19 @@ mod tests {
         for len in 1..=10usize {
             let mut uds = vec![0u8; len];
             uds[0] = 0x22;
-            let mut obd = vec![0u8; len];
-            obd[0] = 0x09;
             let uds_result = check_transmit(&message(0, 0x7E0, &uds));
-            let obd_result = check_transmit(&message(0, 0x7E0, &obd));
             assert_eq!(uds_result.is_ok(), len == 3, "0x22 length {len}");
-            assert_eq!(obd_result.is_ok(), len == 2, "0x09 length {len}");
             if len != 3 {
                 assert_eq!(uds_result, Err(TransmitRefusal::Length));
             }
-            if len != 2 {
-                assert_eq!(obd_result, Err(TransmitRefusal::Length));
+            for service in [0x01u8, 0x09] {
+                let mut obd = vec![0u8; len];
+                obd[0] = service;
+                let obd_result = check_transmit(&message(0, 0x7E0, &obd));
+                assert_eq!(obd_result.is_ok(), len == 2, "{service:#04x} length {len}");
+                if len != 2 {
+                    assert_eq!(obd_result, Err(TransmitRefusal::Length));
+                }
             }
         }
     }
@@ -386,7 +397,7 @@ mod tests {
         assert_eq!(sentences.len(), all.len());
         assert_eq!(
             TransmitRefusal::Service.message(),
-            "Only read requests (service 0x22 or OBD mode 0x09) may be sent."
+            "Only read requests (service 0x22, or OBD mode 0x01 or 0x09) may be sent."
         );
         assert_eq!(
             TransmitRefusal::ReadNotPhysical.message(),
