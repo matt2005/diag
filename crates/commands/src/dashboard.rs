@@ -7,7 +7,10 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use opencardev_core::Transport;
-use opencardev_dashboard::{Control, Dashboard, Event, SystemPacer, Trace, check_ecus, run};
+use opencardev_dashboard::{
+    Control, Dashboard, ElmExchange, Event, SystemPacer, Trace, check_ecus, run,
+};
+use opencardev_elm327::{ByteStream, Elm327Link};
 use opencardev_monitor::console::console_stamp;
 use opencardev_present::Message;
 use opencardev_transports::opendiag_fw::IdentifiedTransport;
@@ -60,6 +63,29 @@ pub fn run_confirmed<T: Transport>(
     Ok(run(
         dashboard,
         &mut SessionExchange { transport },
+        &mut SystemPacer::started(),
+        control,
+        on_event,
+    ))
+}
+
+/// Runs `dashboard` over an ELM327 stream, after the user has confirmed its plan. The gate is checked
+/// before the stream is used, and the adapter's identity before any request. Each request then points
+/// the adapter at its ECU, as the phone's ELM327 path does.
+pub fn run_elm327<S: ByteStream>(
+    stream: S,
+    dashboard: &Dashboard,
+    multi_ecu_gate: bool,
+    control: &mut dyn Control,
+    on_event: &mut dyn FnMut(&Event),
+) -> Result<Trace, Failure> {
+    check_ecus(dashboard, multi_ecu_gate, output_locale()).map_err(Failure::Operation)?;
+    let mut link = Elm327Link::new(stream);
+    link.verify_identity()?;
+    let mut exchange = ElmExchange::new(&mut link);
+    Ok(run(
+        dashboard,
+        &mut exchange,
         &mut SystemPacer::started(),
         control,
         on_event,

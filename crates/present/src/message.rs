@@ -590,6 +590,13 @@ pub enum Message<'a> {
     DashboardRecordNeedsFolder,
     /// Record was pressed when no dashboard run is going on.
     DashboardNotRunning,
+    /// The bus line of a plan on the ELM327 path: the adapter finds the bus itself.
+    DashboardElmBus,
+    /// A run on one adapter path for a file that names the other. Nothing is sent.
+    DashboardModeMismatch {
+        file: &'a str,
+        chosen: &'a str,
+    },
     // Diagnostic scripts: a reviewed, bounded flow of requests. A run is read-only.
     /// The script file is refused. `line` is 0 when the parser has no line for the problem.
     ScriptRefused {
@@ -779,6 +786,8 @@ impl Message<'_> {
             Self::DashboardRecordFailed { .. } => "dashboard.record_failed",
             Self::DashboardRecordNeedsFolder => "dashboard.record_needs_folder",
             Self::DashboardNotRunning => "dashboard.not_running",
+            Self::DashboardElmBus => "dashboard.elm_bus",
+            Self::DashboardModeMismatch { .. } => "dashboard.mode_mismatch",
             Self::DashboardTile { .. } => "dashboard.tile",
             Self::DashboardPlanUnverified { .. } => "dashboard.plan_unverified",
             Self::DashboardMultiEcuGated { .. } => "dashboard.multi_ecu_gated",
@@ -937,6 +946,9 @@ impl Message<'_> {
             Self::DashboardRecordEnded { values } => format!("{id} values={values}"),
             Self::DashboardTitle { source } => format!("{id} source={source}"),
             Self::DashboardWaiting { name } => format!("{id} name={name}"),
+            Self::DashboardModeMismatch { file, chosen } => {
+                format!("{id} file={file} chosen={chosen}")
+            }
             Self::DashboardEvidence {
                 unverified,
                 evidence,
@@ -950,7 +962,9 @@ impl Message<'_> {
             Self::DashboardRecordFailed { path, reason } => {
                 format!("{id} path={path} reason={reason}")
             }
-            Self::DashboardRecordNeedsFolder | Self::DashboardNotRunning => id.clone(),
+            Self::DashboardRecordNeedsFolder
+            | Self::DashboardNotRunning
+            | Self::DashboardElmBus => id.clone(),
             Self::DashboardPlanUnverified { count } | Self::DashboardMultiEcuGated { count } => {
                 format!("{id} count={count}")
             }
@@ -1415,6 +1429,15 @@ its own traffic on the bus."
                 "choose a record folder before recording".to_owned()
             }
             Self::DashboardNotRunning => "no dashboard is running".to_owned(),
+            Self::DashboardElmBus => {
+                "the ELM327 finds the bus itself, then is pointed at each request ID in turn"
+                    .to_owned()
+            }
+            Self::DashboardModeMismatch { file, chosen } => format!(
+                "the dashboard runs over {}, not {}",
+                style.param(file),
+                style.param(chosen)
+            ),
             Self::DashboardPlanUnverified { count } => format!(
                 "{} tile(s) read unverified identifiers; their values are marked in the record",
                 style.param(count)
@@ -1677,7 +1700,7 @@ fn dashboard_problem_en(problem: &DashboardProblem, style: Style) -> String {
             format!("the name {} is used more than once", style.param(name))
         }
         DashboardProblem::BadTransport { text } => format!(
-            "transport {} is not supported; this version runs over j2534 only",
+            "transport {} is not supported; use elm327 or j2534",
             style.param(text)
         ),
         DashboardProblem::NoTiles => "the file has no tiles".to_owned(),
@@ -2238,7 +2261,9 @@ mod tests {
             | Message::DashboardRecordSaved { .. }
             | Message::DashboardRecordFailed { .. }
             | Message::DashboardRecordNeedsFolder
-            | Message::DashboardNotRunning => {}
+            | Message::DashboardNotRunning
+            | Message::DashboardElmBus => {}
+            Message::DashboardModeMismatch { .. } => {}
         }
     }
 

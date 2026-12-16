@@ -16,9 +16,15 @@ use crate::error::ErrorKind;
 const DEMO: &str = include_str!("../../../../examples/demo-dashboard.yaml");
 
 fn input(text: &str) -> DashboardInput {
+    input_on("j2534", text)
+}
+
+fn input_on(transport: &str, text: &str) -> DashboardInput {
     DashboardInput {
         driver: "C:/OpenDIAG/opendiag64.dll".to_owned(),
         device: "OpenDIAG".to_owned(),
+        port: "COM6".to_owned(),
+        transport: transport.to_owned(),
         evidence: "bench".to_owned(),
         source: "demo-dashboard.yaml".to_owned(),
         text: text.to_owned(),

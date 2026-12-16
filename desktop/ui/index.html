@@ -213,6 +213,14 @@
       <section>
         <h2 data-text="dashboardHeading"></h2>
         <div class="row">
+          <label><span data-text="dashboardTransportLabel"></span>
+            <select id="dashboard-transport">
+              <option value="elm327" data-text="dashboardTransportElm"></option>
+              <option value="j2534" data-text="dashboardTransportJ2534"></option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
           <label><span data-text="utilitiesScriptEvidenceLabel"></span>
             <select id="dashboard-evidence">
               <option value="" data-text="evidenceNotStated"></option>
@@ -230,7 +238,7 @@
         </div>
         <p class="hint" data-text="dashboardMultiEcuHint"></p>
         <div class="row">
-          <button id="plan-dashboard" type="button" data-needs="j2534" data-text="dashboardReviewButton"></button>
+          <button id="plan-dashboard" type="button" data-text="dashboardReviewButton"></button>
           <button id="dashboard-record" type="button" data-live data-text="dashboardRecordButton" disabled></button>
         </div>
       </section>

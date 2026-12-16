@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
                                         onStop = ::stopDashboard,
                                         onRecord = ::recordDashboard,
                                         onMultiEcuGate = { dashboard = dashboard.copy(multiEcuGate = it) },
+                                        onMode = { dashboard = dashboard.copy(mode = it) },
                                     )
                                     Screen.ADAPTER -> AdapterScreen()
                                     Screen.READ -> ReadScreen()
@@ -475,8 +476,9 @@ class MainActivity : ComponentActivity() {
     private fun planDashboard(evidence: ScriptEvidence) {
         val file = dashboard.file ?: return
         val device = getString(R.string.utilities_device_usb)
+        val mode = dashboard.mode
         val gate = dashboard.multiEcuGate
-        worker.submit({ dashboardPlan(file.name, file.bytes, device, evidence.value, gate, appLocaleTag()) }) { result ->
+        worker.submit({ dashboardPlan(file.name, file.bytes, device, evidence.value, mode, gate, appLocaleTag()) }) { result ->
             dashboard = dashboard.copy(plan = result.getOrNull())
         }
     }
@@ -492,6 +494,7 @@ class MainActivity : ComponentActivity() {
         val file = dashboard.file ?: return
         val device = getString(R.string.utilities_device_usb)
         val locale = appLocaleTag()
+        val mode = dashboard.mode
         val gate = dashboard.multiEcuGate
         runOnAdapter(
             what = AdapterUse.DASHBOARD,
@@ -501,7 +504,7 @@ class MainActivity : ComponentActivity() {
                 true
             },
             notRun = { dashboard = dashboard.copy(outcome = ScriptOutcome.NotRun(usbReason(it))) },
-            work = { pipe -> dashboardRun.run(pipe, file.name, file.bytes, device, evidence.value, gate, locale) },
+            work = { pipe -> dashboardRun.run(pipe, file.name, file.bytes, device, evidence.value, mode, gate, locale) },
         ) { result ->
             dashboard = dashboard.copy(
                 outcome = result.fold(

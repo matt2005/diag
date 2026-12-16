@@ -11,10 +11,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use opencardev_commands::dashboard::write_record;
 use opencardev_commands::request::DriverArgs;
 use opencardev_commands::{Failure, output_locale};
-use opencardev_dashboard::{Board, Control, Dashboard, Event, Recordings, Trace};
+use opencardev_dashboard::{
+    Board, Control, Dashboard, DashboardError, Event, Recordings, Trace, Transport,
+};
 pub use opencardev_dashboard::{DashboardView, TileView};
-use opencardev_dashboard::{check_ecus, parse, plan_lines_for, refusal_line, result_lines};
-use opencardev_present::{Locale, Message};
+use opencardev_dashboard::{
+    check_ecus, check_transport, parse, plan_lines_for, refusal_line, result_lines,
+};
+use opencardev_present::{DashboardProblem, Locale, Message};
 use opencardev_script::file_hash;
 use serde::Deserialize;
 
@@ -27,6 +31,10 @@ use crate::platform::{Platform, StopFlag};
 pub struct DashboardInput {
     pub driver: String,
     pub device: String,
+    /// The serial port of the ELM327 path. Empty lets the open find the adapter.
+    pub port: String,
+    /// The adapter path the run uses: `elm327` or `j2534`. The file must name the same one.
+    pub transport: String,
     pub evidence: String,
     pub source: String,
     pub text: String,
@@ -42,7 +50,9 @@ pub struct DashboardInput {
 /// bytes, so the run reads exactly the file the user was shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardRequest {
+    /// The J2534 library and device. On the ELM327 path only `device` is used: it is the port.
     pub driver: DriverArgs,
+    pub path: Transport,
     pub evidence: &'static str,
     pub source: String,
     pub bytes: Vec<u8>,
@@ -167,6 +177,20 @@ pub fn dashboard_of(request: &DashboardRequest) -> Result<Dashboard, Failure> {
         .map_err(|error| Failure::Operation(refusal_line(&request.source, &error, output_locale())))
 }
 
+/// The adapter path a request names. A name this version does not run is refused with the file
+/// refusal wording, so the window shows the same line as for a file that names it.
+pub fn path_of(source: &str, text: &str) -> Result<Transport, Failure> {
+    Transport::from_id(text).ok_or_else(|| {
+        let error = DashboardError {
+            line: 0,
+            problem: DashboardProblem::BadTransport {
+                text: text.to_owned(),
+            },
+        };
+        Failure::Operation(refusal_line(source, &error, output_locale()))
+    })
+}
+
 /// The confirmation the user reads before a run. Opens no adapter and sends nothing.
 pub fn plan_lines(request: &DashboardRequest) -> Result<Vec<String>, Failure> {
     let dashboard = dashboard_of(request)?;
@@ -174,6 +198,7 @@ pub fn plan_lines(request: &DashboardRequest) -> Result<Vec<String>, Failure> {
         &dashboard,
         &request.driver.device,
         request.evidence,
+        request.path,
         request.multi_ecu_gate,
         output_locale(),
     )
@@ -190,7 +215,8 @@ pub fn run_session<P: Platform + ?Sized>(
 ) -> Result<Vec<String>, Failure> {
     let locale = output_locale();
     let dashboard = dashboard_of(request)?;
-    // The gate is checked here too, so a run never starts on a file the plan would refuse.
+    // The path and the gate are checked here too, so a run never starts on a file the plan would refuse.
+    check_transport(&dashboard, request.path, locale).map_err(Failure::Operation)?;
     check_ecus(&dashboard, request.multi_ecu_gate, locale).map_err(Failure::Operation)?;
     hub.start(&dashboard, request.record_folder.clone(), locale);
     let mut recorder = Recorder {

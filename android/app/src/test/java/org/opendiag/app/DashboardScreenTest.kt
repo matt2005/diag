@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.opencardev_android.DashboardMode
 import uniffi.opencardev_android.DashboardRun
 import uniffi.opencardev_android.dashboardPlan
 import uniffi.opencardev_android.dashboardReview
@@ -74,12 +75,24 @@ class DashboardScreenTest {
             "source: { pid: 0x0D, ecu: 0x7E2, reply: 0x7EA }",
         ).toByteArray()
 
-        assertTrue(dashboardPlan("two.yaml", twoEcus, "USB", "bench", false, "en-US").refused)
-        assertFalse(dashboardPlan("two.yaml", twoEcus, "USB", "bench", true, "en-US").refused)
+        assertTrue(dashboardPlan("two.yaml", twoEcus, "USB", "bench", DashboardMode.J2534, false, "en-US").refused)
+        assertFalse(dashboardPlan("two.yaml", twoEcus, "USB", "bench", DashboardMode.J2534, true, "en-US").refused)
 
-        val refused = dashboardPlan("three.yaml", threeEcus, "USB", "bench", true, "en-US")
+        val refused = dashboardPlan("three.yaml", threeEcus, "USB", "bench", DashboardMode.J2534, true, "en-US")
         assertTrue(refused.refused)
         assertEquals(1, refused.lines.size)
+    }
+
+    /** A file runs on the adapter path it names; the other path is refused before anything is sent. */
+    @Test
+    fun aFileRunsOnTheAdapterPathItNamesAndTheOtherIsRefused() {
+        val elm = File("../../examples/demo-dashboard.yaml").readText()
+            .replace("transport: j2534", "transport: elm327").toByteArray()
+
+        assertFalse(dashboardPlan("elm.yaml", elm, "USB", "bench", DashboardMode.ELM327, false, "en-US").refused)
+        val refused = dashboardPlan("elm.yaml", elm, "USB", "bench", DashboardMode.J2534, false, "en-US")
+        assertTrue(refused.refused)
+        assertEquals(listOf("the dashboard runs over elm327, not j2534"), refused.lines)
     }
 
     @Test

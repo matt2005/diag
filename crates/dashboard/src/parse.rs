@@ -15,7 +15,7 @@ use serde::Deserialize;
 use crate::model::{
     DEFAULT_CYCLE_MS, DEFAULT_MAX_REQUESTS_PER_CYCLE, Dashboard, DashboardError,
     HARD_CAP_REQUESTS_PER_CYCLE, MAX_CYCLE_MS, MIN_CYCLE_MS, OBD_ENGINE_REPLY_ID,
-    OBD_FUNCTIONAL_REQUEST_ID, SCHEMA, Source, TRANSPORT, Tile,
+    OBD_FUNCTIONAL_REQUEST_ID, SCHEMA, Source, Tile, Transport,
 };
 
 /// Largest 11-bit CAN identifier.
@@ -47,11 +47,11 @@ pub fn parse(text: &str) -> Result<Dashboard, DashboardError> {
             }));
         }
     }
-    if raw.transport != TRANSPORT {
+    let Some(transport) = Transport::from_id(&raw.transport) else {
         return Err(refused(DashboardProblem::BadTransport {
             text: raw.transport,
         }));
-    }
+    };
     let cycle_ms = range(
         "poll.cycle_ms",
         raw.poll.cycle_ms.unwrap_or(DEFAULT_CYCLE_MS),
@@ -84,6 +84,7 @@ pub fn parse(text: &str) -> Result<Dashboard, DashboardError> {
         name: raw.name,
         origin: raw.source,
         licence: raw.licence,
+        transport,
         cycle_ms,
         max_requests_per_cycle,
         tiles,

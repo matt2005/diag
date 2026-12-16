@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The dashboard on the phone: check a file, plan a run, and run it over the adapter's J2534 session
-//! until the user stops it. The file's rules, the cycle, the tile states and the recording lines are
-//! the shared `opencardev-dashboard` crate's, the same ones the desktop window runs. This module adds
-//! the phone's channels: one J2534 channel per ECU, at most [`MAX_CHANNELS`], opened on one physical
-//! channel and chosen per request. It also adds a snapshot the screen reads while the run goes on.
+//! The dashboard on the phone: check a file, plan a run, and run it until the user stops it. A run
+//! goes over the ELM327 text commands or over the adapter's J2534 session, the path the user chose;
+//! the file names the one it runs on and the other is refused. The file's rules, the cycle, the tile
+//! states and the recording lines are the shared `opencardev-dashboard` crate's, the same ones the
+//! desktop window runs. This module adds the phone's two adapter paths: on J2534, one channel per ECU
+//! at most [`MAX_CHANNELS`], opened on one physical channel and chosen per request; on ELM327, the
+//! adapter is pointed at each ECU in turn. It also adds a snapshot the screen reads while the run goes on.
 //!
 //! A refusal comes back as a [`ScriptResult`] with `refused` set and nothing is sent. Only a failure
 //! of the adapter is an error. Kotlin keeps the run on the scan worker, reads the snapshot and sends
@@ -15,19 +17,38 @@ use std::sync::PoisonError;
 
 use opencardev_core::{Bus, CanIdWidth, CoreError, IsoTpAddressing, Session, Transport};
 use opencardev_dashboard::{
-    BIT_RATE_BPS, Board, Dashboard, DashboardView, Recordings, Requests, SystemPacer, check_ecus,
-    parse, plan_lines, plan_lines_for, refusal_line, result_lines, run as run_dashboard,
+    BIT_RATE_BPS, Board, Dashboard, DashboardView, ElmExchange, Recordings, Requests, SystemPacer,
+    Trace, Transport as RunPath, check_ecus, check_transport, parse, plan_lines, plan_lines_for,
+    refusal_line, result_lines, run as run_dashboard,
 };
 use opencardev_present::{Locale, Message};
-use opencardev_script::{Addressing, file_hash, parse_evidence};
+use opencardev_script::{Addressing, Exchange, file_hash, parse_evidence};
 
+use crate::elm327::pipe_link;
 use crate::script::{Channels, ScriptResult};
 use crate::{BytePipe, ScanError, j2534};
 
-/// The most ECUs a dashboard reads at once on the phone, one J2534 channel each. The adapter's firmware
+/// The most ECUs a J2534 dashboard reads at once on the phone, one channel each. The adapter's firmware
 /// holds two ISO 15765 channels (`J2534_LOGICAL_MAX` in opendiag-firmware), so two is the most it can
 /// run; a lower value refuses more files. Kept as one constant so that a setting can expose it later.
+/// An ELM327 run has no channels to limit: it asks for each ECU in turn.
 pub const MAX_CHANNELS: usize = 2;
+
+/// The adapter path a run uses, as the screen chooses it. The file must name the same path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DashboardMode {
+    Elm327,
+    J2534,
+}
+
+impl From<DashboardMode> for RunPath {
+    fn from(mode: DashboardMode) -> Self {
+        match mode {
+            DashboardMode::Elm327 => RunPath::Elm327,
+            DashboardMode::J2534 => RunPath::J2534,
+        }
+    }
+}
 
 /// One tile as the screen shows it. `state` is the state id that picks its look.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -80,16 +101,18 @@ fn parsed(source: &str, bytes: &[u8], locale: Locale) -> Result<Dashboard, Strin
     parse(&text).map_err(|error| refusal_line(source, &error, locale))
 }
 
-/// The ECUs a run of `dashboard` reads, in the order their channels open. The multi-ECU gate is
-/// checked first, then the channel limit. Both refuse before the adapter is touched.
+/// The ECUs a run of `dashboard` reads, in the order they are first used. The multi-ECU gate is
+/// checked first, then, on the J2534 path only, the channel limit. Both refuse before the adapter
+/// is touched.
 fn ecus(
     dashboard: &Dashboard,
+    path: RunPath,
     multi_ecu_gate: bool,
     locale: Locale,
 ) -> Result<Vec<Addressing>, String> {
     check_ecus(dashboard, multi_ecu_gate, locale)?;
     let addresses = dashboard.addresses();
-    if addresses.len() > MAX_CHANNELS {
+    if path == RunPath::J2534 && addresses.len() > MAX_CHANNELS {
         return Err(Message::DashboardChannelLimit {
             count: addresses.len(),
             limit: MAX_CHANNELS,
@@ -132,6 +155,7 @@ pub fn dashboard_plan(
     bytes: Vec<u8>,
     device: String,
     evidence: String,
+    mode: DashboardMode,
     multi_ecu_gate: bool,
     locale: String,
 ) -> ScriptResult {
@@ -144,10 +168,14 @@ pub fn dashboard_plan(
         Ok(dashboard) => dashboard,
         Err(line) => return ScriptResult::refusal(line),
     };
-    if let Err(line) = ecus(&dashboard, multi_ecu_gate, locale) {
+    let path = RunPath::from(mode);
+    if let Err(line) = check_transport(&dashboard, path, locale) {
         return ScriptResult::refusal(line);
     }
-    match plan_lines_for(&dashboard, &device, evidence, multi_ecu_gate, locale) {
+    if let Err(line) = ecus(&dashboard, path, multi_ecu_gate, locale) {
+        return ScriptResult::refusal(line);
+    }
+    match plan_lines_for(&dashboard, &device, evidence, path, multi_ecu_gate, locale) {
         Ok(lines) => ScriptResult::accepted(lines),
         Err(line) => ScriptResult::refusal(line),
     }
@@ -212,10 +240,11 @@ impl DashboardRun {
     }
 
     /// Runs the file over the adapter until it is stopped, and returns the run's result lines. The
-    /// caller confirms the plan first. The adapter is switched to J2534 and identified before anything
-    /// is sent. The first ECU's channel is the session's; each other ECU gets a channel on the same
-    /// physical channel. The session closes when the run ends, and the caller closes the byte pipe, so
-    /// the link reverts to ELM327.
+    /// caller confirms the plan first. The file must name the path the run uses. On ELM327 the
+    /// adapter is identified and each request points it at its ECU. On J2534 it is switched to J2534
+    /// and identified before anything is sent; the first ECU's channel is the session's, and each other
+    /// ECU gets a channel on the same physical channel. The session closes when the run ends, and the
+    /// caller closes the byte pipe, so the link reverts to ELM327.
     // The arguments are the Kotlin call's fields one for one; a record for them would only move them.
     #[allow(clippy::too_many_arguments)]
     pub fn run(
@@ -225,6 +254,7 @@ impl DashboardRun {
         bytes: Vec<u8>,
         device: String,
         evidence: String,
+        mode: DashboardMode,
         multi_ecu_gate: bool,
         locale: String,
     ) -> Result<ScriptResult, ScanError> {
@@ -237,13 +267,66 @@ impl DashboardRun {
             Ok(dashboard) => dashboard,
             Err(line) => return Ok(ScriptResult::refusal(line)),
         };
-        let addresses = match ecus(&dashboard, multi_ecu_gate, locale) {
+        let path = RunPath::from(mode);
+        if let Err(line) = check_transport(&dashboard, path, locale) {
+            return Ok(ScriptResult::refusal(line));
+        }
+        let addresses = match ecus(&dashboard, path, multi_ecu_gate, locale) {
             Ok(addresses) => addresses,
             Err(line) => return Ok(ScriptResult::refusal(line)),
         };
+        self.requests.reset();
+        self.recordings().clear();
+        self.board().start(&dashboard, locale);
+        let mut recorder =
+            Recordings::new(&dashboard, &source, &file_hash(&bytes), &device, evidence);
+        let lines = match path {
+            RunPath::J2534 => self.run_j2534(pipe, &dashboard, &addresses, &mut recorder, locale),
+            RunPath::Elm327 => self.run_elm327(pipe, &dashboard, &mut recorder, locale),
+        };
+        self.board().finish();
+        Ok(ScriptResult::accepted(lines?))
+    }
+}
+
+impl DashboardRun {
+    /// The one loop both adapter paths run: the file's cycles over `exchange`, with each event shown on
+    /// the screen and each finished recording kept for Kotlin to write.
+    fn drive(
+        &self,
+        dashboard: &Dashboard,
+        exchange: &mut dyn Exchange,
+        locale: Locale,
+        recorder: &mut Recordings,
+    ) -> Trace {
+        let mut control = &self.requests;
+        run_dashboard(
+            dashboard,
+            exchange,
+            &mut SystemPacer::started(),
+            &mut control,
+            &mut |event| {
+                self.board().apply(event, locale);
+                if let Some(lines) = recorder.offer(event) {
+                    self.recordings().push(lines);
+                }
+            },
+        )
+    }
+
+    /// The J2534 path: one channel per ECU, the first opened with the session and the rest added on
+    /// its physical channel.
+    fn run_j2534(
+        &self,
+        pipe: Arc<dyn BytePipe>,
+        dashboard: &Dashboard,
+        addresses: &[Addressing],
+        recorder: &mut Recordings,
+        locale: Locale,
+    ) -> Result<Vec<String>, ScanError> {
         let channels: Vec<(Addressing, Bus)> = addresses
-            .into_iter()
-            .map(|address| (address, channel_bus(address)))
+            .iter()
+            .map(|&address| (address, channel_bus(address)))
             .collect();
         let Some(&(_, first_bus)) = channels.first() else {
             return Err(CoreError::InvalidArgument {
@@ -251,12 +334,7 @@ impl DashboardRun {
             }
             .into());
         };
-        self.requests.reset();
-        self.recordings().clear();
-        self.board().start(&dashboard, locale);
-        let mut recorder =
-            Recordings::new(&dashboard, &source, &file_hash(&bytes), &device, evidence);
-        let lines = j2534::with_admitted(
+        j2534::with_admitted(
             pipe,
             &j2534::SESSION_OPEN,
             &j2534::Timing::default(),
@@ -267,28 +345,27 @@ impl DashboardRun {
                     transport.connect_channel(bus)?;
                 }
                 let mut exchange = Channels::new(transport, channels)?;
-                let mut control = &self.requests;
-                let trace = run_dashboard(
-                    &dashboard,
-                    &mut exchange,
-                    &mut SystemPacer::started(),
-                    &mut control,
-                    &mut |event| {
-                        self.board().apply(event, locale);
-                        if let Some(lines) = recorder.offer(event) {
-                            self.recordings().push(lines);
-                        }
-                    },
-                );
+                let trace = self.drive(dashboard, &mut exchange, locale, recorder);
                 Ok(result_lines(&trace, Vec::new(), locale))
             },
-        );
-        self.board().finish();
-        Ok(ScriptResult::accepted(lines?))
+        )
     }
-}
 
-impl DashboardRun {
+    /// The ELM327 path: the adapter's identity is checked, then each request points it at its ECU.
+    fn run_elm327(
+        &self,
+        pipe: Arc<dyn BytePipe>,
+        dashboard: &Dashboard,
+        recorder: &mut Recordings,
+        locale: Locale,
+    ) -> Result<Vec<String>, ScanError> {
+        let mut link = pipe_link(pipe);
+        link.verify_identity()?;
+        let mut exchange = ElmExchange::new(&mut link);
+        let trace = self.drive(dashboard, &mut exchange, locale, recorder);
+        Ok(result_lines(&trace, Vec::new(), locale))
+    }
+
     fn board(&self) -> std::sync::MutexGuard<'_, Board> {
         self.board.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -322,15 +399,25 @@ mod tests {
         )
     }
 
-    fn plan(text: &str, gate: bool) -> ScriptResult {
+    /// The demo file on the ELM327 path.
+    fn elm(text: &str) -> String {
+        text.replace("transport: j2534", "transport: elm327")
+    }
+
+    fn plan_on(text: &str, mode: DashboardMode, gate: bool) -> ScriptResult {
         dashboard_plan(
             "dash.yaml".into(),
             text.into(),
             "USB".into(),
             "bench".into(),
+            mode,
             gate,
             "en-US".into(),
         )
+    }
+
+    fn plan(text: &str, gate: bool) -> ScriptResult {
+        plan_on(text, DashboardMode::J2534, gate)
     }
 
     #[test]
@@ -345,6 +432,40 @@ mod tests {
     }
 
     #[test]
+    fn a_file_runs_on_the_path_it_names_and_the_other_path_is_refused() {
+        let planned = plan_on(DEMO, DashboardMode::J2534, false);
+        assert!(!planned.refused);
+
+        let refused = plan_on(DEMO, DashboardMode::Elm327, false);
+        assert!(refused.refused);
+        assert_eq!(
+            refused.lines,
+            vec!["the dashboard runs over j2534, not elm327".to_owned()]
+        );
+
+        let on_elm = elm(DEMO);
+        assert!(!plan_on(&on_elm, DashboardMode::Elm327, false).refused);
+        let refused = plan_on(&on_elm, DashboardMode::J2534, false);
+        assert!(refused.refused);
+        assert_eq!(
+            refused.lines,
+            vec!["the dashboard runs over elm327, not j2534".to_owned()]
+        );
+    }
+
+    #[test]
+    fn an_elm_plan_says_the_adapter_finds_the_bus() {
+        let planned = plan_on(&elm(DEMO), DashboardMode::Elm327, false);
+        assert!(!planned.refused);
+        assert!(
+            planned
+                .lines
+                .iter()
+                .any(|line| line.contains("ELM327 finds the bus itself"))
+        );
+    }
+
+    #[test]
     fn a_second_ecu_needs_the_multi_ecu_gate() {
         let refused = plan(&two_ecus(), false);
         assert!(refused.refused);
@@ -355,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn more_ecus_than_the_channel_limit_are_refused_even_with_the_gate_on() {
+    fn more_j2534_ecus_than_the_channel_limit_are_refused_even_with_the_gate_on() {
         assert_eq!(MAX_CHANNELS, 2);
         let refused = plan(&three_ecus(), true);
         assert!(refused.refused);
@@ -366,6 +487,13 @@ mod tests {
                     .to_owned()
             ]
         );
+    }
+
+    #[test]
+    fn an_elm_run_has_no_channel_limit_so_three_ecus_plan_with_the_gate_on() {
+        // ELM327 asks for each ECU in turn, so the channel cap does not apply to it.
+        let planned = plan_on(&elm(&three_ecus()), DashboardMode::Elm327, true);
+        assert!(!planned.refused);
     }
 
     #[test]
@@ -383,6 +511,7 @@ mod tests {
             DEMO.into(),
             "USB".into(),
             "unknown".into(),
+            DashboardMode::J2534,
             false,
             "en-US".into(),
         );

@@ -7,6 +7,7 @@ use opencardev_commands::request::{
 use opencardev_commands::script::{load_bytes, parse_evidence, review_lines};
 use opencardev_commands::{Failure, dbc, output_locale};
 use opencardev_core::CanIdWidth;
+use opencardev_dashboard::Transport;
 use opencardev_present::{
     Message, TERMINAL_NOTICE, VinMethod, normalise_terminal_command, parse_ecu_pairs, parse_id,
     parse_read_did_fields, terminal_refusal,
@@ -15,7 +16,7 @@ use opencardev_services::obd::DtcList;
 use serde::{Deserialize, Serialize};
 
 use crate::dashboard::{
-    DashboardHub, DashboardInput, DashboardRequest, DashboardView, run_session,
+    DashboardHub, DashboardInput, DashboardRequest, DashboardView, path_of, run_session,
 };
 use crate::error::{ErrorKind, GuiError};
 use crate::plans::{Clock, PLAN_LIFETIME, PlanId, PlanStore, SystemClock};
@@ -567,11 +568,20 @@ impl<P: Platform, C: Clock> Backend<P, C> {
     /// multi-ECU gate are checked before any adapter is opened, and the run goes only through
     /// `run_plan`, with the file the user was shown.
     pub fn plan_dashboard(&self, input: &DashboardInput) -> Result<PlanView, GuiError> {
-        let driver = driver_args(&input.driver, &input.device)?;
+        let path = path_of(&input.source, &input.transport)?;
+        // The ELM327 path has no J2534 library; its device is the port the adapter is on.
+        let driver = match path {
+            Transport::J2534 => driver_args(&input.driver, &input.device)?,
+            Transport::Elm327 => DriverArgs {
+                driver: String::new(),
+                device: input.port.clone(),
+            },
+        };
         let evidence = parse_evidence(&input.evidence, output_locale())
             .map_err(|text| GuiError::new(ErrorKind::Usage, format!("evidence {text}")))?;
         self.plan(Request::Dashboard(DashboardRequest {
             driver,
+            path,
             evidence,
             source: input.source.clone(),
             bytes: input.text.clone().into_bytes(),

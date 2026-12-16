@@ -33,6 +33,8 @@ pub const FUNCTIONAL_ID: u32 = 0x7DF;
 /// is built from this constant alone, so no caller can pick another service byte.
 const SERVICE_READ_DATA_BY_IDENTIFIER: u8 = 0x22;
 const SERVICE_TESTER_PRESENT: u8 = 0x3E;
+/// OBD mode 01 (current data), read one PID at a time by `read_pid`.
+const SERVICE_OBD_CURRENT_DATA: u8 = 0x01;
 /// OBD mode 09 (request vehicle information) and its PID 02, the VIN.
 const SERVICE_OBD_VEHICLE_INFO: u8 = 0x09;
 const VIN_PID: u8 = 0x02;
@@ -635,6 +637,25 @@ impl<S: ByteStream> Elm327Link<S> {
             &read_did_request(did),
             SERVICE_READ_DATA_BY_IDENTIFIER,
             &echo,
+        )
+    }
+
+    /// Reads one OBD mode 01 PID (current data) from the ECU at `request_id`, physically
+    /// addressed, and returns the data after the `41 PID` echo. Read-only: only that one
+    /// request is sent. Setup, bus finding, the restore afterwards and the ID rules are those
+    /// of `read_data_by_identifier`.
+    pub fn read_pid(
+        &mut self,
+        request_id: u32,
+        response_id: u32,
+        pid: u8,
+    ) -> Result<Vec<u8>, CoreError> {
+        self.read_service(
+            request_id,
+            response_id,
+            &[SERVICE_OBD_CURRENT_DATA, pid],
+            SERVICE_OBD_CURRENT_DATA,
+            &[pid],
         )
     }
 

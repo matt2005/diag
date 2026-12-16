@@ -250,12 +250,18 @@ fn the_cycle_time_and_the_cap_have_ranges() {
 }
 
 #[test]
-fn only_the_j2534_transport_is_run_in_this_version() {
-    let elm = HEADER.replace("transport: j2534", "transport: elm327");
+fn the_two_adapter_transports_are_accepted_and_nothing_else() {
+    for (name, transport) in [("j2534", Transport::J2534), ("elm327", Transport::Elm327)] {
+        let text = HEADER.replace("transport: j2534", &format!("transport: {name}"));
+        let dashboard = parse(&format!("{text}tiles:\n{RPM}")).expect("accepted");
+        assert_eq!(dashboard.transport, transport, "{name}");
+        assert_eq!(transport.id(), name);
+    }
+    let other = HEADER.replace("transport: j2534", "transport: can-tp");
     assert_eq!(
-        refused(&format!("{elm}tiles:\n{RPM}")),
+        refused(&format!("{other}tiles:\n{RPM}")),
         DashboardProblem::BadTransport {
-            text: "elm327".to_owned()
+            text: "can-tp".to_owned()
         }
     );
 }
@@ -340,11 +346,11 @@ fn a_tile_line_shows_its_value_unit_and_state_in_words() {
 
 #[test]
 fn a_refusal_names_the_file() {
-    let elm = HEADER.replace("transport: j2534", "transport: elm327");
-    let error = parse(&format!("{elm}tiles:\n{RPM}")).expect_err("refused");
+    let other = HEADER.replace("transport: j2534", "transport: can-tp");
+    let error = parse(&format!("{other}tiles:\n{RPM}")).expect_err("refused");
     assert_eq!(
         refusal_line("demo.yaml", &error, Locale::EnglishUs),
-        "dashboard file demo.yaml is refused: transport elm327 is not supported; this version runs over j2534 only"
+        "dashboard file demo.yaml is refused: transport can-tp is not supported; use elm327 or j2534"
     );
 }
 

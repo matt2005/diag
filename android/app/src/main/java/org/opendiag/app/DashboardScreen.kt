@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import uniffi.opencardev_android.DashboardMode
 import uniffi.opencardev_android.DashboardSnapshot
 import uniffi.opencardev_android.DashboardTile
 import uniffi.opencardev_android.ScriptResult
@@ -52,6 +53,8 @@ data class DashboardUiState(
     val notice: String? = null,
     /** Whether a file that reads more than one ECU may be planned. Off by default; Rust still caps the channels. */
     val multiEcuGate: Boolean = false,
+    /** The adapter path the run uses. The file must name the same one; Rust refuses a mismatch. */
+    val mode: DashboardMode = DashboardMode.ELM327,
 )
 
 /**
@@ -60,6 +63,12 @@ data class DashboardUiState(
  * warning limit or was not decoded.
  */
 data class TileLook(val dashed: Boolean, val warning: Boolean)
+
+/** The label of an adapter path. The path's meaning is Rust's; this only names it. */
+fun DashboardMode.labelRes(): Int = when (this) {
+    DashboardMode.ELM327 -> R.string.dashboard_mode_elm327
+    DashboardMode.J2534 -> R.string.dashboard_mode_j2534
+}
 
 /** The look for one state id from Rust's `TileState::id`, or the run's `waiting` before a first reply. */
 fun tileLook(state: String): TileLook = when (state) {
@@ -93,6 +102,7 @@ fun DashboardScreen(
     onStop: () -> Unit,
     onRecord: () -> Unit,
     onMultiEcuGate: (Boolean) -> Unit,
+    onMode: (DashboardMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -104,6 +114,17 @@ fun DashboardScreen(
 
     Section(stringResource(R.string.dashboard_title), modifier) {
         Text(stringResource(R.string.dashboard_hint))
+        Text(stringResource(R.string.dashboard_mode_label))
+        for (option in DashboardMode.entries) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(
+                    selected = state.mode == option,
+                    onClick = { onMode(option) },
+                    enabled = enabled && !running,
+                )
+                Text(stringResource(option.labelRes()))
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
                 checked = state.multiEcuGate,

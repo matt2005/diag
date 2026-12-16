@@ -519,15 +519,32 @@ impl Platform for RealPlatform {
         on_event: &mut dyn FnMut(&Event),
     ) -> Result<Trace, Failure> {
         let dashboard = dashboard_of(request)?;
-        let transport = open_transport(&request.driver)?;
-        dashboard_run::run_confirmed(
-            transport,
-            BUS,
-            &dashboard,
-            request.multi_ecu_gate,
-            control,
-            on_event,
-        )
+        match request.path {
+            opencardev_dashboard::Transport::J2534 => {
+                let transport = open_transport(&request.driver)?;
+                dashboard_run::run_confirmed(
+                    transport,
+                    BUS,
+                    &dashboard,
+                    request.multi_ecu_gate,
+                    control,
+                    on_event,
+                )
+            }
+            opencardev_dashboard::Transport::Elm327 => {
+                // The device is the port; an empty one lets the open find the adapter, as Read does.
+                let port =
+                    Some(request.driver.device.clone()).filter(|port| !port.trim().is_empty());
+                let stream = open_elm327_stream(&Elm327Args { port })?;
+                dashboard_run::run_elm327(
+                    stream,
+                    &dashboard,
+                    request.multi_ecu_gate,
+                    control,
+                    on_event,
+                )
+            }
+        }
     }
 
     fn debug_log_start(

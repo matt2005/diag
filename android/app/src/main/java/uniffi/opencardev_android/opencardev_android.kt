@@ -957,7 +957,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_opencardev_android_fn_method_dashboardrun_record(`ptr`: Long,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_android_fn_method_dashboardrun_run(`ptr`: Long,`pipe`: Long,`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`multiEcuGate`: Byte,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_android_fn_method_dashboardrun_run(`ptr`: Long,`pipe`: Long,`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`multiEcuGate`: Byte,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_method_dashboardrun_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1005,7 +1005,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_j2534_read_vin(`pipe`: Long,`method`: RustBufferVinMethod.ByValue,`requestId`: Int,`responseId`: Int,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_opencardev_android_fn_func_dashboard_plan(`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`multiEcuGate`: Byte,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_opencardev_android_fn_func_dashboard_plan(`source`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`evidence`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`multiEcuGate`: Byte,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_opencardev_android_fn_func_dashboard_record_line(`path`: RustBuffer.ByValue,`failure`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1197,7 +1197,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_func_j2534_read_vin() and 0xFFFF) != 5810) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_func_dashboard_plan() and 0xFFFF) != 39051) {
+    if ((lib.uniffi_opencardev_android_checksum_func_dashboard_plan() and 0xFFFF) != 40594) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_func_dashboard_record_line() and 0xFFFF) != 11823) {
@@ -1260,7 +1260,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_record() and 0xFFFF) != 12350) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_run() and 0xFFFF) != 42402) {
+    if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_run() and 0xFFFF) != 21721) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_opencardev_android_checksum_method_dashboardrun_snapshot() and 0xFFFF) != 6308) {
@@ -2540,12 +2540,13 @@ public interface DashboardRunInterface {
     
     /**
      * Runs the file over the adapter until it is stopped, and returns the run's result lines. The
-     * caller confirms the plan first. The adapter is switched to J2534 and identified before anything
-     * is sent. The first ECU's channel is the session's; each other ECU gets a channel on the same
-     * physical channel. The session closes when the run ends, and the caller closes the byte pipe, so
-     * the link reverts to ELM327.
+     * caller confirms the plan first. The file must name the path the run uses. On ELM327 the
+     * adapter is identified and each request points it at its ECU. On J2534 it is switched to J2534
+     * and identified before anything is sent; the first ECU's channel is the session's, and each other
+     * ECU gets a channel on the same physical channel. The session closes when the run ends, and the
+     * caller closes the byte pipe, so the link reverts to ELM327.
      */
-    fun `run`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult
+    fun `run`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `mode`: DashboardMode, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult
     
     /**
      * The state the screen shows now.
@@ -2700,12 +2701,13 @@ open class DashboardRun: Disposable, AutoCloseable, DashboardRunInterface
     
     /**
      * Runs the file over the adapter until it is stopped, and returns the run's result lines. The
-     * caller confirms the plan first. The adapter is switched to J2534 and identified before anything
-     * is sent. The first ECU's channel is the session's; each other ECU gets a channel on the same
-     * physical channel. The session closes when the run ends, and the caller closes the byte pipe, so
-     * the link reverts to ELM327.
+     * caller confirms the plan first. The file must name the path the run uses. On ELM327 the
+     * adapter is identified and each request points it at its ECU. On J2534 it is switched to J2534
+     * and identified before anything is sent; the first ECU's channel is the session's, and each other
+     * ECU gets a channel on the same physical channel. The session closes when the run ends, and the
+     * caller closes the byte pipe, so the link reverts to ELM327.
      */
-    @Throws(ScanException::class)override fun `run`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult {
+    @Throws(ScanException::class)override fun `run`(`pipe`: BytePipe, `source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `mode`: DashboardMode, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult {
             return FfiConverterTypeScriptResult.lift(
     callWithHandle {
     uniffiRustCallWithError(ScanException) { _status ->
@@ -2717,6 +2719,7 @@ open class DashboardRun: Disposable, AutoCloseable, DashboardRunInterface
         FfiConverterByteArray.lower(`bytes`),
         FfiConverterString.lower(`device`),
         FfiConverterString.lower(`evidence`),
+        FfiConverterTypeDashboardMode.lower(`mode`),
         FfiConverterBoolean.lower(`multiEcuGate`),
         FfiConverterString.lower(`locale`),_status)
 }
@@ -4234,6 +4237,43 @@ public object FfiConverterTypeScriptResult: FfiConverterRustBuffer<ScriptResult>
 
 
 
+/**
+ * The adapter path a run uses, as the screen chooses it. The file must name the same path.
+ */
+
+enum class DashboardMode {
+    
+    ELM327,
+    J2534;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDashboardMode: FfiConverterRustBuffer<DashboardMode> {
+    override fun read(buf: ByteBuffer) = try {
+        DashboardMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DashboardMode) = 4UL
+
+    override fun write(value: DashboardMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 /**
@@ -5356,7 +5396,7 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
          * The plan the user confirms before a run: the device, the bus, the ECUs, the evidence and the cycle
          * plan. Connects nothing and sends nothing; the adapter's identity is checked when the run opens its
          * session, before anything is sent.
-         */ fun `dashboardPlan`(`source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult {
+         */ fun `dashboardPlan`(`source`: kotlin.String, `bytes`: kotlin.ByteArray, `device`: kotlin.String, `evidence`: kotlin.String, `mode`: DashboardMode, `multiEcuGate`: kotlin.Boolean, `locale`: kotlin.String): ScriptResult {
             return FfiConverterTypeScriptResult.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_opencardev_android_fn_func_dashboard_plan(
@@ -5366,6 +5406,7 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         FfiConverterByteArray.lower(`bytes`),
         FfiConverterString.lower(`device`),
         FfiConverterString.lower(`evidence`),
+        FfiConverterTypeDashboardMode.lower(`mode`),
         FfiConverterBoolean.lower(`multiEcuGate`),
         FfiConverterString.lower(`locale`),_status)
 }

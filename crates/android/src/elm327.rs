@@ -396,6 +396,25 @@ mod tests {
         assert_eq!(*pipe.written.lock().unwrap(), expected);
     }
 
+    #[test]
+    fn a_physical_mode_01_pid_returns_the_data_after_its_echo_and_restores_the_header() {
+        let pipe = ScriptedPipe::with_chunks(
+            &format!("{SETUP}{PROBE}{ADDRESSING}010C\r7E8 04 41 0C 1A F8 \r\r>{RESTORED}"),
+            6,
+        );
+        let mut link = link(pipe.clone());
+        assert_eq!(
+            link.read_pid(ECU, ECU_REPLY, 0x0C)
+                .expect("read")
+                .as_slice(),
+            [0x1A, 0xF8]
+        );
+        let mut expected = SETUP_WRITES.to_vec();
+        expected.extend(PROBE_WRITES);
+        expected.extend(["ATSH7E0\r", "ATCRA7E8\r", "010C\r", RESTORE[0], RESTORE[1]]);
+        assert_eq!(*pipe.written.lock().unwrap(), expected);
+    }
+
     /// Queues a reply that never comes, so the command written at that point times out.
     fn push_silence(pipe: &ScriptedPipe) {
         pipe.replies.lock().unwrap().push_back(Vec::new());

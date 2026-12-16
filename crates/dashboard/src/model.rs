@@ -6,8 +6,34 @@ use opencardev_script::{Addressing, Formula};
 
 /// The schema a dashboard file must name.
 pub const SCHEMA: &str = "opendiag-dashboard/1";
-/// The transport version 1 runs over. The ELM327 path follows in a later step.
-pub const TRANSPORT: &str = "j2534";
+/// The adapter path a dashboard file runs over. A file names one; a run on the other path is
+/// refused before anything is sent. A file that runs on both is a later step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    /// ELM327 text commands. The adapter finds the bus itself and is pointed at each request ID.
+    Elm327,
+    /// SAE J2534 ISO 15765 channels, one per ECU.
+    J2534,
+}
+
+impl Transport {
+    /// The name the file uses and the recording header writes.
+    pub fn id(self) -> &'static str {
+        match self {
+            Transport::Elm327 => "elm327",
+            Transport::J2534 => "j2534",
+        }
+    }
+
+    /// The transport a file's `transport` key names, or `None` when it names none this version runs.
+    pub fn from_id(text: &str) -> Option<Self> {
+        match text {
+            "elm327" => Some(Transport::Elm327),
+            "j2534" => Some(Transport::J2534),
+            _ => None,
+        }
+    }
+}
 /// The cycle time when `poll.cycle_ms` is not given, and its range.
 pub const DEFAULT_CYCLE_MS: u64 = 500;
 pub const MIN_CYCLE_MS: u64 = 200;
@@ -28,6 +54,7 @@ pub struct Dashboard {
     /// Where the dashboard came from, as the file says. Shown, never trusted.
     pub origin: String,
     pub licence: String,
+    pub transport: Transport,
     pub cycle_ms: u64,
     pub max_requests_per_cycle: u64,
     pub tiles: Vec<Tile>,

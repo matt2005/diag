@@ -304,6 +304,8 @@ $("plan-dashboard").addEventListener("click", planning("plan_dashboard", async (
   input: {
     driver: $("driver").value,
     device: $("device").value,
+    port: $("port").value,
+    transport: $("dashboard-transport").value,
     evidence: $("dashboard-evidence").value,
     ...(await chosenFile("dashboard-file")),
     record_folder: $("dashboard-record-folder").value,

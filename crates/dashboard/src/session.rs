@@ -7,7 +7,7 @@ use opencardev_present::{
     Locale, Message, Plan, describe, describe_bus, ecu_pair_line, plan_lines as plan_text_lines,
 };
 
-use crate::model::{Dashboard, TRANSPORT};
+use crate::model::{Dashboard, Transport};
 use crate::record::{RecordHeader, recording_lines};
 use crate::run::{Event, Recording, Sample, Trace};
 use crate::text::{check_ecus, plan_lines as cycle_lines};
@@ -15,20 +15,43 @@ use crate::text::{check_ecus, plan_lines as cycle_lines};
 /// The bus a dashboard runs on: raw 11-bit identifiers at 500 kbit/s.
 pub const BIT_RATE_BPS: u32 = 500_000;
 
+/// Refuses a run on an adapter path other than the one the file names. A file runs on the path it
+/// names, so the other path is refused before the adapter is touched.
+pub fn check_transport(
+    dashboard: &Dashboard,
+    chosen: Transport,
+    locale: Locale,
+) -> Result<(), String> {
+    if dashboard.transport == chosen {
+        return Ok(());
+    }
+    Err(Message::DashboardModeMismatch {
+        file: dashboard.transport.id(),
+        chosen: chosen.id(),
+    }
+    .render(locale))
+}
+
 /// The confirmation a run shows before anything is sent: the device, the bus, every ECU the file
-/// addresses and the cycle plan. A file that the multi-ECU gate refuses is the refusal line.
-/// `evidence` is `bench` or `vehicle`, already checked by the caller.
+/// addresses and the cycle plan. A file that the multi-ECU gate refuses, or that names the other
+/// adapter path than `chosen`, is the refusal line. `evidence` is `bench` or `vehicle`, already
+/// checked by the caller.
 pub fn plan_lines_for(
     dashboard: &Dashboard,
     device: &str,
     evidence: &str,
+    chosen: Transport,
     multi_ecu_gate: bool,
     locale: Locale,
 ) -> Result<Vec<String>, String> {
+    check_transport(dashboard, chosen, locale)?;
     check_ecus(dashboard, multi_ecu_gate, locale)?;
     let plan = Plan {
         device: device.to_owned(),
-        bus: describe_bus(11, BIT_RATE_BPS),
+        bus: match chosen {
+            Transport::J2534 => describe_bus(11, BIT_RATE_BPS),
+            Transport::Elm327 => Message::DashboardElmBus.render(locale),
+        },
         ecus: dashboard
             .addresses()
             .iter()
@@ -56,6 +79,7 @@ pub struct Recordings {
     file: String,
     fingerprint: String,
     device: String,
+    transport: &'static str,
     evidence: String,
     open: Option<Vec<Sample>>,
 }
@@ -77,6 +101,7 @@ impl Recordings {
             file: file.to_owned(),
             fingerprint: fingerprint.to_owned(),
             device: device.to_owned(),
+            transport: dashboard.transport.id(),
             evidence: evidence.to_owned(),
             open: None,
         }
@@ -107,7 +132,7 @@ impl Recordings {
             file: &self.file,
             fingerprint: &self.fingerprint,
             device: &self.device,
-            transport: TRANSPORT,
+            transport: self.transport,
             evidence: &self.evidence,
         };
         let recording = Recording {
